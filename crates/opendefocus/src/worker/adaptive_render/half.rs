@@ -81,18 +81,18 @@ fn downsample(
     let half_width = (half_full.z - half_full.x) as usize;
     let mut rgba = Array3::zeros((half_height, half_width, 4));
     let mut coc = Array2::zeros((half_height, half_width));
-    let threads = std::thread::available_parallelism().map_or(1, usize::from);
-    let rows = half_height.div_ceil(threads).max(1);
-    std::thread::scope(|scope| {
-        let chunks = rgba
-            .axis_chunks_iter_mut(Axis(0), rows)
-            .zip(coc.axis_chunks_iter_mut(Axis(0), rows));
-        for (index, (rgba_rows, coc_rows)) in chunks.enumerate() {
-            scope.spawn(move || {
-                downsample_rows(source, full, half_full, index * rows, rgba_rows, coc_rows);
-            });
-        }
-    });
+    let rows = half_height.div_ceil(crate::parallel::thread_count()).max(1);
+    let chunks = rgba
+        .axis_chunks_iter_mut(Axis(0), rows)
+        .zip(coc.axis_chunks_iter_mut(Axis(0), rows));
+    crate::parallel::run_all(
+        chunks
+            .enumerate()
+            .map(|(index, (rgba_rows, coc_rows))| {
+                move || downsample_rows(source, full, half_full, index * rows, rgba_rows, coc_rows)
+            })
+            .collect(),
+    );
     (rgba, coc)
 }
 
@@ -235,13 +235,14 @@ fn composite(inputs: &Inputs<'_>, requested: &IVector4) -> Array3<f32> {
     let height = (requested.w - requested.y) as usize;
     let width = (requested.z - requested.x) as usize;
     let mut output = Array3::zeros((height, width, 4));
-    let threads = std::thread::available_parallelism().map_or(1, usize::from);
-    let rows = height.div_ceil(threads).max(1);
-    std::thread::scope(|scope| {
-        for (index, chunk) in output.axis_chunks_iter_mut(Axis(0), rows).enumerate() {
-            scope.spawn(move || blend_rows(inputs, requested, index * rows, chunk));
-        }
-    });
+    let rows = height.div_ceil(crate::parallel::thread_count()).max(1);
+    crate::parallel::run_all(
+        output
+            .axis_chunks_iter_mut(Axis(0), rows)
+            .enumerate()
+            .map(|(index, chunk)| move || blend_rows(inputs, requested, index * rows, chunk))
+            .collect(),
+    );
     output
 }
 

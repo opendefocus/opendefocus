@@ -10,6 +10,8 @@ pub mod abort;
 mod error;
 /// Embedded WGSL shader sources and the kernel constants that name them.
 mod kernel;
+/// Band-wise work on several threads.
+mod parallel;
 /// Public renderer object and its render entry points.
 mod renderer;
 /// Host-side preparation of filters, image resizing and mip chains.
@@ -200,5 +202,15 @@ pub fn adaptive_coc_from_depth(depth: &Array2<f32>, settings: &datamodel::Settin
         }
     };
     let calculator = datamodel::circle_of_confusion::Calculator::new(coc_settings);
-    depth.mapv(|value| -datamodel::circle_of_confusion::calculate(&calculator, value))
+    let mut coc = depth.as_standard_layout().into_owned();
+    let convert = |value: f32| -datamodel::circle_of_confusion::calculate(&calculator, value);
+    match coc.as_slice_mut() {
+        Some(values) => parallel::fill_bands(values, 1, |_, band| {
+            for value in band {
+                *value = convert(*value);
+            }
+        }),
+        None => coc.mapv_inplace(convert),
+    }
+    coc
 }

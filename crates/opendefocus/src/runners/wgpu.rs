@@ -206,15 +206,26 @@ pub(crate) fn validate_adaptive_inputs(
 ) -> Result<()> {
     if !max_radius_px.is_finite()
         || max_radius_px < 0.0
-        || coc
-            .iter()
-            .any(|value| !value.is_finite() || value.abs() > max_radius_px + f32::EPSILON)
-        || rgba.is_some_and(|rgba| rgba.iter().any(|value| !value.is_finite()))
+        || any_value(&coc.view().into_dyn(), |value| {
+            !value.is_finite() || value.abs() > max_radius_px + f32::EPSILON
+        })
+        || rgba.is_some_and(|rgba| any_value(&rgba.view().into_dyn(), |value| !value.is_finite()))
     {
         return Err(Error::AdaptiveCocOutOfRange);
     }
     Ok(())
 }
+/// Returns true when `test` holds for any of `values`.
+fn any_value(values: &ndarray::ArrayViewD<'_, f32>, test: impl Fn(f32) -> bool + Sync) -> bool {
+    match values.as_slice() {
+        Some(slice) => crate::parallel::map_bands(slice.len(), 1, |band| {
+            slice[band].iter().any(|value| test(*value))
+        })
+        .contains(&true),
+        None => values.iter().any(|value| test(*value)),
+    }
+}
+
 /// Returns the display name of a WGPU backend as shown in device descriptions.
 fn backend_label(backend: wgpu::Backend) -> &'static str {
     match backend {

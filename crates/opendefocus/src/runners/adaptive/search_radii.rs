@@ -92,6 +92,32 @@ pub(crate) fn adaptive_near_far_search_radii(
     radii
 }
 
+/// Fills whole rows of `tiles`, the first of which is tile row `first`, with the extreme near (value 1) and far
+/// (value 0) CoC of their valid pixels. `origin` is the position of the frame in its first tile.
+fn layer_tile_bounds(
+    prepared: &PreparedLayers,
+    origin: (usize, usize),
+    tiles_x: usize,
+    first: usize,
+    tiles: &mut [TileFeatures],
+) {
+    let rows = (first * 16).saturating_sub(origin.1)
+        ..((first + tiles.len() / tiles_x) * 16 - origin.1).min(prepared.height);
+    for y in rows {
+        let tile_row = ((y + origin.1) / 16 - first) * tiles_x;
+        let pixels = &prepared.pixels[y * prepared.width..(y + 1) * prepared.width];
+        for (x, pixel) in pixels.iter().enumerate() {
+            let feature = &mut tiles[tile_row + (x + origin.0) / 16];
+            if pixel.near_valid > 0.0 {
+                feature.values[1] = feature.values[1].max(pixel.near_coc);
+            }
+            if pixel.far_valid > 0.0 {
+                feature.values[0] = feature.values[0].min(pixel.far_coc);
+            }
+        }
+    }
+}
+
 /// Derive reach from the canonical layer metadata so preparation polarity and
 /// classifier sign conventions cannot disagree during gather.
 /// Returns per-tile gather radii derived from the prepared layers, offset by `tile_origin`.
@@ -103,19 +129,17 @@ pub(crate) fn adaptive_layer_search_radii(
 ) -> Vec<f32> {
     let tiles_x = (prepared.width + tile_origin.x as usize).div_ceil(16);
     let tiles_y = (prepared.height + tile_origin.y as usize).div_ceil(16);
+    let origin = (tile_origin.x as usize, tile_origin.y as usize);
     let mut bounds = vec![TileFeatures { values: [0.0; 11] }; tiles_x * tiles_y];
-    for y in 0..prepared.height {
-        for x in 0..prepared.width {
-            let pixel = prepared.pixels[y * prepared.width + x];
-            let feature = &mut bounds
-                [((y + tile_origin.y as usize) / 16) * tiles_x + (x + tile_origin.x as usize) / 16];
-            if pixel.near_valid > 0.0 {
-                feature.values[1] = feature.values[1].max(pixel.near_coc);
-            }
-            if pixel.far_valid > 0.0 {
-                feature.values[0] = feature.values[0].min(pixel.far_coc);
-            }
-        }
-    }
+    let band = tiles_y.div_ceil(crate::parallel::thread_count()).max(1);
+    crate::parallel::run_all(
+        bounds
+            .chunks_mut(band * tiles_x)
+            .enumerate()
+            .map(|(index, tiles)| {
+                move || layer_tile_bounds(prepared, origin, tiles_x, index * band, tiles)
+            })
+            .collect(),
+    );
     adaptive_near_far_search_radii(&bounds, tiles_x, tiles_y, max_radius_px)
 }

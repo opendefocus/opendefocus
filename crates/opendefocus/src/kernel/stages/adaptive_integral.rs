@@ -105,6 +105,18 @@ impl Summary {
         }
     }
 
+    /// Packs the summary into the storage layout of its node.
+    fn pack(self) -> [u32; 8] {
+        IntegralNode {
+            weighted_premul: self.premul,
+            coc_min: self.coc_min,
+            coc_max: self.coc_max,
+            weighted_valid: self.valid,
+            occupied_area: self.occupied,
+        }
+        .pack()
+    }
+
     /// Adds `child` into this summary.
     fn add(&mut self, child: Self) {
         self.premul += child.premul;
@@ -130,16 +142,16 @@ pub fn build_integral_trees_packed<F, const K: usize>(
     load_pixel: F,
 ) -> [Vec<[u32; 8]>; K]
 where
-    F: Fn(UVec2) -> [IntegralPixel; K],
+    F: Fn(UVec2) -> [IntegralPixel; K] + Sync,
 {
     let root_size = integral_root_size(width, height);
-    let node_count = dyadic_node_count(width, height, root_size);
-    let mut trees: [Vec<[u32; 8]>; K] = std::array::from_fn(|_| Vec::with_capacity(node_count));
-    let _ = build_subtree(
-        &mut trees,
+    let extent = UVec2::new(width, height);
+    let node_count = block_node_count(extent, UVec2::ZERO, root_size);
+    let mut trees: [Vec<[u32; 8]>; K] = std::array::from_fn(|_| vec![[0; 8]; node_count]);
+    let _ = build_block(
+        trees.each_mut().map(Vec::as_mut_slice),
         &load_pixel,
-        width,
-        height,
+        extent,
         UVec2::ZERO,
         root_size,
     );
@@ -253,46 +265,100 @@ fn build_topology(
     block
 }
 
-/// Builds the subtree of every tree for the block at `origin` with side `block_size`, writing its nodes in the
-/// preorder of [`build_integral_topology`], and returns each subtree summary.
-fn build_subtree<F, const K: usize>(
-    trees: &mut [Vec<[u32; 8]>; K],
+/// Nodes in the subtree of the block at `origin` with side `block_size`, itself included.
+fn block_node_count(extent: UVec2, origin: UVec2, block_size: u32) -> usize {
+    match classify_block(extent, origin, block_size) {
+        Block::Empty | Block::Leaf => 0,
+        Block::Node(upper) => dyadic_node_count(upper.x - origin.x, upper.y - origin.y, block_size),
+    }
+}
+
+/// Largest block that is built on one thread.
+const SERIAL_BLOCK_SIZE: u32 = 256;
+
+/// Takes the first `count` nodes off the front of every tree in `rest`.
+fn take_front<'a, const K: usize>(
+    rest: &mut [&'a mut [[u32; 8]]; K],
+    count: usize,
+) -> [&'a mut [[u32; 8]]; K] {
+    rest.each_mut().map(|nodes| {
+        let (front, back) = std::mem::take(nodes).split_at_mut(count);
+        *nodes = back;
+        front
+    })
+}
+
+/// Builds the subtree of every tree for the block at `origin` with side `block_size`, large blocks on several threads.
+/// `trees` hold exactly its nodes, in the preorder of [`build_integral_topology`]. Returns each subtree summary.
+fn build_block<F, const K: usize>(
+    mut trees: [&mut [[u32; 8]]; K],
     load_pixel: &F,
-    width: u32,
-    height: u32,
+    extent: UVec2,
+    origin: UVec2,
+    block_size: u32,
+) -> [Summary; K]
+where
+    F: Fn(UVec2) -> [IntegralPixel; K] + Sync,
+{
+    let is_node = matches!(classify_block(extent, origin, block_size), Block::Node(_));
+    if block_size <= SERIAL_BLOCK_SIZE || !is_node || crate::parallel::thread_count() == 1 {
+        return build_subtree(&mut trees, &mut 0, load_pixel, extent, origin, block_size);
+    }
+    let half_size = block_size / 2;
+    let roots = take_front(&mut trees, 1);
+    let tasks = (0..4)
+        .map(|slot| {
+            let origin = child_origin(origin, slot, half_size);
+            let nodes = take_front(&mut trees, block_node_count(extent, origin, half_size));
+            move || build_block(nodes, load_pixel, extent, origin, half_size)
+        })
+        .collect();
+    let mut summaries = [Summary::EMPTY; K];
+    for child in crate::parallel::run_all(tasks) {
+        add_summaries(&mut summaries, child);
+    }
+    for (root, summary) in roots.into_iter().zip(summaries) {
+        root[0] = summary.pack();
+    }
+    summaries
+}
+
+/// Adds the summary of a child to that of its parent, for every tree.
+fn add_summaries<const K: usize>(summaries: &mut [Summary; K], child: [Summary; K]) {
+    for (summary, child) in summaries.iter_mut().zip(child) {
+        summary.add(child);
+    }
+}
+
+/// Builds the subtree of every tree for the block at `origin` with side `block_size`, writing its nodes from index
+/// `next` on in preorder and advancing it. Returns each subtree summary.
+fn build_subtree<F, const K: usize>(
+    trees: &mut [&mut [[u32; 8]]; K],
+    next: &mut usize,
+    load_pixel: &F,
+    extent: UVec2,
     origin: UVec2,
     block_size: u32,
 ) -> [Summary; K]
 where
     F: Fn(UVec2) -> [IntegralPixel; K],
 {
-    match classify_block(UVec2::new(width, height), origin, block_size) {
+    match classify_block(extent, origin, block_size) {
         Block::Empty => return [Summary::EMPTY; K],
         Block::Leaf => return load_pixel(origin).map(Summary::from_pixel),
         Block::Node(_) => {}
     }
-    let index = trees.first().map_or(0, Vec::len);
-    for nodes in trees.iter_mut() {
-        nodes.push([0; 8]);
-    }
+    let index = *next;
+    *next += 1;
     let half_size = block_size / 2;
     let mut summaries = [Summary::EMPTY; K];
     for slot in 0..4 {
         let origin = child_origin(origin, slot, half_size);
-        let child_summaries = build_subtree(trees, load_pixel, width, height, origin, half_size);
-        for (summary, child_summary) in summaries.iter_mut().zip(child_summaries) {
-            summary.add(child_summary);
-        }
+        let child = build_subtree(trees, next, load_pixel, extent, origin, half_size);
+        add_summaries(&mut summaries, child);
     }
     for (nodes, summary) in trees.iter_mut().zip(summaries) {
-        nodes[index] = IntegralNode {
-            weighted_premul: summary.premul,
-            coc_min: summary.coc_min,
-            coc_max: summary.coc_max,
-            weighted_valid: summary.valid,
-            occupied_area: summary.occupied,
-        }
-        .pack();
+        nodes[index] = summary.pack();
     }
     summaries
 }
@@ -339,6 +405,34 @@ mod tests {
             }
             assert!(visits.iter().all(|count| *count == 1), "{width}x{height}");
         }
+    }
+
+    #[test]
+    /// Verifies that blocks built on several threads equal a tree built on one.
+    fn threaded_build_equals_a_serial_build() {
+        let extent = UVec2::new(1100, 530);
+        let pixel = |position: UVec2| {
+            let value = ((position.x * 31 + position.y * 17) % 97) as f32;
+            [IntegralPixel {
+                premul: Vec4::splat(value / 97.0),
+                coc: value * 0.2,
+                valid: f32::from(!position.x.is_multiple_of(5)),
+                occupied: 1.0,
+            }]
+        };
+        let [threaded] = build_integral_trees_packed(extent.x, extent.y, pixel);
+        let mut serial = vec![[0; 8]; threaded.len()];
+        let mut next = 0;
+        let _ = build_subtree(
+            &mut [serial.as_mut_slice()],
+            &mut next,
+            &pixel,
+            extent,
+            UVec2::ZERO,
+            integral_root_size(extent.x, extent.y),
+        );
+        assert_eq!(next, serial.len());
+        assert_eq!(threaded, serial);
     }
 
     #[test]
