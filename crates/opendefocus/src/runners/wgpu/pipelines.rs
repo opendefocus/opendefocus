@@ -60,9 +60,13 @@ impl WgpuRunner {
             )
         };
         if high {
+            let (gather, far_occlusion) = join_compiles(
+                || create("adaptive_convolution_high"),
+                || create("adaptive_far_occlusion"),
+            );
             GatherPipelines {
-                gather: create("adaptive_convolution_high"),
-                far_occlusion: Some(create("adaptive_far_occlusion")),
+                gather,
+                far_occlusion: Some(far_occlusion),
             }
         } else {
             GatherPipelines {
@@ -314,4 +318,24 @@ impl WgpuRunner {
             cache: None,
         })
     }
+}
+
+/// Runs two pipeline compilations at the same time and returns both pipelines. They take several hundred milliseconds
+/// each on first use, and the driver compiles them independently.
+#[cfg(not(target_arch = "wasm32"))]
+fn join_compiles<T: Send>(first: impl FnOnce() -> T, second: impl FnOnce() -> T + Send) -> (T, T) {
+    std::thread::scope(|scope| {
+        let second = scope.spawn(second);
+        let first = first();
+        match second.join() {
+            Ok(second) => (first, second),
+            Err(panic) => std::panic::resume_unwind(panic),
+        }
+    })
+}
+
+/// Runs two pipeline compilations one after the other: the web has no threads.
+#[cfg(target_arch = "wasm32")]
+fn join_compiles<T>(first: impl FnOnce() -> T, second: impl FnOnce() -> T) -> (T, T) {
+    (first(), second())
 }
