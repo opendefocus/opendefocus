@@ -372,20 +372,19 @@ fn integral_trees_preserve_prepared_coverage_and_canonical_far_radius() {
     };
 
     let (near_nodes, far_nodes) = build_gather_integral_nodes(&prepared).unwrap();
-    // Root is packed node 0. Layout: premul 0..4, bounds 4..8,
-    // children 8..12, coc_min 12, coc_max 13, weighted_valid 14,
-    // occupied_area 15.
-    let field = |node: &[u32; 16], index: usize| f32::from_bits(node[index]);
+    // Root is packed node 0. Layout: premul 0..4, coc_min 4, coc_max 5,
+    // weighted_valid 6, occupied_area 7.
+    let field = |node: &[u32; 8], index: usize| f32::from_bits(node[index]);
     let (near_root, far_root) = (&near_nodes[0], &far_nodes[0]);
 
     // smoothstep(1,2,1.5) = 0.5, applied to the prepared coverage.
-    assert!((field(near_root, 15) - 1.0).abs() < 1e-6);
-    assert!((field(near_root, 14) - 4.0 * 0.25 / 2.25).abs() < 1e-6);
+    assert!((field(near_root, 7) - 1.0).abs() < 1e-6);
+    assert!((field(near_root, 6) - 4.0 * 0.25 / 2.25).abs() < 1e-6);
     // Near RGBA is premultiplied, so the node stores recovered straight color.
-    assert!((field(near_root, 0) - field(near_root, 14) * 0.5).abs() < 1e-6);
-    assert_eq!(field(far_root, 12), 8.0);
-    assert_eq!(field(far_root, 13), 8.0);
-    assert_eq!(field(far_root, 14), 4.0 / 64.0);
+    assert!((field(near_root, 0) - field(near_root, 6) * 0.5).abs() < 1e-6);
+    assert_eq!(field(far_root, 4), 8.0);
+    assert_eq!(field(far_root, 5), 8.0);
+    assert_eq!(field(far_root, 6), 4.0 / 64.0);
 }
 
 #[test]
@@ -407,6 +406,6 @@ fn empty_single_pixel_hierarchy_has_a_nonempty_gpu_binding_payload() {
     assert!(near.is_empty() && far.is_empty());
     assert_eq!(
         build_gather_integral_nodes(&prepared).unwrap(),
-        (vec![[0; 16]], vec![[0; 16]])
+        (vec![[0; 8]], vec![[0; 8]])
     );
 }

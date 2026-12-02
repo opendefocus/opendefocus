@@ -155,21 +155,21 @@ struct StreamSourceResources {
     near_nodes: wgpu::Buffer,
     /// Packed far-layer integral tree buffer.
     far_nodes: wgpu::Buffer,
-    /// Buffer of subtree end indices.
-    subtree_buffer: wgpu::Buffer,
+    /// Buffer of the topology shared by the trees.
+    topology: wgpu::Buffer,
 }
 
-/// Estimates the GPU bytes a chunk needs: its source and four base-level layers at 16 bytes per pixel, its integral nodes at 64 bytes each, its subtree ends at 4 bytes each, and 512 KiB for allocation rounding.
+/// Estimates the GPU bytes a chunk needs: its source and four base-level layers at 16 bytes per pixel, its integral nodes at 32 bytes each, their topology at 16 bytes each, and 512 KiB for allocation rounding.
 fn stream_source_resource_bytes(chunk: &AdaptiveSourceChunk) -> u64 {
     let pixels = (chunk.prepared.width as u64).saturating_mul(chunk.prepared.height as u64);
     let texture_bytes = pixels.saturating_mul(5 * 16); // source + four base-level layers
-    let near_nodes = (chunk.near_integral_nodes.len() as u64).saturating_mul(64);
-    let far_nodes = (chunk.far_integral_nodes.len() as u64).saturating_mul(64);
-    let subtree_ends = (chunk.subtree_ends.len() as u64).saturating_mul(4);
+    let near_nodes = (chunk.near_integral_nodes.len() as u64).saturating_mul(32);
+    let far_nodes = (chunk.far_integral_nodes.len() as u64).saturating_mul(32);
+    let topology = (chunk.topology.len() as u64).saturating_mul(16);
     let resources = texture_bytes
         .saturating_add(near_nodes)
         .saturating_add(far_nodes)
-        .saturating_add(subtree_ends);
+        .saturating_add(topology);
     // Reserve one 64 KiB allocation granule per retained GPU resource to
     // conservatively account for texture/buffer allocation rounding.
     resources.saturating_add(8 * 64 * 1024)

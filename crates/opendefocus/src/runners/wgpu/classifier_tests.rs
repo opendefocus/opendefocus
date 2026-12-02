@@ -1,36 +1,9 @@
-//! Tests for the tile classifier, subtree ends and native shader validation.
+//! Tests for the tile classifier and native shader validation.
 use ndarray::{Array2, Array3};
 
 use crate::runners::adaptive::classifier_overlay;
 
 use super::WgpuRunner;
-
-#[test]
-/// Verifies subtree ends skip only the nodes contained in each subtree.
-fn subtree_ends_skip_only_contained_preorder_nodes() {
-    let [packed] = crate::kernel::build_integral_trees_packed(5, 3, |_| {
-        [crate::kernel::IntegralPixel {
-            coc: 4.0,
-            valid: 1.0,
-            ..Default::default()
-        }]
-    });
-    // Packed words 4..8 hold the node bounds (x, y, z, w).
-    let bounds = |node: &[u32; 16]| [node[4], node[5], node[6], node[7]];
-    let ends = super::integral_subtree_ends(&packed).unwrap();
-    assert_eq!(ends[0] as usize, packed.len());
-    for (index, node) in packed.iter().enumerate() {
-        let [x, y, z, w] = bounds(node);
-        for (next, candidate) in packed.iter().enumerate().skip(index + 1) {
-            let [cx, cy, cz, cw] = bounds(candidate);
-            let contained = cx >= x && cy >= y && cz <= z && cw <= w;
-            assert_eq!(contained, next < ends[index] as usize);
-        }
-    }
-    let mut invalid = packed;
-    invalid[0][8] = 0;
-    assert!(super::integral_subtree_ends(&invalid).is_err());
-}
 
 #[test]
 /// Verifies every native adaptive shader passes Naga validation.

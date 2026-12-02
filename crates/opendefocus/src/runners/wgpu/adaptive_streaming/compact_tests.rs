@@ -32,7 +32,7 @@ fn streamed_opacity_requires_every_source_core_to_be_opaque() {
         },
         near_integral_nodes: Vec::new(),
         far_integral_nodes: Vec::new(),
-        subtree_ends: Vec::new(),
+        topology: Vec::new(),
     };
     let chunks = [chunk(1.0), chunk(0.0)];
     assert!(stream_sources_are_opaque(&chunks[..1]));

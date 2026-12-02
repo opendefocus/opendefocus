@@ -1,4 +1,4 @@
-//! Adaptive gather dispatch on the WGPU runner: frame-level entry points, the shared implementation, and the integral subtree end computation.
+//! Adaptive gather dispatch on the WGPU runner: frame-level entry points, the shared implementation, and the cached integral topology.
 /// Aperture texture and bounds upload.
 mod aperture;
 /// Bind group, pipeline selection and the gather pass.
@@ -16,7 +16,8 @@ use crate::convolve_settings::{ConvolveSettings, GlobalFlags};
 use crate::error::{Error, Result};
 use crate::renders::resize::MipmapBuffer;
 use crate::runners::adaptive::{
-    PreparedLayers, adaptive_gather_tile_class, adaptive_layer_search_radii,
+    EMPTY_TOPOLOGY, PreparedLayers, adaptive_gather_tile_class, adaptive_layer_search_radii,
+    gather_integral_topology,
 };
 use dispatch::GatherBindings;
 pub(super) use dispatch::GatherPipelines;
@@ -223,9 +224,8 @@ impl WgpuRunner {
         let (width, height) = (geometry.width, geometry.height);
         let (near_nodes, far_nodes) =
             integral_trees(prepared, use_integrals, geometry.max_storage)?;
-        // Both trees have the same preorder spatial topology; binding 16 stores
-        // the exclusive subtree end for each preorder node.
-        let subtree_ends = integral_subtree_ends(&near_nodes)?;
+        let topology =
+            self.integral_topology(width, height, use_integrals, geometry.max_storage)?;
         let plain_circle = aperture.is_none()
             && !GlobalFlags::from_bits_retain(lens.map_or(0, |lens| lens.flags))
                 .intersects(GlobalFlags::USE_NON_UNIFORM | GlobalFlags::AXIAL_ABERRATION_ENABLE);
@@ -299,10 +299,6 @@ impl WgpuRunner {
             "Adaptive far integral hierarchy",
             bytemuck::cast_slice(&far_nodes),
         );
-        let subtree_buffer = self.storage_buffer(
-            "Adaptive integral subtree ends",
-            bytemuck::cast_slice(&subtree_ends),
-        );
         let disc_shift = disc_shift(lens);
         let params = self.uniform_buffer(
             "Adaptive gather parameters",
@@ -335,7 +331,7 @@ impl WgpuRunner {
             integral_nodes: [&near_nodes_buffer, &far_nodes_buffer],
             aperture_view: aperture_view.as_ref().unwrap_or(&source_view),
             aperture_bounds: &aperture_bounds,
-            subtree_ends: &subtree_buffer,
+            topology: &topology,
         };
         let pipelines = self.gather_pipeline(
             use_integrals,
@@ -352,6 +348,43 @@ impl WgpuRunner {
 }
 
 impl WgpuRunner {
+    /// Returns the buffer with the topology of the integral trees of a `width` by `height` frame. It depends on the
+    /// size only, so the buffer of the last size is kept. Without `use_integrals` it is a placeholder, because the
+    /// shader still binds it.
+    ///
+    /// # Errors
+    /// Returns `SizeLimitExceeded` when the topology does not fit 16-bit bounds or `max_storage` bytes.
+    fn integral_topology(
+        &self,
+        width: u32,
+        height: u32,
+        use_integrals: bool,
+        max_storage: u64,
+    ) -> Result<wgpu::Buffer> {
+        let label = "Adaptive integral topology";
+        if !use_integrals {
+            return Ok(self.storage_buffer(label, bytemuck::bytes_of(&EMPTY_TOPOLOGY)));
+        }
+        // A poisoned lock still holds a valid cache: the entry is replaced whole.
+        let mut cached = self
+            .integral_topology_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((size, buffer)) = cached.as_ref()
+            && *size == (width, height)
+        {
+            return Ok(buffer.clone());
+        }
+        let topology = gather_integral_topology(width, height)?;
+        let bytes: &[u8] = bytemuck::cast_slice(&topology);
+        if bytes.len() as u64 > max_storage {
+            return Err(Error::SizeLimitExceeded);
+        }
+        let buffer = self.storage_buffer(label, bytes);
+        *cached = Some(((width, height), buffer.clone()));
+        Ok(buffer)
+    }
+
     /// Creates the gather output buffer for `geometry`: the gathered layout, followed by the per-channel hidden far
     /// validity when `per_channel_hidden` (exact gathers through apertures whose channels weigh differently).
     ///
@@ -392,27 +425,4 @@ struct GatherRequest<'a> {
     aperture: Option<&'a MipmapBuffer>,
     /// Whether the fused plain-circle Accurate specialization may be used.
     fused_capped_circle: bool,
-}
-
-/// Returns, for each packed node, the index just past its preorder subtree. A single empty root returns `[1]`.
-/// # Errors
-/// Returns `SizeLimitExceeded` when a node index does not fit in `u32`, and `InvalidDimensions` when a child index is out of range.
-pub(crate) fn integral_subtree_ends(nodes: &[[u32; 16]]) -> Result<Vec<u32>> {
-    if nodes == [[0u32; 16]] {
-        return Ok(vec![1]);
-    }
-    let mut ends = vec![0u32; nodes.len()];
-    for index in (0..nodes.len()).rev() {
-        let mut end = u32::try_from(index + 1).map_err(|_| Error::SizeLimitExceeded)?;
-        for &child in &nodes[index][8..12] {
-            if child != u32::MAX && child & (1 << 31) == 0 {
-                if child as usize <= index || child as usize >= nodes.len() {
-                    return Err(Error::InvalidDimensions);
-                }
-                end = end.max(ends[child as usize]);
-            }
-        }
-        ends[index] = end;
-    }
-    Ok(ends)
 }

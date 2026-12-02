@@ -44,10 +44,25 @@ struct ConvolveSettings {
     _padding: u32,
 };
 
+// Stored sums of a tree node. Where it lies is in `topology`, which the near
+// and far trees share and which depends on the frame size only; keeping it out
+// of the nodes halves what a visit reads and measured 12% to 16% of a plain
+// disc frame on Metal.
+struct NodeSums {
+    weighted_premul: vec4<f32>,
+    coc_min: f32,
+    coc_max: f32,
+    weighted_valid: f32,
+    occupied_area: f32,
+};
+
+// A node with its place: exclusive preorder end of its subtree, and the half
+// size of its block with one flag per leaf child in the top four bits.
 struct IntegralNode {
     weighted_premul: vec4<f32>,
     bounds: vec4<u32>,
-    children: vec4<u32>,
+    subtree_end: u32,
+    leaves: u32,
     coc_min: f32,
     coc_max: f32,
     weighted_valid: f32,
@@ -135,11 +150,11 @@ struct Interval {
 @group(0) @binding(9) var<storage, read> sample_offsets: array<f32>;
 @group(0) @binding(10) var<storage, read> near_search_radii: array<f32>;
 @group(0) @binding(11) var<uniform> lens: ConvolveSettings;
-@group(0) @binding(12) var<storage, read> near_nodes: array<IntegralNode>;
-@group(0) @binding(13) var<storage, read> far_nodes: array<IntegralNode>;
+@group(0) @binding(12) var<storage, read> near_nodes: array<NodeSums>;
+@group(0) @binding(13) var<storage, read> far_nodes: array<NodeSums>;
 @group(0) @binding(14) var aperture: texture_2d<f32>;
 @group(0) @binding(15) var<storage, read> aperture_bounds: array<ApertureBounds>;
-@group(0) @binding(16) var<storage, read> subtree_ends: array<u32>;
+@group(0) @binding(16) var<storage, read> topology: array<vec4<u32>>;
 
 override PLAIN_CIRCLE: bool = false;
 override FUSED_CAPPED_CIRCLE: bool = false;
@@ -154,8 +169,6 @@ override LENS_SPECIALIZED: bool = false;
 override LENS_FLAGS: u32 = 0u;
 override NON_UNIFORM_FLAGS: u32 = 0u;
 
-const EMPTY_REF: u32 = 0xffffffffu;
-const LEAF_REF_BIT: u32 = 0x80000000u;
 const CHANNEL_MASK: u32 = 0x0fu;
 const GLOBAL_SIMPLE_DISC: u32 = 0x02u;
 const GLOBAL_USE_NON_UNIFORM: u32 = 0x08u;
@@ -855,8 +868,20 @@ fn aperture_node_class_for(
 }
 
 fn load_node(index: u32, near_tree: bool) -> IntegralNode {
-    if near_tree { return near_nodes[index]; }
-    return far_nodes[index];
+    let place = topology[index];
+    var sums: NodeSums;
+    if near_tree { sums = near_nodes[index]; } else { sums = far_nodes[index]; }
+    let bounds = vec4<u32>(place.x & 0xffffu, place.x >> 16u, place.y & 0xffffu, place.y >> 16u);
+    return IntegralNode(sums.weighted_premul, bounds, place.z, place.w, sums.coc_min, sums.coc_max, sums.weighted_valid, sums.occupied_area);
+}
+
+// Whether child `child` of a node is a single pixel, which is visited here.
+fn has_leaf(node: IntegralNode, child: u32) -> bool {
+    return (node.leaves & (1u << (28u + child))) != 0u;
+}
+
+fn leaf_position(node: IntegralNode, child: u32) -> vec2<u32> {
+    return node.bounds.xy + vec2<u32>(child & 1u, child >> 1u) * (node.leaves & 0x0fffffffu);
 }
 
 fn tree_length(near_tree: bool) -> u32 {
@@ -909,14 +934,14 @@ fn circle_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potenti
     while reference < count {
         let node = load_node(reference, near_tree);
         if !potential && node.weighted_valid <= 0.0 {
-            reference = subtree_ends[reference];
+            reference = node.subtree_end;
             continue;
         }
         let minimum = select(node.coc_min, potential_radius, potential);
         let maximum = select(node.coc_max, potential_radius, potential);
         let classification = aperture_node_class(node.bounds, destination, minimum, maximum, sign_value, 1.0);
         if classification.empty_mask == CHANNEL_MASK {
-            reference = subtree_ends[reference];
+            reference = node.subtree_end;
         } else if classification.accept_mask == CHANNEL_MASK {
             let coefficient = classification.coefficient.x;
             if potential {
@@ -929,15 +954,13 @@ fn circle_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potenti
                 result.valid += vec4<f32>(node.weighted_valid * coefficient);
                 result.presence = max(result.presence, vec4<f32>(node.coc_max));
             }
-            reference = subtree_ends[reference];
+            reference = node.subtree_end;
         } else {
-            // Nodes are preorder-contiguous. Evaluate tagged pixel children
-            // here; advancing visits the internal children exactly once.
+            // Nodes are preorder-contiguous. Evaluate pixel children here;
+            // advancing visits the internal children exactly once.
             for (var child = 0u; child < 4u; child++) {
-                let leaf = node.children[child];
-                if leaf != EMPTY_REF && (leaf & LEAF_REF_BIT) != 0u {
-                    let index = leaf & ~LEAF_REF_BIT;
-                    let position = vec2<u32>(index % settings.frame.x, index / settings.frame.x);
+                if has_leaf(node, child) {
+                    let position = leaf_position(node, child);
                     let distance = vec2<f32>(position) - vec2<f32>(destination);
                     if potential {
                         let weight = aperture_weight(destination, distance, sign_value * potential_radius, 1.0).x;
@@ -996,7 +1019,7 @@ fn integrate_fused_capped_circle(destination: vec2<u32>) -> FusedCircleIntegral 
     var potential_skip_end = 0u;
     while reference < count {
         let node = load_node(reference, true);
-        let subtree_end = subtree_ends[reference];
+        let subtree_end = node.subtree_end;
         var front_active = reference >= front_skip_end;
         var potential_active = reference >= potential_skip_end;
         var front_class = NodeClass(0u, 0u, vec4<f32>(0.0));
@@ -1052,10 +1075,8 @@ fn integrate_fused_capped_circle(destination: vec2<u32>) -> FusedCircleIntegral 
         }
 
         for (var child = 0u; child < 4u; child++) {
-            let leaf = node.children[child];
-            if leaf != EMPTY_REF && (leaf & LEAF_REF_BIT) != 0u {
-                let index = leaf & ~LEAF_REF_BIT;
-                let position = vec2<u32>(index % settings.frame.x, index / settings.frame.x);
+            if has_leaf(node, child) {
+                let position = leaf_position(node, child);
                 let distance = vec2<f32>(position) - vec2<f32>(destination);
                 let pixel = load_integral_pixel(position, true);
                 var front_weight = 0.0;
@@ -1107,7 +1128,7 @@ fn integrate_disk(destination: vec2<u32>, sign_value: f32, search_radius: f32, n
     var reference = 0u;
     while reference < node_count {
         let node = load_node(reference, near_tree);
-        let subtree_end = subtree_ends[reference];
+        let subtree_end = node.subtree_end;
         if node.weighted_valid <= 0.0 {
             reference = subtree_end;
             continue;
@@ -1127,10 +1148,8 @@ fn integrate_disk(destination: vec2<u32>, sign_value: f32, search_radius: f32, n
         }
         skip = settle_channels(skip, active_mask & ~descend, subtree_end);
         for (var child = 0u; child < 4u; child++) {
-            let leaf = node.children[child];
-            if leaf != EMPTY_REF && (leaf & LEAF_REF_BIT) != 0u {
-                let index = leaf & ~LEAF_REF_BIT;
-                let leaf_result = disk_leaf(vec2<u32>(index % frame.x, index / frame.x), origin, destination, sign_value, search_radius, near_tree, descend);
+            if has_leaf(node, child) {
+                let leaf_result = disk_leaf(leaf_position(node, child), origin, destination, sign_value, search_radius, near_tree, descend);
                 result.premul += leaf_result.premul;
                 result.valid += leaf_result.valid;
                 result.presence = max(result.presence, leaf_result.presence);
@@ -1190,9 +1209,9 @@ fn integrate_potential(destination: vec2<u32>, radii: vec4<f32>, sign_value: f32
     var skip = settle_channels(vec4<u32>(0u), CHANNEL_MASK & ~root_mask, node_count);
     var reference = 0u;
     while reference < node_count {
-        let node = near_nodes[reference];
+        let node = load_node(reference, true);
         let bounds = node.bounds + vec4<u32>(origin, origin);
-        let subtree_end = subtree_ends[reference];
+        let subtree_end = node.subtree_end;
         let active_mask = active_channels(reference, skip);
         var descend = active_mask;
         let area = f32((node.bounds.z - node.bounds.x) * (node.bounds.w - node.bounds.y));
@@ -1229,10 +1248,8 @@ fn integrate_potential(destination: vec2<u32>, radii: vec4<f32>, sign_value: f32
         }
         skip = settle_channels(skip, active_mask & ~descend, subtree_end);
         for (var child = 0u; child < 4u; child++) {
-            let leaf = node.children[child];
-            if leaf != EMPTY_REF && (leaf & LEAF_REF_BIT) != 0u {
-                let index = leaf & ~LEAF_REF_BIT;
-                let leaf_result = potential_leaf(vec2<u32>(index % frame.x, index / frame.x), origin, destination, radii, sign_value, same_radius, descend);
+            if has_leaf(node, child) {
+                let leaf_result = potential_leaf(leaf_position(node, child), origin, destination, radii, sign_value, same_radius, descend);
                 result.premul += leaf_result.premul;
                 result.valid += leaf_result.valid;
             }
@@ -1268,10 +1285,6 @@ fn integrate_local(destination: vec2<u32>, origin: vec2<u32>, extent: vec2<u32>)
     var result = LocalIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
     let frame = extent;
     if frame.x == 0u || frame.y == 0u { return result; }
-    var refs: array<u32, 64>;
-    refs[0] = select(0u, LEAF_REF_BIT, frame.x == 1u && frame.y == 1u);
-    var stack_len = 1u;
-    let node_count = arrayLength(&near_nodes);
     let full_traversal = (lens_flags() & (GLOBAL_USE_NON_UNIFORM | GLOBAL_AXIAL_ABERRATION)) != 0u;
     var local_support_radius = 2.5;
     if PLAIN_CIRCLE || (lens_flags() & GLOBAL_SIMPLE_DISC) != 0u {
@@ -1285,55 +1298,58 @@ fn integrate_local(destination: vec2<u32>, origin: vec2<u32>, extent: vec2<u32>)
               lens.filter_resolution.x > 0u && lens.filter_resolution.y > 0u {
         local_support_radius += length(4.0 / vec2<f32>(lens.filter_resolution));
     }
-    while stack_len > 0u {
-        stack_len -= 1u;
-        let reference = refs[stack_len];
-        if reference != EMPTY_REF {
-            if (reference & LEAF_REF_BIT) != 0u {
-                let index = reference & ~LEAF_REF_BIT;
-                let position = vec2<u32>(index % frame.x, index / frame.x);
-                if position.y < frame.y {
-                    let metadata = textureLoad(near_metadata, vec2<i32>(position), 0);
-                    let valid = clamp(metadata.y, 0.0, 1.0);
-                    let distance = vec2<f32>(position + origin) - vec2<f32>(destination);
-                    let support = aperture_weight(destination, distance, 2.0, 1.0);
-                    result.support_weight += support;
-                    result.occupied_support += support * valid;
-                    if valid > 0.0 {
-                        let coc = metadata.x / valid;
-                        if coc > 0.5 {
-                            let t = clamp((coc - 1.0), 0.0, 1.0);
-                            let local_fraction = 1.0 - t * t * (3.0 - 2.0 * t);
-                            if local_fraction > 0.0 {
-                                let color = textureLoad(near_color, vec2<i32>(position), 0) / valid;
-                                let weight = aperture_weight(destination, distance, coc, 1.0) * (valid * local_fraction);
-                                result.premul += color * weight;
-                                result.local_weight += weight;
-                            }
-                        }
-                    }
-                }
-            } else if reference < node_count {
-                let node = near_nodes[reference];
-                let bounds = node.bounds + vec4<u32>(origin, origin);
-                var include = full_traversal;
-                if full_traversal {
-                    let support = aperture_node_class(bounds, destination, 0.5, 2.0, 1.0, 1.0);
-                    include = support.empty_mask != CHANNEL_MASK;
-                } else {
-                    let min_x = max(max(f32(bounds.x) - f32(destination.x), 0.0), f32(destination.x) - f32(bounds.z - 1u));
-                    let min_y = max(max(f32(bounds.y) - f32(destination.y), 0.0), f32(destination.y) - f32(bounds.w - 1u));
-                    include = dot(vec2<f32>(min_x, min_y), vec2<f32>(min_x, min_y)) <= local_support_radius * local_support_radius;
-                }
-                if include {
-                    for (var child_index = 4u; child_index > 0u; child_index--) {
-                        let child = node.children[child_index - 1u];
-                        if child != EMPTY_REF && stack_len < 64u {
-                            refs[stack_len] = child;
-                            stack_len += 1u;
-                        }
-                    }
-                }
+    if frame.x == 1u && frame.y == 1u { return local_leaf(vec2<u32>(0u), destination, origin); }
+    let node_count = arrayLength(&near_nodes);
+    var reference = 0u;
+    while reference < node_count {
+        let node = load_node(reference, true);
+        let bounds = node.bounds + vec4<u32>(origin, origin);
+        var include = full_traversal;
+        if full_traversal {
+            let support = aperture_node_class(bounds, destination, 0.5, 2.0, 1.0, 1.0);
+            include = support.empty_mask != CHANNEL_MASK;
+        } else {
+            let min_x = max(max(f32(bounds.x) - f32(destination.x), 0.0), f32(destination.x) - f32(bounds.z - 1u));
+            let min_y = max(max(f32(bounds.y) - f32(destination.y), 0.0), f32(destination.y) - f32(bounds.w - 1u));
+            include = dot(vec2<f32>(min_x, min_y), vec2<f32>(min_x, min_y)) <= local_support_radius * local_support_radius;
+        }
+        if !include {
+            reference = node.subtree_end;
+            continue;
+        }
+        for (var child = 0u; child < 4u; child++) {
+            if has_leaf(node, child) {
+                let leaf = local_leaf(leaf_position(node, child), destination, origin);
+                result.premul += leaf.premul;
+                result.local_weight += leaf.local_weight;
+                result.support_weight += leaf.support_weight;
+                result.occupied_support += leaf.occupied_support;
+            }
+        }
+        reference += 1u;
+    }
+    return result;
+}
+
+// Local-layer terms of the near pixel at `position` of the tree at `origin`.
+fn local_leaf(position: vec2<u32>, destination: vec2<u32>, origin: vec2<u32>) -> LocalIntegral {
+    var result = LocalIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+    let metadata = textureLoad(near_metadata, vec2<i32>(position), 0);
+    let valid = clamp(metadata.y, 0.0, 1.0);
+    let distance = vec2<f32>(position + origin) - vec2<f32>(destination);
+    let support = aperture_weight(destination, distance, 2.0, 1.0);
+    result.support_weight += support;
+    result.occupied_support += support * valid;
+    if valid > 0.0 {
+        let coc = metadata.x / valid;
+        if coc > 0.5 {
+            let t = clamp((coc - 1.0), 0.0, 1.0);
+            let local_fraction = 1.0 - t * t * (3.0 - 2.0 * t);
+            if local_fraction > 0.0 {
+                let color = textureLoad(near_color, vec2<i32>(position), 0) / valid;
+                let weight = aperture_weight(destination, distance, coc, 1.0) * (valid * local_fraction);
+                result.premul += color * weight;
+                result.local_weight += weight;
             }
         }
     }
@@ -1572,12 +1588,7 @@ fn node_distance_range(bounds: vec4<u32>, destination: vec2<u32>) -> vec2<f32> {
 }
 
 // Leaf pixels of the far tree are visited at their parent; a one-pixel frame
-// has no node and its single pixel is the leaf at index 0.
-fn far_leaf_position(leaf: u32, extent: vec2<u32>) -> vec2<u32> {
-    let index = leaf & ~LEAF_REF_BIT;
-    return vec2<u32>(index % extent.x, index / extent.x);
-}
-
+// has no node and its single pixel is the only leaf.
 fn far_tree_is_single_pixel(extent: vec2<u32>) -> bool {
     return all(extent == vec2<u32>(1u));
 }
@@ -1622,7 +1633,7 @@ fn far_walk(mode: u32, destination: vec2<u32>, occlusion: FarOcclusion, origin: 
     let count = tree_length(false);
     var reference = 0u;
     while reference < count {
-        let node = far_nodes[reference];
+        let node = load_node(reference, false);
         let bounds = node.bounds + vec4<u32>(origin, origin);
         var step: FarStep;
         if mode == FAR_WALK_COVER {
@@ -1632,13 +1643,12 @@ fn far_walk(mode: u32, destination: vec2<u32>, occlusion: FarOcclusion, origin: 
         }
         if !step.descend {
             sums = far_walk_add(sums, step.sums);
-            reference = subtree_ends[reference];
+            reference = node.subtree_end;
             continue;
         }
         for (var child = 0u; child < 4u; child++) {
-            let leaf = node.children[child];
-            if leaf != EMPTY_REF && (leaf & LEAF_REF_BIT) != 0u {
-                sums = far_walk_add(sums, far_walk_leaf(mode, far_leaf_position(leaf, extent), destination, occlusion, origin));
+            if has_leaf(node, child) {
+                sums = far_walk_add(sums, far_walk_leaf(mode, leaf_position(node, child), destination, occlusion, origin));
             }
         }
         reference += 1u;
