@@ -674,3 +674,96 @@ async fn hardware_pyramid_preserves_layers_energy_and_odd_edges() {
             .all(|v| v.is_finite())
     }));
 }
+
+#[tokio::test]
+#[ignore = "requires an available hardware GPU"]
+#[allow(
+    clippy::float_cmp,
+    reason = "the far plate copies source colours unchanged"
+)]
+/// Hardware check that a focused row does not replace a nearer far surface behind blurred foreground.
+async fn hardware_far_plate_uses_the_nearest_background() {
+    let runner = WgpuRunner::new_adaptive()
+        .await
+        .expect("hardware GPU required");
+    let (width, height) = (64usize, 64usize);
+    // Foreground right of column 32 over a far surface; row 40 downwards is exactly focused.
+    let coc = Array2::from_shape_fn((height, width), |(y, x)| match (x >= 32, y >= 40) {
+        (true, _) => 16.0,
+        (false, true) => 0.0,
+        (false, false) => -8.0,
+    });
+    let source = Array3::from_shape_fn((height, width, 4), |(y, x, channel)| {
+        match (x >= 32, y >= 40) {
+            (true, _) => [1.0, 0.0, 0.0, 1.0][channel],
+            (false, true) => [0.0, 1.0, 0.0, 1.0][channel],
+            (false, false) => [0.0, 0.0, 1.0, 1.0][channel],
+        }
+    });
+    let prepared = runner
+        .prepare_adaptive_layers(&source, &coc, 16.0, CocPolarity::PositiveForeground)
+        .await
+        .unwrap();
+    // The focused row is within reach of every sampled row above it.
+    for y in [26, 30, 34] {
+        let pixel = prepared.pixels[y * width + 34];
+        assert_eq!(pixel.far_rgba, [0.0, 0.0, 1.0, 1.0], "row {y}");
+        assert_eq!(pixel.far_coc, -8.0, "row {y}");
+    }
+    let beside_focus = prepared.pixels[50 * width + 34];
+    assert_eq!(beside_focus.far_rgba, [0.0, 1.0, 0.0, 1.0]);
+    assert_eq!(beside_focus.far_coc, 0.0);
+}
+
+#[tokio::test]
+#[ignore = "requires an available hardware GPU"]
+/// Hardware check that a surface running through the focal plane continues as itself without its highlights.
+async fn hardware_focus_ramp_continues_as_itself() {
+    let runner = WgpuRunner::new_adaptive()
+        .await
+        .expect("hardware GPU required");
+    let (width, height) = (48usize, 96usize);
+    let (focus_row, max_radius) = (40usize, 32.0f32);
+    let highlight = (focus_row + 20, 24usize);
+    for focus_offset in [0.0f32, 0.3] {
+        let coc = Array2::from_shape_fn((height, width), |(y, _)| {
+            (1.3 * (y as f32 - focus_row as f32 + focus_offset)).clamp(-max_radius, max_radius)
+        });
+        let source = Array3::from_shape_fn((height, width, 4), |(y, x, channel)| {
+            if channel == 3 {
+                1.0
+            } else if (y, x) == highlight {
+                50.0
+            } else {
+                0.25 + 0.5 * y as f32 / height as f32
+            }
+        });
+        let prepared = runner
+            .prepare_adaptive_layers(&source, &coc, max_radius, CocPolarity::PositiveForeground)
+            .await
+            .unwrap();
+        for y in focus_row + 4..focus_row + 28 {
+            let pixel = prepared.pixels[y * width + 24];
+            let distance = (y - focus_row) as f32;
+            assert!(pixel.far_valid > 0.999, "row {y}");
+            assert!(
+                pixel.far_coc < 0.0 && -pixel.far_coc <= distance + 0.01,
+                "row {y}: far disc {} crosses the focal plane {distance} rows away",
+                pixel.far_coc
+            );
+            if (y, 24) == highlight {
+                assert!(
+                    pixel.far_rgba[0] < 1.0,
+                    "highlight repeated in the far plate"
+                );
+            } else {
+                let own = source[[y, 24, 0]];
+                assert!(
+                    (pixel.far_rgba[0] - own).abs() < 1e-4,
+                    "row {y}: {} != {own}",
+                    pixel.far_rgba[0]
+                );
+            }
+        }
+    }
+}

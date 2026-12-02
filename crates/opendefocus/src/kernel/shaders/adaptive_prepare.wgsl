@@ -126,6 +126,67 @@ fn jump_flood(@builtin(global_invocation_id) gid: vec3<u32>) {
     seeds_out[out_i + 3u] = focus_best_y;
 }
 
+// Pixels to either side of a seed at which the CoC is compared. Seeds keep one
+// pixel of distance to the foreground, so this reaches past an antialiased edge.
+const RAMP_PROBE: f32 = 3.0;
+// Curvature of the CoC across a seed, relative to its change, up to which one
+// surface passes through the focal plane and from which it is a silhouette. A
+// plane has a CoC that is linear in screen space; a step has a ratio near one.
+const RAMP_RATIO: f32 = 0.25;
+const SILHOUETTE_RATIO: f32 = 0.5;
+
+// CoC at `position`, or zero outside the frame, with `inside` telling them apart.
+fn coc_at(position: vec2<i32>, inside: ptr<function, bool>) -> f32 {
+    if (any(position < vec2<i32>(0)) || position.x >= i32(params.width) || position.y >= i32(params.height)) {
+        *inside = false;
+        return 0.0;
+    }
+    return coc[pixel_index(u32(position.x), u32(position.y))];
+}
+
+// One where the surface at `seed` runs on through the focal plane as the
+// foreground at `pixel`, zero where `pixel` belongs to a silhouette in front of
+// it: the CoC is linear across the seed and extrapolates to the pixel's own.
+fn ramp_weight(seed: vec2<i32>, pixel: vec2<i32>) -> f32 {
+    let direction = vec2<f32>(pixel - seed);
+    let distance = length(direction);
+    if (distance < 1.0) { return 0.0; }
+    let step = vec2<i32>(round(direction * (RAMP_PROBE / distance)));
+    var inside = true;
+    let ahead = coc_at(seed + step, &inside);
+    let center = coc_at(seed, &inside);
+    let behind = coc_at(seed - step, &inside);
+    let change = abs(ahead - behind);
+    if (!inside || change <= 0.0) { return 0.0; }
+    let curvature = abs(ahead - 2.0 * center + behind) / change;
+    let pixel_coc = coc[pixel_index(u32(pixel.x), u32(pixel.y))];
+    let expected = min(center + (ahead - behind) * (0.5 * distance / length(vec2<f32>(step))), params.max_radius);
+    let mismatch = abs(pixel_coc - expected) / max(max(pixel_coc, expected), 1.0);
+    return 1.0 - smoothstep(RAMP_RATIO, SILHOUETTE_RATIO, max(curvature, mismatch));
+}
+
+fn source_at(position: vec2<i32>) -> vec4<f32> {
+    let inside = clamp(position, vec2<i32>(0), vec2<i32>(i32(params.width), i32(params.height)) - vec2<i32>(1));
+    let i = pixel_index(u32(inside.x), u32(inside.y)) * 4u;
+    return vec4<f32>(source[i], source[i + 1u], source[i + 2u], source[i + 3u]);
+}
+
+// Colour with which a ramp continues as itself at `pixel`: its own, without
+// highlights smaller than `radius`. The front layer already carries those;
+// repeating them under it would draw a second, smaller bokeh.
+fn ramp_color(pixel: vec2<i32>, radius: f32) -> vec4<f32> {
+    let reach = max(i32(ceil(radius)), 1);
+    var surround = vec4<f32>(0.0);
+    for (var oy = -1; oy <= 1; oy += 1) {
+        for (var ox = -1; ox <= 1; ox += 1) {
+            if (ox != 0 || oy != 0) {
+                surround = max(surround, source_at(pixel + vec2<i32>(ox, oy) * reach));
+            }
+        }
+    }
+    return min(source_at(pixel), surround);
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn compose_layers(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= params.width || gid.y >= params.height) { return; }
@@ -257,6 +318,8 @@ fn compose_layers(@builtin(global_invocation_id) gid: vec3<u32>) {
     // The defocused far plate continues behind focused occluders as before.
     // Exact-focus color is used only beneath a positive defocused near layer;
     // copying it into focused pixels would spread that silhouette through mips.
+    // It must also be nearer than the far plate: preferring it over a closer far
+    // surface switches plates at the reach and draws a line there.
     var continuation_x = sx;
     var continuation_y = sy;
     var continuation_is_focused = false;
@@ -266,7 +329,11 @@ fn compose_layers(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (coc[pixel] > 0.5 && focus_sx >= 0 && focus_sy >= 0) {
         let focus_dx = f32(focus_sx - i32(gid.x));
         let focus_dy = f32(focus_sy - i32(gid.y));
-        if (focus_dx * focus_dx + focus_dy * focus_dy <= focus_reach * focus_reach) {
+        let focus_dist2 = focus_dx * focus_dx + focus_dy * focus_dy;
+        let far_dx = f32(sx - i32(gid.x));
+        let far_dy = f32(sy - i32(gid.y));
+        let nearest = sx < 0 || sy < 0 || focus_dist2 <= far_dx * far_dx + far_dy * far_dy;
+        if (nearest && focus_dist2 <= focus_reach * focus_reach) {
             continuation_x = focus_sx;
             continuation_y = focus_sy;
             continuation_is_focused = true;
@@ -280,8 +347,23 @@ fn compose_layers(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (dx * dx + dy * dy > continuation_reach * continuation_reach) { return; }
     let far_pixel = u32(continuation_y) * params.width + u32(continuation_x);
     let far_i = far_pixel * 4u;
-    for (var c = 0u; c < 4u; c += 1u) { prepared[output_i + 4u + c] = source[far_i + c]; }
-    prepared[output_i + 9u] = select(coc[far_pixel], 0.0, continuation_is_focused);
+    // A surface that runs through the focal plane hides nothing. Copying its
+    // focused row under its own blur draws that row's texture as sharp blocks,
+    // so it continues as itself, blurred only as far as the crossing: a wider
+    // disc would bleed the foreground into the focused row.
+    var ramp = 0.0;
+    if (coc[pixel] > 0.5) {
+        ramp = ramp_weight(vec2<i32>(continuation_x, continuation_y), vec2<i32>(gid.xy));
+    }
+    let seed_coc = select(coc[far_pixel], 0.0, continuation_is_focused);
+    // Far seeds lie up to two pixels before the crossing; one of them is already subtracted.
+    let ramp_coc = -min(coc[pixel], max(distance_to_silhouette - 1.0, 0.0));
+    var ramp_plate = vec4<f32>(0.0);
+    if (ramp > 0.0) { ramp_plate = ramp_color(vec2<i32>(gid.xy), -ramp_coc); }
+    for (var c = 0u; c < 4u; c += 1u) {
+        prepared[output_i + 4u + c] = mix(source[far_i + c], ramp_plate[c], ramp);
+    }
+    prepared[output_i + 9u] = mix(seed_coc, ramp_coc, ramp);
     prepared[output_i + 12u] = distance_to_silhouette;
     prepared[output_i + 11u] = 1.0;
 }
