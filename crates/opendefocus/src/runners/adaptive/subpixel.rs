@@ -26,27 +26,29 @@ impl PreparedLayers {
     /// silhouette pixels. `near_rgba` is coverage-premultiplied, so dividing by
     /// `near_valid` recovers the prepared foreground color used by both gathers.
     pub(crate) fn decontaminated_source(&self, source: &Array3<f32>) -> Option<Array3<f32>> {
-        let mut corrected = None;
-        for (index, pixel) in self.pixels.iter().enumerate() {
+        let needs_correction = |index: &usize| {
+            let pixel = &self.pixels[*index];
             let coverage = pixel.near_valid;
-            if coverage <= 0.0 {
-                continue;
-            }
-            let y = index / self.width;
-            let x = index % self.width;
+            let (y, x) = (index / self.width, index % self.width);
             #[allow(
                 clippy::float_cmp,
                 reason = "exact equality decides whether a pixel needs correction; a tolerance would change which pixels are rewritten"
             )]
-            let needs_correction = coverage < 1.0
-                || (0..4)
-                    .any(|channel| source[[y, x, channel]] != pixel.near_rgba[channel] / coverage);
-            if !needs_correction {
-                continue;
-            }
+            let differs = || {
+                (0..4).any(|channel| source[[y, x, channel]] != pixel.near_rgba[channel] / coverage)
+            };
+            coverage > 0.0 && (coverage < 1.0 || differs())
+        };
+        let mut corrected = None;
+        let bands = crate::parallel::map_bands(self.pixels.len(), self.width, |band| {
+            band.filter(needs_correction).collect::<Vec<_>>()
+        });
+        for index in bands.into_iter().flatten() {
+            let pixel = &self.pixels[index];
+            let (y, x) = (index / self.width, index % self.width);
             let corrected = corrected.get_or_insert_with(|| source.clone());
             for channel in 0..4 {
-                corrected[[y, x, channel]] = pixel.near_rgba[channel] / coverage;
+                corrected[[y, x, channel]] = pixel.near_rgba[channel] / pixel.near_valid;
             }
         }
         corrected

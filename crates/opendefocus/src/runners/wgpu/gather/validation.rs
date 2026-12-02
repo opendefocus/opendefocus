@@ -3,7 +3,7 @@ use super::super::{TileFeatures, WgpuRunner};
 use crate::abort::get_aborted;
 use crate::convolve_settings::ConvolveSettings;
 use crate::error::{Error, Result};
-use crate::runners::adaptive::{PreparedLayers, build_gather_integral_nodes};
+use crate::runners::adaptive::{AdaptiveLayerPixel, PreparedLayers, build_gather_integral_nodes};
 use ndarray::Array3;
 
 /// Edge length in pixels of a gather tile.
@@ -39,14 +39,15 @@ pub(super) struct GatherGeometry {
 
 /// Returns true when every prepared pixel has finite CoC and coverage values in range.
 fn prepared_pixels_are_valid(prepared: &PreparedLayers) -> bool {
-    prepared.pixels.iter().all(|pixel| {
+    let is_valid = |pixel: &AdaptiveLayerPixel| {
         pixel.near_coc.is_finite()
             && pixel.far_coc.is_finite()
-            && pixel.near_valid.is_finite()
-            && pixel.far_valid.is_finite()
             && (0.0..=1.0).contains(&pixel.near_valid)
             && (0.0..=1.0).contains(&pixel.far_valid)
-    })
+    };
+    let pixels = &prepared.pixels;
+    !crate::parallel::map_bands(pixels.len(), 1, |band| pixels[band].iter().all(is_valid))
+        .contains(&false)
 }
 
 /// Returns true when `source`, `prepared` and `features` describe the same `width` by `height` frame

@@ -164,6 +164,11 @@ and flat apertures gained 12%. In a prototype, accepting nodes whose range lies
 within 0.1 on top of the range query reached 8.1 s but changed 21% of the pixels
 by more than 0.1%.
 
+Full-frame host loops (CoC conversion, layer readback, tree build, scans) run in
+bands through `src/parallel.rs`, which falls back to the calling thread on the
+web; that took 47 ms off every 1080p Accurate frame. Use it instead of spawning
+threads directly.
+
 Moving the node bounds and child references out of the 64-byte integral nodes
 measured 14% to 17% of a plain disc frame at radius 16 to 200 and 8% of a bokeh
 image frame: a walk reads every node it visits, and the two trees read the

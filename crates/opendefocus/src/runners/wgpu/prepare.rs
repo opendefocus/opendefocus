@@ -50,35 +50,56 @@ fn jump_steps(max_radius_px: f32) -> Vec<u32> {
 /// Splits the raw readback into layer pixels and near edge distances.
 fn layers_from_readback(values: &[f32]) -> (Vec<AdaptiveLayerPixel>, Vec<f32>) {
     let records = values.as_chunks::<PREPARED_FLOATS_PER_PIXEL>().0;
-    let mut pixels = Vec::with_capacity(records.len());
-    let mut near_edge_distance = Vec::with_capacity(records.len());
-    for &[
-        nr,
-        ng,
-        nb,
-        na,
-        fr,
-        fg,
-        fb,
-        fa,
-        near_coc,
-        far_coc,
-        near_valid,
-        far_valid,
-        edge_distance,
-    ] in records
-    {
-        pixels.push(AdaptiveLayerPixel {
+    let mut pixels: Vec<AdaptiveLayerPixel> = bytemuck::zeroed_vec(records.len());
+    let mut near_edge_distance = vec![0.0; records.len()];
+    let band = records
+        .len()
+        .div_ceil(crate::parallel::thread_count())
+        .max(1);
+    let bands = records
+        .chunks(band)
+        .zip(pixels.chunks_mut(band))
+        .zip(near_edge_distance.chunks_mut(band));
+    crate::parallel::run_all(
+        bands
+            .map(|((records, pixels), distances)| move || split_records(records, pixels, distances))
+            .collect(),
+    );
+    (pixels, near_edge_distance)
+}
+
+/// Splits readback `records` into layer `pixels` and edge `distances` of the same length.
+fn split_records(
+    records: &[[f32; PREPARED_FLOATS_PER_PIXEL]],
+    pixels: &mut [AdaptiveLayerPixel],
+    distances: &mut [f32],
+) {
+    for ((record, pixel), distance) in records.iter().zip(pixels).zip(distances) {
+        let &[
+            nr,
+            ng,
+            nb,
+            na,
+            fr,
+            fg,
+            fb,
+            fa,
+            near_coc,
+            far_coc,
+            near_valid,
+            far_valid,
+            edge_distance,
+        ] = record;
+        *pixel = AdaptiveLayerPixel {
             near_rgba: [nr, ng, nb, na],
             far_rgba: [fr, fg, fb, fa],
             near_coc,
             far_coc,
             near_valid,
             far_valid,
-        });
-        near_edge_distance.push(edge_distance);
+        };
+        *distance = edge_distance;
     }
-    (pixels, near_edge_distance)
 }
 
 /// Returns the largest coverage difference between pixel `(x, y)` and its neighbours.
@@ -114,17 +135,16 @@ fn clear_flat_edges(
     width: usize,
     height: usize,
 ) {
-    for y in 0..height {
-        for x in 0..width {
-            let index = y * width + x;
-            let distance = near_edge_distance[index];
-            if !(distance < 0.0 || distance >= EDGE_DISTANCE_LIMIT)
+    crate::parallel::fill_bands(near_edge_distance, width, |first, band| {
+        for (offset, distance) in band.iter_mut().enumerate() {
+            let (y, x) = ((first + offset) / width, (first + offset) % width);
+            if !(*distance < 0.0 || *distance >= EDGE_DISTANCE_LIMIT)
                 && coverage_gradient(pixels, width, height, x, y) <= FLAT_COVERAGE_GRADIENT
             {
-                near_edge_distance[index] = NO_EDGE;
+                *distance = NO_EDGE;
             }
         }
-    }
+    });
 }
 
 impl WgpuRunner {
