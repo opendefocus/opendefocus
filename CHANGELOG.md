@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.3](https://github.com/opendefocus/opendefocus/compare/v0.2.2...v0.2.3) - 2026-12-02
+
+### Fixed
+
+- *(renderer)* remove lines and blocks from the background fill ([#97](https://github.com/opendefocus/opendefocus/pull/97))
+
+### Other
+
+- *(renderer)* read and weigh boundary blocks of the plain disc at once ([#102](https://github.com/opendefocus/opendefocus/pull/102))
+- *(renderer)* run the full-frame host loops on several threads ([#101](https://github.com/opendefocus/opendefocus/pull/101))
+- *(renderer)* compile the exact gather pipelines at the same time ([#100](https://github.com/opendefocus/opendefocus/pull/100))
+- *(renderer)* keep only sums in the integral tree nodes ([#98](https://github.com/opendefocus/opendefocus/pull/98))
+- *(renderer)* drop the aperture range query from image aperture walks ([#92](https://github.com/opendefocus/opendefocus/pull/92))
+- *(renderer)* skip the fused front walk in tiles no near source reaches ([#84](https://github.com/opendefocus/opendefocus/pull/84))
+- *(renderer)* specialize the streamed gather and share its walks with the block gather ([#83](https://github.com/opendefocus/opendefocus/pull/83))
+- *(renderer)* build both integral trees in one pass and upload without zero-fill ([#81](https://github.com/opendefocus/opendefocus/pull/81))
+- *(renderer)* specialize the exact gather per lens feature ([#78](https://github.com/opendefocus/opendefocus/pull/78))
+
 ## [0.2.2](https://github.com/opendefocus/opendefocus/compare/v0.2.1...v0.2.2) - 2026-10-25
 
 ### Fixed
