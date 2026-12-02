@@ -15,7 +15,7 @@ const LAYER_FLOATS_PER_PIXEL: u64 = 12;
 /// Bytes per float.
 const FLOAT_BYTES: u64 = 4;
 /// Bytes of one packed integral tree node.
-const INTEGRAL_NODE_BYTES: u64 = 64;
+const INTEGRAL_NODE_BYTES: u64 = 32;
 /// CoC radius in pixels above which the fused capped-circle specialization can pay off.
 const FUSED_MIN_RADIUS_PX: f32 = 2.0;
 
@@ -141,12 +141,12 @@ pub(super) fn integral_trees(
     prepared: &PreparedLayers,
     use_integrals: bool,
     max_storage: u64,
-) -> Result<(Vec<[u32; 16]>, Vec<[u32; 16]>)> {
+) -> Result<(Vec<[u32; 8]>, Vec<[u32; 8]>)> {
     if !use_integrals {
-        return Ok((vec![[0u32; 16]], vec![[0u32; 16]]));
+        return Ok((vec![[0u32; 8]], vec![[0u32; 8]]));
     }
     let (near, far) = build_gather_integral_nodes(prepared)?;
-    let fits = |nodes: &[[u32; 16]]| {
+    let fits = |nodes: &[[u32; 8]]| {
         u64::try_from(nodes.len())
             .ok()
             .and_then(|len| len.checked_mul(INTEGRAL_NODE_BYTES))

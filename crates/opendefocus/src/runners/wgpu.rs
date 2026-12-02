@@ -21,7 +21,6 @@ mod pyramid;
 pub(crate) use adaptive_streaming::{StreamGather, StreamSource};
 pub(crate) use gather::GATHER_OUTPUT_CHANNELS;
 use gather::GatherPipelines;
-pub(super) use gather::integral_subtree_ends;
 use pipelines::LensSpecialization;
 #[cfg(test)]
 #[path = "adaptive_streaming_gpu_tests.rs"]
@@ -177,6 +176,8 @@ pub struct WgpuRunner {
     adaptive_convolution_circle: std::sync::OnceLock<GatherPipelines>,
     /// Fused plain-circle Accurate specialization that walks the near tree once, built on first use.
     adaptive_convolution_circle_fused: std::sync::OnceLock<GatherPipelines>,
+    /// Frame size and buffer of the last integral tree topology. Clones of the runner share it.
+    integral_topology_cache: std::sync::Arc<std::sync::Mutex<Option<((u32, u32), wgpu::Buffer)>>>,
     /// Accurate gather for streamed source cores, built on first use.
     adaptive_convolution_stream_high: std::sync::Arc<
         std::sync::Mutex<std::collections::HashMap<LensSpecialization, wgpu::ComputePipeline>>,
@@ -419,6 +420,7 @@ impl WgpuRunner {
             adaptive_convolution_high: std::sync::Arc::default(),
             adaptive_convolution_circle: std::sync::OnceLock::new(),
             adaptive_convolution_circle_fused: std::sync::OnceLock::new(),
+            integral_topology_cache: std::sync::Arc::default(),
             adaptive_convolution_stream_high: std::sync::Arc::default(),
             adaptive_stream_compact: std::sync::OnceLock::new(),
             adaptive_preview: std::sync::OnceLock::new(),

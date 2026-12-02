@@ -8,8 +8,8 @@ use crate::{
     runners::{WgpuRunner, adaptive::CocPolarity},
 };
 
-use super::adaptive::{PreparedLayers, build_gather_integral_nodes};
-use super::wgpu::{TileFeatures, integral_subtree_ends};
+use super::adaptive::{PreparedLayers, build_gather_integral_nodes, gather_integral_topology};
+use super::wgpu::TileFeatures;
 
 /// Bytes of GPU storage the streamed gather accumulator needs per output pixel: 72 floats.
 pub(crate) const ADAPTIVE_OUTPUT_BYTES_PER_PIXEL: u64 = 72 * 4;
@@ -35,11 +35,11 @@ pub(crate) struct AdaptiveSourceChunk {
     /// Prepared near and far layers of the context rectangle.
     pub prepared: PreparedLayers,
     /// Near-layer integral tree in packed GPU layout.
-    pub near_integral_nodes: Vec<[u32; 16]>,
+    pub near_integral_nodes: Vec<[u32; 8]>,
     /// Far-layer integral tree in packed GPU layout.
-    pub far_integral_nodes: Vec<[u32; 16]>,
-    /// Subtree end indices of the packed trees.
-    pub subtree_ends: Vec<u32>,
+    pub far_integral_nodes: Vec<[u32; 8]>,
+    /// Topology shared by the packed trees.
+    pub topology: Vec<[u32; 4]>,
 }
 
 /// Select immutable source GPU resources to retain for one streamed render.
@@ -246,14 +246,17 @@ pub(crate) async fn prepare_source_chunks(
         drop(source_context);
         drop(coc_context);
         let (near_integral_nodes, far_integral_nodes) = build_gather_integral_nodes(&prepared)?;
-        let subtree_ends = integral_subtree_ends(&near_integral_nodes)?;
+        let topology = gather_integral_topology(
+            u32::try_from(prepared.width).map_err(|_| Error::SizeLimitExceeded)?,
+            u32::try_from(prepared.height).map_err(|_| Error::SizeLimitExceeded)?,
+        )?;
         chunks.push(AdaptiveSourceChunk {
             region: *region,
             source,
             prepared,
             near_integral_nodes,
             far_integral_nodes,
-            subtree_ends,
+            topology,
         });
     }
     let tile_features = tile_features

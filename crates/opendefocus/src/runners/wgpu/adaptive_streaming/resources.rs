@@ -57,10 +57,10 @@ impl WgpuRunner {
         );
         let source_view = source_texture.create_view(&wgpu::TextureViewDescriptor::default());
         let max_storage = self.device.limits().max_storage_buffer_binding_size;
-        let node_bytes = |nodes: &[[u32; 16]]| (nodes.len() as u64).saturating_mul(64);
+        let node_bytes = |nodes: &[[u32; 8]]| (nodes.len() as u64).saturating_mul(32);
         if node_bytes(&chunk.near_integral_nodes) > max_storage
             || node_bytes(&chunk.far_integral_nodes) > max_storage
-            || (chunk.subtree_ends.len() as u64).saturating_mul(4) > max_storage
+            || (chunk.topology.len() as u64).saturating_mul(16) > max_storage
         {
             return Err(Error::SizeLimitExceeded);
         }
@@ -78,11 +78,11 @@ impl WgpuRunner {
                 contents: bytemuck::cast_slice(&chunk.far_integral_nodes),
                 usage: wgpu::BufferUsages::STORAGE,
             });
-        let subtree_buffer = self
+        let topology = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Adaptive streamed integral subtree ends"),
-                contents: bytemuck::cast_slice(&chunk.subtree_ends),
+                label: Some("Adaptive streamed integral topology"),
+                contents: bytemuck::cast_slice(&chunk.topology),
                 usage: wgpu::BufferUsages::STORAGE,
             });
         Ok(StreamSourceResources {
@@ -92,7 +92,7 @@ impl WgpuRunner {
             prepared_views,
             near_nodes,
             far_nodes,
-            subtree_buffer,
+            topology,
         })
     }
 
@@ -184,7 +184,7 @@ impl WgpuRunner {
                 destination.aperture.view.as_ref().unwrap_or(source_view),
             ),
             buffer_entry(15, &destination.aperture.bounds),
-            buffer_entry(16, &source.subtree_buffer),
+            buffer_entry(16, &source.topology),
             buffer_entry(17, &stream_params),
         ];
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {

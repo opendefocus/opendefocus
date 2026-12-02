@@ -36,7 +36,7 @@ pub(super) struct GatherBindings<'a> {
     /// Aperture integral bounds, or the unused circle bounds (binding 15).
     pub(super) aperture_bounds: &'a wgpu::Buffer,
     /// Exclusive subtree end of each integral node (binding 16).
-    pub(super) subtree_ends: &'a wgpu::Buffer,
+    pub(super) topology: &'a wgpu::Buffer,
 }
 
 impl<'a> GatherBindings<'a> {
@@ -62,7 +62,7 @@ impl<'a> GatherBindings<'a> {
             buffer_entry(12, self.integral_nodes[0]),
             buffer_entry(13, self.integral_nodes[1]),
             buffer_entry(15, self.aperture_bounds),
-            buffer_entry(16, self.subtree_ends),
+            buffer_entry(16, self.topology),
         ]
     }
 }

@@ -2,6 +2,9 @@
 use super::{AdaptiveLayerPixel, PreparedLayers};
 use crate::kernel::IntegralPixel;
 
+/// Topology of a tree without nodes: an empty root whose subtree ends at one.
+pub(crate) const EMPTY_TOPOLOGY: [u32; 4] = [0, 0, 1, 0];
+
 /// Build GPU-ready integral payloads directly, releasing each tree's build
 /// state before starting the next layer.
 ///
@@ -9,7 +12,7 @@ use crate::kernel::IntegralPixel;
 /// Returns `InvalidDimensions` or `SizeLimitExceeded` when the prepared layer size is invalid for the integral trees.
 pub(crate) fn build_gather_integral_nodes(
     prepared: &PreparedLayers,
-) -> crate::error::Result<(Vec<[u32; 16]>, Vec<[u32; 16]>)> {
+) -> crate::error::Result<(Vec<[u32; 8]>, Vec<[u32; 8]>)> {
     let (width, height) = integral_tree_dimensions(prepared)?;
     let [near, far] = crate::kernel::build_integral_trees_packed(width, height, |position| {
         let pixel = prepared.pixels[(position.y * width + position.x) as usize];
@@ -19,21 +22,43 @@ pub(crate) fn build_gather_integral_nodes(
         ]
     });
     Ok((
-        if near.is_empty() { vec![[0; 16]] } else { near },
-        if far.is_empty() { vec![[0; 16]] } else { far },
+        if near.is_empty() { vec![[0; 8]] } else { near },
+        if far.is_empty() { vec![[0; 8]] } else { far },
     ))
+}
+
+/// Topology of the trees of a `width` by `height` frame, or one empty record for a single pixel, which has no node.
+///
+/// # Errors
+/// Returns `InvalidDimensions` when a side is zero, and `SizeLimitExceeded` when a side does not fit the topology.
+pub(crate) fn gather_integral_topology(
+    width: u32,
+    height: u32,
+) -> crate::error::Result<Vec<[u32; 4]>> {
+    if width == 0 || height == 0 {
+        return Err(crate::error::Error::InvalidDimensions);
+    }
+    if width.max(height) > crate::kernel::MAX_INTEGRAL_SIDE {
+        return Err(crate::error::Error::SizeLimitExceeded);
+    }
+    let topology = crate::kernel::build_integral_topology(width, height);
+    Ok(if topology.is_empty() {
+        vec![EMPTY_TOPOLOGY]
+    } else {
+        topology
+    })
 }
 
 /// Validates the prepared layer size and returns it as `(width, height)` for the integral tree builder.
 /// # Errors
-/// Returns `InvalidDimensions` when a side is zero or the pixel buffer length does not match, and `SizeLimitExceeded` when a side does not fit in `u32` or the pixel count is 2^31 or more.
+/// Returns `InvalidDimensions` when a side is zero or the pixel buffer length does not match, and `SizeLimitExceeded` when a side does not fit the 16-bit topology.
 fn integral_tree_dimensions(prepared: &PreparedLayers) -> crate::error::Result<(u32, u32)> {
     let width =
         u32::try_from(prepared.width).map_err(|_| crate::error::Error::SizeLimitExceeded)?;
     let height =
         u32::try_from(prepared.height).map_err(|_| crate::error::Error::SizeLimitExceeded)?;
     let pixel_count = u64::from(width) * u64::from(height);
-    if pixel_count >= (1u64 << 31) {
+    if width.max(height) > crate::kernel::MAX_INTEGRAL_SIDE {
         return Err(crate::error::Error::SizeLimitExceeded);
     }
     if width == 0 || height == 0 || usize::try_from(pixel_count).ok() != Some(prepared.pixels.len())

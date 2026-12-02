@@ -1,23 +1,17 @@
-//! Hierarchical integral trees of prepared pixels, packed into the 16-word GPU node layout that the exact Accurate gather walks.
-use glam::{UVec2, UVec4, Vec4};
+//! Hierarchical integral trees of prepared pixels, packed into the 8-word GPU node layout that the exact Accurate gather walks.
+use glam::{UVec2, Vec4};
 
 use std::vec::Vec;
 
-/// Tag bit set on a child reference that points to a base pixel instead of a node.
-const LEAF_BIT: u32 = 1 << 31;
-/// Child reference meaning no child (all bits set).
-const EMPTY_REF: u32 = u32::MAX;
-/// Coarse hierarchy node. Base pixels are referenced by tagged child indices
-/// and loaded from the prepared source only when traversal reaches a boundary.
+/// Bit of the first leaf-child flag in the last topology word; the block's half size is below it.
+const LEAF_FLAG_SHIFT: u32 = 28;
+/// Sums of one tree node in storage order. Where the node lies follows from its preorder index and is shared by the
+/// trees of a frame; see [`build_integral_topology`].
 #[derive(Clone, Copy, Debug)]
 #[repr(C, align(16))]
 pub struct IntegralNode {
     /// Sum over the node of premultiplied colour weighted by validity divided by CoC squared.
     pub weighted_premul: Vec4,
-    /// Pixel bounds of the node as (x0, y0, x1, y1), with an exclusive upper corner.
-    pub bounds: UVec4,
-    /// Child indices; the high bit marks a base-pixel reference.
-    pub children: UVec4,
     /// Smallest CoC radius among the node's contributing pixels.
     pub coc_min: f32,
     /// Largest CoC radius among the node's contributing pixels.
@@ -29,29 +23,19 @@ pub struct IntegralNode {
 }
 
 impl IntegralNode {
-    /// Pack into the 16-u32 storage-buffer layout used by the renderer.
+    /// Pack into the 8-u32 storage-buffer layout used by the renderer.
     #[allow(
         clippy::inline_always,
         reason = "keeps the existing forced inlining of the packing path"
     )]
     #[inline(always)]
-    pub fn pack(self) -> [u32; 16] {
+    pub fn pack(self) -> [u32; 8] {
         let premul = self.weighted_premul.to_array();
-        let bounds = self.bounds.to_array();
-        let children = self.children.to_array();
         [
             premul[0].to_bits(),
             premul[1].to_bits(),
             premul[2].to_bits(),
             premul[3].to_bits(),
-            bounds[0],
-            bounds[1],
-            bounds[2],
-            bounds[3],
-            children[0],
-            children[1],
-            children[2],
-            children[3],
             self.coc_min.to_bits(),
             self.coc_max.to_bits(),
             self.weighted_valid.to_bits(),
@@ -131,28 +115,26 @@ impl Summary {
     }
 }
 
+/// Largest frame side the packed topology can hold: its bounds are 16-bit.
+pub const MAX_INTEGRAL_SIDE: u32 = u16::MAX as u32;
+
 /// Builds `K` preorder hierarchies over the same frame directly in the packed storage layout consumed by GPU gather,
 /// without an intermediate node vector. `load_pixel` returns the pixel of each tree. The trees share their topology,
 /// so one traversal reads every source pixel once instead of once per tree.
 ///
 /// # Panics
-/// Panics when `width` or `height` is zero, or when `width * height` is not below 2^31.
+/// Panics when a side is zero or above [`MAX_INTEGRAL_SIDE`].
 pub fn build_integral_trees_packed<F, const K: usize>(
     width: u32,
     height: u32,
     load_pixel: F,
-) -> [Vec<[u32; 16]>; K]
+) -> [Vec<[u32; 8]>; K]
 where
     F: Fn(UVec2) -> [IntegralPixel; K],
 {
-    assert!(
-        width > 0 && height > 0,
-        "integral tree dimensions must be nonzero"
-    );
-    assert!((width as u64) * (height as u64) < LEAF_BIT as u64);
-    let root_size = width.max(height).next_power_of_two();
+    let root_size = integral_root_size(width, height);
     let node_count = dyadic_node_count(width, height, root_size);
-    let mut trees: [Vec<[u32; 16]>; K] = std::array::from_fn(|_| Vec::with_capacity(node_count));
+    let mut trees: [Vec<[u32; 8]>; K] = std::array::from_fn(|_| Vec::with_capacity(node_count));
     let _ = build_subtree(
         &mut trees,
         &load_pixel,
@@ -162,6 +144,36 @@ where
         root_size,
     );
     trees
+}
+
+/// Builds the topology shared by the trees of a `width` by `height` frame, one record per preorder node: the packed
+/// lower corner (x, y in 16 bits each), the packed exclusive upper corner, the exclusive end of the node's subtree,
+/// and the half size of its block with a flag per leaf child in the top four bits.
+///
+/// # Panics
+/// Panics when a side is zero or above [`MAX_INTEGRAL_SIDE`].
+pub fn build_integral_topology(width: u32, height: u32) -> Vec<[u32; 4]> {
+    let root_size = integral_root_size(width, height);
+    let mut topology = Vec::with_capacity(dyadic_node_count(width, height, root_size));
+    let _ = build_topology(
+        &mut topology,
+        UVec2::new(width, height),
+        UVec2::ZERO,
+        root_size,
+    );
+    topology
+}
+
+/// Side of the root block of a `width` by `height` frame.
+///
+/// # Panics
+/// Panics when a side is zero or above [`MAX_INTEGRAL_SIDE`].
+fn integral_root_size(width: u32, height: u32) -> u32 {
+    assert!(
+        (1..=MAX_INTEGRAL_SIDE).contains(&width) && (1..=MAX_INTEGRAL_SIDE).contains(&height),
+        "integral tree dimensions must be nonzero and 16-bit"
+    );
+    width.max(height).next_power_of_two()
 }
 
 /// Counts the nodes of the dyadic tree for a `width` by `height` frame with the given root size.
@@ -181,52 +193,93 @@ fn dyadic_node_count(width: u32, height: u32, root_size: u32) -> usize {
     count
 }
 
-/// Builds the subtree of every tree for the block at `origin` with side `block_size`, writing its nodes in preorder.
-/// Returns the child reference (node index, leaf or `EMPTY_REF`), which the trees share, and each subtree summary.
-/// A single-pixel block becomes a leaf that refers to its pixel index.
+/// What a block of the hierarchy is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Block {
+    /// Outside the frame.
+    Empty,
+    /// One pixel, visited at its parent.
+    Leaf,
+    /// A node with the exclusive upper corner of its part of the frame.
+    Node(UVec2),
+}
+
+/// Classifies the block at `origin` with side `block_size` in a frame of `extent`.
+fn classify_block(extent: UVec2, origin: UVec2, block_size: u32) -> Block {
+    if origin.x >= extent.x || origin.y >= extent.y {
+        return Block::Empty;
+    }
+    let upper = (origin + UVec2::splat(block_size)).min(extent);
+    if upper - origin == UVec2::ONE {
+        Block::Leaf
+    } else {
+        Block::Node(upper)
+    }
+}
+
+/// Origin of child `slot` of the block at `origin` whose children have side `half_size`.
+fn child_origin(origin: UVec2, slot: u32, half_size: u32) -> UVec2 {
+    origin + UVec2::new(slot % 2, slot / 2) * half_size
+}
+
+/// Appends the topology of the block at `origin` in preorder and returns what the block is.
+fn build_topology(
+    topology: &mut Vec<[u32; 4]>,
+    extent: UVec2,
+    origin: UVec2,
+    block_size: u32,
+) -> Block {
+    let block = classify_block(extent, origin, block_size);
+    let Block::Node(upper) = block else {
+        return block;
+    };
+    let index = topology.len();
+    topology.push([origin.x | origin.y << 16, upper.x | upper.y << 16, 0, 0]);
+    let half_size = block_size / 2;
+    let mut leaves = half_size;
+    for slot in 0..4 {
+        let child = build_topology(
+            topology,
+            extent,
+            child_origin(origin, slot, half_size),
+            half_size,
+        );
+        if child == Block::Leaf {
+            leaves |= 1 << (LEAF_FLAG_SHIFT + slot);
+        }
+    }
+    topology[index][2] = topology.len() as u32;
+    topology[index][3] = leaves;
+    block
+}
+
+/// Builds the subtree of every tree for the block at `origin` with side `block_size`, writing its nodes in the
+/// preorder of [`build_integral_topology`], and returns each subtree summary.
 fn build_subtree<F, const K: usize>(
-    trees: &mut [Vec<[u32; 16]>; K],
+    trees: &mut [Vec<[u32; 8]>; K],
     load_pixel: &F,
     width: u32,
     height: u32,
     origin: UVec2,
     block_size: u32,
-) -> (u32, [Summary; K])
+) -> [Summary; K]
 where
     F: Fn(UVec2) -> [IntegralPixel; K],
 {
-    if origin.x >= width || origin.y >= height {
-        return (EMPTY_REF, [Summary::EMPTY; K]);
+    match classify_block(UVec2::new(width, height), origin, block_size) {
+        Block::Empty => return [Summary::EMPTY; K],
+        Block::Leaf => return load_pixel(origin).map(Summary::from_pixel),
+        Block::Node(_) => {}
     }
-
-    let bounds = UVec4::new(
-        origin.x,
-        origin.y,
-        (origin.x + block_size).min(width),
-        (origin.y + block_size).min(height),
-    );
-    if bounds.z - bounds.x == 1 && bounds.w - bounds.y == 1 {
-        return (
-            LEAF_BIT | (origin.y * width + origin.x),
-            load_pixel(origin).map(Summary::from_pixel),
-        );
-    }
-
     let index = trees.first().map_or(0, Vec::len);
     for nodes in trees.iter_mut() {
-        nodes.push([0; 16]);
+        nodes.push([0; 8]);
     }
     let half_size = block_size / 2;
     let mut summaries = [Summary::EMPTY; K];
-    let mut children = UVec4::splat(EMPTY_REF);
-    for child_slot in 0..4 {
-        let child_origin = origin + UVec2::new(child_slot % 2, child_slot / 2) * half_size;
-        let (child_ref, child_summaries) =
-            build_subtree(trees, load_pixel, width, height, child_origin, half_size);
-        children[child_slot as usize] = child_ref;
-        if child_ref == EMPTY_REF {
-            continue;
-        }
+    for slot in 0..4 {
+        let origin = child_origin(origin, slot, half_size);
+        let child_summaries = build_subtree(trees, load_pixel, width, height, origin, half_size);
         for (summary, child_summary) in summaries.iter_mut().zip(child_summaries) {
             summary.add(child_summary);
         }
@@ -234,8 +287,6 @@ where
     for (nodes, summary) in trees.iter_mut().zip(summaries) {
         nodes[index] = IntegralNode {
             weighted_premul: summary.premul,
-            bounds,
-            children,
             coc_min: summary.coc_min,
             coc_max: summary.coc_max,
             weighted_valid: summary.valid,
@@ -243,7 +294,7 @@ where
         }
         .pack();
     }
-    (index as u32, summaries)
+    summaries
 }
 
 #[cfg(test)]
@@ -252,52 +303,41 @@ mod tests {
     use super::*;
 
     #[test]
-    /// Verifies bounds, child references and node counts for odd, degenerate and small frames.
+    /// Verifies that bounds nest, leaves cover every pixel once and both builders agree on the node count.
     fn dyadic_tree_layout_handles_odd_and_degenerate_frames() {
         for (width, height) in [(1, 1), (1, 13), (13, 1), (2, 2), (3, 5), (7, 9), (17, 13)] {
-            let [nodes] = build_integral_trees_packed(width, height, |_| {
-                [IntegralPixel {
-                    premul: Vec4::new(0.125, 0.5, 1.0, 0.75),
-                    coc: 2.25,
-                    valid: 1.0,
-                    occupied: 0.5,
-                }]
-            });
+            let [nodes] =
+                build_integral_trees_packed(width, height, |_| [IntegralPixel::default()]);
+            let topology = build_integral_topology(width, height);
             let root_size = width.max(height).next_power_of_two();
-            assert_eq!(
-                nodes.len(),
-                dyadic_node_count(width, height, root_size),
-                "node count for {width}×{height}"
-            );
-            if width == 1 && height == 1 {
+            assert_eq!(nodes.len(), dyadic_node_count(width, height, root_size));
+            assert_eq!(topology.len(), nodes.len(), "{width}x{height}");
+            if (width, height) == (1, 1) {
                 assert_eq!(nodes.len(), 0);
                 continue;
             }
-            // The root is the first preorder node and covers the whole frame.
-            assert_eq!(nodes[0][4..8], [0, 0, width, height]);
-
-            // Packed words: bounds at 4..8, child references at 8..12.
-            for (parent_index, words) in nodes.iter().enumerate() {
-                let bounds = [words[4], words[5], words[6], words[7]];
-                assert!(bounds[0] < bounds[2] && bounds[2] <= width);
-                assert!(bounds[1] < bounds[3] && bounds[3] <= height);
-                for &child in &words[8..12] {
-                    if child == EMPTY_REF {
-                        continue;
-                    }
-                    if child & LEAF_BIT != 0 {
-                        let pixel_index = child & !LEAF_BIT;
-                        let (x, y) = (pixel_index % width, pixel_index / width);
-                        assert!(x >= bounds[0] && x < bounds[2]);
-                        assert!(y >= bounds[1] && y < bounds[3]);
-                    } else {
-                        assert!(child as usize > parent_index);
-                        let child_words = &nodes[child as usize];
-                        assert!(child_words[4] >= bounds[0] && child_words[6] <= bounds[2]);
-                        assert!(child_words[5] >= bounds[1] && child_words[7] <= bounds[3]);
+            let corner = |word: u32| UVec2::new(word & 0xffff, word >> 16);
+            assert_eq!(corner(topology[0][0]), UVec2::ZERO);
+            assert_eq!(corner(topology[0][1]), UVec2::new(width, height));
+            assert_eq!(topology[0][2] as usize, topology.len());
+            let mut visits = vec![0; (width * height) as usize];
+            for (index, &[lower, upper, end, leaves]) in topology.iter().enumerate() {
+                let (lower, upper) = (corner(lower), corner(upper));
+                for (next, other) in topology.iter().enumerate().skip(index + 1) {
+                    let (inner, outer) = (corner(other[0]), corner(other[1]));
+                    let contained = inner.cmpge(lower).all() && outer.cmple(upper).all();
+                    assert_eq!(contained, next < end as usize, "{width}x{height}");
+                }
+                for slot in 0..4 {
+                    if leaves >> (LEAF_FLAG_SHIFT + slot) & 1 == 1 {
+                        let half_size = leaves & ((1 << LEAF_FLAG_SHIFT) - 1);
+                        let leaf = child_origin(lower, slot, half_size);
+                        assert!(leaf.cmpge(lower).all() && leaf.cmplt(upper).all());
+                        visits[(leaf.y * width + leaf.x) as usize] += 1;
                     }
                 }
             }
+            assert!(visits.iter().all(|count| *count == 1), "{width}x{height}");
         }
     }
 
@@ -308,39 +348,20 @@ mod tests {
     }
 
     #[test]
-    /// Verifies the packed node is 16 words and 64 bytes with the expected field order.
-    fn node_storage_layout_is_exactly_sixteen_words() {
+    /// Verifies the packed node is 8 words and 32 bytes with the expected field order.
+    fn node_storage_layout_is_exactly_eight_words() {
         let node = IntegralNode {
             weighted_premul: Vec4::new(1.0, 2.0, 3.0, 4.0),
-            bounds: UVec4::new(5, 6, 7, 8),
-            children: UVec4::new(9, 10, 11, 12),
-            coc_min: 13.0,
-            coc_max: 14.0,
-            weighted_valid: 15.0,
-            occupied_area: 16.0,
+            coc_min: 5.0,
+            coc_max: 6.0,
+            weighted_valid: 7.0,
+            occupied_area: 8.0,
         };
-        assert_eq!(core::mem::size_of::<IntegralNode>(), 64);
+        assert_eq!(core::mem::size_of::<IntegralNode>(), 32);
         assert_eq!(core::mem::align_of::<IntegralNode>(), 16);
         assert_eq!(
             node.pack(),
-            [
-                1.0_f32.to_bits(),
-                2.0_f32.to_bits(),
-                3.0_f32.to_bits(),
-                4.0_f32.to_bits(),
-                5,
-                6,
-                7,
-                8,
-                9,
-                10,
-                11,
-                12,
-                13.0_f32.to_bits(),
-                14.0_f32.to_bits(),
-                15.0_f32.to_bits(),
-                16.0_f32.to_bits(),
-            ]
+            [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0].map(f32::to_bits)
         );
     }
 }
