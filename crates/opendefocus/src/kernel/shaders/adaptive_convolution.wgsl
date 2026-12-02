@@ -758,30 +758,9 @@ fn aperture_node_class_for(
             result.empty_mask = CHANNEL_MASK;
             return result;
         }
-        let min_resolution = f32(min(lens.filter_resolution.x, lens.filter_resolution.y));
-        if min_resolution <= 0.0 { return result; }
-        let lod_min = max(log2(min_resolution / diameter.hi), 0.0);
-        let lod_max = max(log2(min_resolution / diameter.lo), 0.0);
-        let range = filter_range(uv_min, uv_max, lod_min, lod_max);
-        if !range.valid { return result; }
-        let farthest = max(
-            max(length(uv_min - vec2<f32>(0.5)), length(uv_max - vec2<f32>(0.5))),
-            max(length(vec2<f32>(uv_min.x, uv_max.y) - vec2<f32>(0.5)), length(vec2<f32>(uv_max.x, uv_min.y) - vec2<f32>(0.5))),
-        );
-        for (var channel = 0u; channel < 4u; channel++) {
-            let bit = 1u << channel;
-            let minimum = component(range.min, channel);
-            let maximum = component(range.max, channel);
-            if minimum == 0.0 && maximum == 0.0 {
-                result.empty_mask |= bit;
-            } else if minimum == maximum && farthest < 0.5 {
-                let weight_scale = node_weight_scale(coc_min, coc_max, 1.0);
-                if weight_scale > 0.0 && opacity == 1u {
-                    result.accept_mask |= bit;
-                    result.coefficient = with_component(result.coefficient, channel, minimum * search_radius * search_radius * weight_scale);
-                }
-            }
-        }
+        // Nodes inside the disk descend to their pixels. Aggregating them needs
+        // an aperture range per node and channel, which measured slower than
+        // the pixels it saves, for flat apertures too.
         return result;
     }
     var disc_known = false;
