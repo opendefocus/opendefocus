@@ -889,6 +889,26 @@ fn tree_length(near_tree: bool) -> u32 {
     return arrayLength(&far_nodes);
 }
 
+// Prepared pixel without its colour: `premul` holds the factor that turns the
+// stored premultiplied-by-validity colour into the pixel's own.
+fn load_leaf_meta(position: vec2<u32>, near_front: bool) -> IntegralPixel {
+    var metadata: vec4<f32>;
+    if near_front { metadata = textureLoad(near_metadata, vec2<i32>(position), 0); }
+    else { metadata = textureLoad(far_metadata, vec2<i32>(position), 0); }
+    let valid = clamp(metadata.y, 0.0, 1.0);
+    if valid <= 0.0 { return IntegralPixel(vec4<f32>(0.0), 0.0, 0.0, 0.0); }
+    let coc = metadata.x / valid;
+    let front = select(1.0, smoothstep(1.0, 2.0, max(coc, 0.0)), near_front);
+    let occupied = valid * front;
+    return IntegralPixel(vec4<f32>(1.0 / valid), select(abs(coc), max(coc, 0.0), near_front), occupied, occupied);
+}
+
+fn load_leaf_color(position: vec2<u32>, near_front: bool) -> vec4<f32> {
+    if near_front { return textureLoad(near_color, vec2<i32>(position), 0); }
+    return textureLoad(far_color, vec2<i32>(position), 0);
+}
+
+// Not composed of the two functions above: that cost the catseye gather 2.5%.
 fn load_integral_pixel(position: vec2<u32>, near_front: bool) -> IntegralPixel {
     var metadata: vec4<f32>;
     var color: vec4<f32>;
@@ -910,6 +930,104 @@ fn load_integral_pixel(position: vec2<u32>, near_front: bool) -> IntegralPixel {
         occupied,
         occupied,
     );
+}
+
+// The four pixels of a 2x2 block of a plain disc walk, in the order of
+// textureGather: pixel offsets to the destination, inverse stored validity,
+// CoC and (front) validity. Reading and weighing the block at once instead of
+// pixel by pixel measured 4% to 9% of a frame on Metal.
+struct LeafQuad {
+    dx: vec4<f32>,
+    dy: vec4<f32>,
+    inverse_valid: vec4<f32>,
+    coc: vec4<f32>,
+    valid: vec4<f32>,
+};
+
+// Corner shared by the four pixels of `node`, from which a gather reads them.
+fn quad_uv(node: IntegralNode) -> vec2<f32> {
+    return vec2<f32>(node.bounds.xy + vec2<u32>(1u)) / vec2<f32>(settings.frame.xy);
+}
+
+fn load_quad(node: IntegralNode, destination: vec2<u32>, near_front: bool) -> LeafQuad {
+    let uv = quad_uv(node);
+    var coc_valid: vec4<f32>;
+    var validity: vec4<f32>;
+    if near_front {
+        coc_valid = textureGather(0, near_metadata, linear_sampler, uv);
+        validity = textureGather(1, near_metadata, linear_sampler, uv);
+    } else {
+        coc_valid = textureGather(0, far_metadata, linear_sampler, uv);
+        validity = textureGather(1, far_metadata, linear_sampler, uv);
+    }
+    let offset = vec2<f32>(node.bounds.xy) - vec2<f32>(destination);
+    let valid = clamp(validity, vec4<f32>(0.0), vec4<f32>(1.0));
+    let inverse = select(vec4<f32>(0.0), 1.0 / valid, valid > vec4<f32>(0.0));
+    let coc = coc_valid * inverse;
+    let front = select(vec4<f32>(1.0), smoothstep(vec4<f32>(1.0), vec4<f32>(2.0), max(coc, vec4<f32>(0.0))), near_front);
+    return LeafQuad(
+        offset.x + vec4<f32>(0.0, 1.0, 1.0, 0.0), offset.y + vec4<f32>(1.0, 1.0, 0.0, 0.0),
+        inverse, select(abs(coc), max(coc, vec4<f32>(0.0)), near_front), valid * front,
+    );
+}
+
+// Disc weights of the block for the CoC `radius`, like `aperture_weight` of a
+// plain disc with the aperture phase `shift` per pixel of radius.
+fn quad_weights(quad: LeafQuad, radius: vec4<f32>, shift: vec2<f32>) -> vec4<f32> {
+    let x = quad.dx + shift.x * radius;
+    let y = quad.dy + shift.y * radius;
+    let kernel = clamp(max(radius, vec4<f32>(0.5)) - sqrt(x * x + y * y) + 0.5, vec4<f32>(0.0), vec4<f32>(1.0));
+    return kernel / max(radius * radius, vec4<f32>(0.25));
+}
+
+// Sum of the stored colours of the block weighted by `weights`.
+fn quad_color(node: IntegralNode, weights: vec4<f32>, near_front: bool) -> vec4<f32> {
+    let uv = quad_uv(node);
+    if near_front {
+        return vec4<f32>(
+            dot(textureGather(0, near_color, linear_sampler, uv), weights), dot(textureGather(1, near_color, linear_sampler, uv), weights),
+            dot(textureGather(2, near_color, linear_sampler, uv), weights), dot(textureGather(3, near_color, linear_sampler, uv), weights),
+        );
+    }
+    return vec4<f32>(
+        dot(textureGather(0, far_color, linear_sampler, uv), weights), dot(textureGather(1, far_color, linear_sampler, uv), weights),
+        dot(textureGather(2, far_color, linear_sampler, uv), weights), dot(textureGather(3, far_color, linear_sampler, uv), weights),
+    );
+}
+
+// Aperture phase of a plain disc source per pixel of radius.
+fn disc_phase(sign_value: f32) -> vec2<f32> {
+    if sign_value <= 0.0 { return vec2<f32>(0.0); }
+    if (lens_flags() & GLOBAL_INVERSE_FOREGROUND) != 0u && lens.filter_resolution.x > 0u && lens.filter_resolution.y > 0u {
+        return 2.0 / vec2<f32>(lens.filter_resolution);
+    }
+    return settings.radius.zw;
+}
+
+// Four leaf children of one pixel each.
+const QUAD_LEAVES: u32 = 0xf0000001u;
+
+fn is_quad(node: IntegralNode) -> bool { return PLAIN_CIRCLE && node.leaves == QUAD_LEAVES; }
+
+// Contribution of the block to the disk integral around `destination`.
+fn quad_disk(quad: LeafQuad, node: IntegralNode, near_tree: bool, phase: vec2<f32>) -> LensIntegral {
+    var result = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+    let usable = (quad.valid > vec4<f32>(0.0)) & (quad.coc > vec4<f32>(GATHER_MIN_COC));
+    let weights = select(vec4<f32>(0.0), quad_weights(quad, quad.coc, phase), usable) * quad.valid;
+    // The colours cost four gathers; most blocks at the disc edge need them.
+    if any(weights > vec4<f32>(0.0)) {
+        result.premul = quad_color(node, weights * quad.inverse_valid, near_tree);
+        result.valid = vec4<f32>(dot(weights, vec4<f32>(1.0)));
+        let reached = select(vec4<f32>(0.0), quad.coc, weights > vec4<f32>(0.0));
+        result.presence = vec4<f32>(max(max(reached.x, reached.y), max(reached.z, reached.w)));
+    }
+    return result;
+}
+
+// Occupied and total weight of the block in the potential disc of `radius`.
+fn quad_potential(quad: LeafQuad, radius: f32, phase: vec2<f32>) -> vec2<f32> {
+    let weights = quad_weights(quad, vec4<f32>(radius), phase);
+    return vec2<f32>(dot(weights, quad.valid), dot(weights, vec4<f32>(1.0)));
 }
 
 fn circle_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potential_radius: f32) -> LensIntegral {
@@ -958,6 +1076,22 @@ fn circle_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potenti
         } else {
             // Nodes are preorder-contiguous. Evaluate pixel children here;
             // advancing visits the internal children exactly once.
+            if is_quad(node) {
+                let quad = load_quad(node, destination, near_tree);
+                let phase = disc_phase(sign_value);
+                if potential {
+                    let weights = quad_potential(quad, potential_radius, phase);
+                    result.premul += vec4<f32>(weights.x);
+                    result.valid += vec4<f32>(weights.y);
+                } else {
+                    let block = quad_disk(quad, node, near_tree, phase);
+                    result.premul += block.premul;
+                    result.valid += block.valid;
+                    result.presence = max(result.presence, block.presence);
+                }
+                reference += 1u;
+                continue;
+            }
             for (var child = 0u; child < 4u; child++) {
                 if has_leaf(node, child) {
                     let position = leaf_position(node, child);
@@ -971,12 +1105,14 @@ fn circle_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potenti
                         result.premul += vec4<f32>(occupied * weight);
                         result.valid += vec4<f32>(weight);
                     } else {
-                        let pixel = load_integral_pixel(position, near_tree);
+                        let pixel = load_leaf_meta(position, near_tree);
                         if pixel.valid > 0.0 && pixel.coc > 0.5 {
-                        let weight = aperture_weight(destination, distance, sign_value * pixel.coc, 1.0).x;
-                            result.premul += pixel.premul * (pixel.valid * weight);
-                            result.valid += vec4<f32>(pixel.valid * weight);
-                            if weight > 0.0 { result.presence = max(result.presence, vec4<f32>(pixel.coc)); }
+                            let weight = aperture_weight(destination, distance, sign_value * pixel.coc, 1.0).x;
+                            if weight > 0.0 {
+                                result.premul += load_leaf_color(position, near_tree) * pixel.premul * (pixel.valid * weight);
+                                result.valid += vec4<f32>(pixel.valid * weight);
+                                result.presence = max(result.presence, vec4<f32>(pixel.coc));
+                            }
                         }
                     }
                 }
@@ -1074,19 +1210,32 @@ fn integrate_fused_capped_circle(destination: vec2<u32>) -> FusedCircleIntegral 
             continue;
         }
 
+        if is_quad(node) {
+            let quad = load_quad(node, destination, true);
+            let phase = disc_phase(1.0);
+            if front_active {
+                let block = quad_disk(quad, node, true, phase);
+                front.premul += block.premul;
+                front.valid += block.valid;
+                front.presence = max(front.presence, block.presence);
+            }
+            if potential_active { potential += quad_potential(quad, cap, phase); }
+            reference += 1u;
+            continue;
+        }
         for (var child = 0u; child < 4u; child++) {
             if has_leaf(node, child) {
                 let position = leaf_position(node, child);
                 let distance = vec2<f32>(position) - vec2<f32>(destination);
-                let pixel = load_integral_pixel(position, true);
+                let pixel = load_leaf_meta(position, true);
                 var front_weight = 0.0;
                 var have_front_weight = false;
                 if front_active && pixel.valid > 0.0 && pixel.coc > 0.5 {
                     front_weight = aperture_weight(destination, distance, pixel.coc, 1.0).x;
                     have_front_weight = true;
-                    front.premul += pixel.premul * (pixel.valid * front_weight);
-                    front.valid += vec4<f32>(pixel.valid * front_weight);
                     if front_weight > 0.0 {
+                        front.premul += load_leaf_color(position, true) * pixel.premul * (pixel.valid * front_weight);
+                        front.valid += vec4<f32>(pixel.valid * front_weight);
                         front.presence = max(front.presence, vec4<f32>(pixel.coc));
                     }
                 }

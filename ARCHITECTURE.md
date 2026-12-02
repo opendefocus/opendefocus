@@ -152,6 +152,11 @@ The same specialization gained nothing for the sampled (Fast) gather, whose
 frames are mostly host work, and 10% for a streamed astigmatic frame; sharing
 the stackless walks with the streamed gather added another 6%.
 
+In the plain-disc walks, reading a pixel's colour only once its weight is known
+to be positive gained 4% to 5%, and reading and weighing 2x2 boundary blocks at
+once with texture gathers another 4% to 9%. The sums round differently (2e-5 at
+radius 200) and lie closer to a float64 reference.
+
 In the plain-disc walks, not loading leaf pixels that provably weigh nothing
 cost 8%, and replacing the leaf branches by selects cost 5%: on Metal the
 branches, not the texture loads, are what a divergent walk pays for. Skipping
