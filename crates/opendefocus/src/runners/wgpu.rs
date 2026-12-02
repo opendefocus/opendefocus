@@ -178,7 +178,9 @@ pub struct WgpuRunner {
     /// Fused plain-circle Accurate specialization that walks the near tree once, built on first use.
     adaptive_convolution_circle_fused: std::sync::OnceLock<GatherPipelines>,
     /// Accurate gather for streamed source cores, built on first use.
-    adaptive_convolution_stream_high: std::sync::OnceLock<wgpu::ComputePipeline>,
+    adaptive_convolution_stream_high: std::sync::Arc<
+        std::sync::Mutex<std::collections::HashMap<LensSpecialization, wgpu::ComputePipeline>>,
+    >,
     /// Compaction pipeline that packs finalized RGBA into 16 bytes per pixel, built on first use.
     adaptive_stream_compact: std::sync::OnceLock<wgpu::ComputePipeline>,
     /// Focal and bokeh preview pipeline, built on first use.
@@ -277,12 +279,28 @@ pub(crate) fn dispatch_pass(
 impl WgpuRunner {
     /// Creates a read-only storage buffer holding `contents`.
     pub(crate) fn storage_buffer(&self, label: &'static str, contents: &[u8]) -> wgpu::Buffer {
-        self.device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(label),
-                contents,
-                usage: wgpu::BufferUsages::STORAGE,
-            })
+        let aligned = contents
+            .len()
+            .is_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT as usize);
+        if contents.is_empty() || !aligned {
+            return self
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some(label),
+                    contents,
+                    usage: wgpu::BufferUsages::STORAGE,
+                });
+        }
+        // A buffer mapped at creation is zero-filled before the copy; a queued write of the whole buffer is not. The
+        // layer and tree uploads are tens of megabytes per frame.
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: contents.len() as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        self.queue.write_buffer(&buffer, 0, contents);
+        buffer
     }
 
     /// Creates a uniform buffer holding `contents`.
@@ -401,7 +419,7 @@ impl WgpuRunner {
             adaptive_convolution_high: std::sync::Arc::default(),
             adaptive_convolution_circle: std::sync::OnceLock::new(),
             adaptive_convolution_circle_fused: std::sync::OnceLock::new(),
-            adaptive_convolution_stream_high: std::sync::OnceLock::new(),
+            adaptive_convolution_stream_high: std::sync::Arc::default(),
             adaptive_stream_compact: std::sync::OnceLock::new(),
             adaptive_preview: std::sync::OnceLock::new(),
             adaptive_sample_offsets: None,
