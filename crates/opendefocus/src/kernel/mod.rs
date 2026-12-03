@@ -11,6 +11,7 @@ pub(crate) use adaptive_gather_offsets::{
     adaptive_gather_sample_offsets,
 };
 
+pub use stages::adaptive_aperture_groups::{APERTURE_GROUP_LEVELS, build_aperture_groups};
 pub use stages::adaptive_aperture_integral::{
     ApertureMip, build_aperture_bounds, build_aperture_bounds_layout,
 };

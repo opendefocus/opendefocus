@@ -3,7 +3,10 @@ use super::super::{TileFeatures, WgpuRunner};
 use crate::abort::get_aborted;
 use crate::convolve_settings::ConvolveSettings;
 use crate::error::{Error, Result};
-use crate::runners::adaptive::{AdaptiveLayerPixel, PreparedLayers, build_gather_integral_nodes};
+use crate::runners::adaptive::{
+    AdaptiveLayerPixel, PreparedLayers, build_gather_integral_nodes,
+    build_gather_integral_nodes_with_deviations,
+};
 use ndarray::Array3;
 
 /// Edge length in pixels of a gather tile.
@@ -134,19 +137,25 @@ impl WgpuRunner {
 }
 
 /// Builds the packed near and far integral trees for exact Accurate gathers. Other budgets get a placeholder
-/// root, because the shader still binds both buffers.
+/// root, because the shader still binds both buffers. `with_deviations` adds what aggregating nodes through an image
+/// aperture needs.
 ///
 /// # Errors
 /// Returns `SizeLimitExceeded` when a tree is empty or larger than one storage binding.
 pub(super) fn integral_trees(
     prepared: &PreparedLayers,
     use_integrals: bool,
+    with_deviations: bool,
     max_storage: u64,
 ) -> Result<(Vec<[u32; 8]>, Vec<[u32; 8]>)> {
     if !use_integrals {
         return Ok((vec![[0u32; 8]], vec![[0u32; 8]]));
     }
-    let (near, far) = build_gather_integral_nodes(prepared)?;
+    let (near, far) = if with_deviations {
+        build_gather_integral_nodes_with_deviations(prepared)?
+    } else {
+        build_gather_integral_nodes(prepared)?
+    };
     let fits = |nodes: &[[u32; 8]]| {
         u64::try_from(nodes.len())
             .ok()

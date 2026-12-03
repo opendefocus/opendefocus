@@ -162,12 +162,30 @@ cost 8%, and replacing the leaf branches by selects cost 5%: on Metal the
 branches, not the texture loads, are what a divergent walk pays for. Skipping
 whole walks per tile, where every pixel of a workgroup agrees, is what gains.
 
-Accurate stays exact for image apertures. Aggregating tree nodes by their
-aperture range cost more than the pixels it saved: without it a 1080p radius-64
-frame with a generated bokeh image went from 17.8 s to 8.2 s bit-identically,
-and flat apertures gained 12%. In a prototype, accepting nodes whose range lies
-within 0.1 on top of the range query reached 8.1 s but changed 21% of the pixels
-by more than 0.1%.
+Accurate may be off by at most 0.1% of a pixel's value, floored at 0.01, for
+image apertures only (`image_tree`); everything else stays exact. The error of
+weighing a whole node with its mean aperture weight is at most the deviation of
+its summed colour times the deviation of the weights, so a node is aggregated
+when that product is below `GROUP_TOLERANCE` of the pixel. Aggregating by the
+aperture's range instead (earlier prototype: range within 0.1) changed 21% of the
+pixels by more than 0.1%. Colour deviations follow the nodes in the node buffers
+as records of eight, so the number of nodes is `topology[0].z`, not the buffer
+length. The aperture texture has a layer of mean weights and one of deviations
+for every group size. What decided the error:
+
+- The mean weight, not the tolerance. Means of decimated Catrom mips were wrong
+  at hard aperture edges by up to 1.2% of a pixel, whatever the tolerance. 2x2
+  groups sample their four pixels, and layers are averaged without decimation.
+- Larger groups need a limit on the deviation of the weights (6% of the mean),
+  as their mean is interpolated, and a limit on how far the CoC range of the node
+  moves it through the aperture.
+- The radius of a node is its weighted mean, not the middle of its CoC range.
+
+The pixels of an 8x8 tile take the same path through the tree, decided for the
+whole tile. That alone is bit-identical and a third faster on Metal. Doing it for
+catseye and axial aberration with subgroup operations gained nothing. Apertures that are not square, larger
+than 512 pixels, without mips (2D mode) or combined with a lens effect, and
+streamed gathers, read every pixel that their exact walk reads.
 
 Full-frame host loops (CoC conversion, layer readback, tree build, scans) run in
 bands through `src/parallel.rs`, which falls back to the calling thread on the

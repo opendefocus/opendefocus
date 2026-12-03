@@ -1,4 +1,5 @@
 //! Creates the per-chunk GPU source resources and the bind groups that reference them for a streamed dispatch.
+use crate::runners::wgpu::gather::APERTURE_VIEW;
 use crate::{
     error::{Error, Result},
     runners::{
@@ -56,6 +57,7 @@ impl WgpuRunner {
             },
         );
         let source_view = source_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let source_array_view = source_texture.create_view(&APERTURE_VIEW);
         let max_storage = self.device.limits().max_storage_buffer_binding_size;
         let node_bytes = |nodes: &[[u32; 8]]| (nodes.len() as u64).saturating_mul(32);
         if node_bytes(&chunk.near_integral_nodes) > max_storage
@@ -88,6 +90,7 @@ impl WgpuRunner {
         Ok(StreamSourceResources {
             _source_texture: source_texture,
             source_view,
+            source_array_view,
             prepared,
             prepared_views,
             near_nodes,
@@ -181,7 +184,11 @@ impl WgpuRunner {
             buffer_entry(13, &source.far_nodes),
             view_entry(
                 14,
-                destination.aperture.view.as_ref().unwrap_or(source_view),
+                destination
+                    .aperture
+                    .view
+                    .as_ref()
+                    .unwrap_or(&source.source_array_view),
             ),
             buffer_entry(15, &destination.aperture.bounds),
             buffer_entry(16, &source.topology),

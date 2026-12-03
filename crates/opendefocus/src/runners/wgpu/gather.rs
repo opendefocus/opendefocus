@@ -19,6 +19,8 @@ use crate::runners::adaptive::{
     EMPTY_TOPOLOGY, PreparedLayers, adaptive_gather_tile_class, adaptive_layer_search_radii,
     gather_integral_topology,
 };
+pub(super) use aperture::APERTURE_VIEW;
+use aperture::aperture_is_grouped;
 use dispatch::GatherBindings;
 pub(super) use dispatch::GatherPipelines;
 use ndarray::Array3;
@@ -222,8 +224,14 @@ impl WgpuRunner {
             .ok_or(Error::AdaptiveClassifierUnavailable)?;
         let geometry = self.gather_geometry(source, prepared, features, max_radius_px, lens)?;
         let (width, height) = (geometry.width, geometry.height);
-        let (near_nodes, far_nodes) =
-            integral_trees(prepared, use_integrals, geometry.max_storage)?;
+        let groups_aperture =
+            use_integrals && aperture.is_some_and(|aperture| aperture_is_grouped(aperture, lens));
+        let (near_nodes, far_nodes) = integral_trees(
+            prepared,
+            use_integrals,
+            groups_aperture,
+            geometry.max_storage,
+        )?;
         let topology =
             self.integral_topology(width, height, use_integrals, geometry.max_storage)?;
         let plain_circle = aperture.is_none()
@@ -254,7 +262,7 @@ impl WgpuRunner {
         let source_texture =
             self.upload_source_texture(width, height, bytemuck::cast_slice(source_data));
         let aperture_texture = aperture
-            .map(|aperture| self.upload_aperture_texture(aperture, lens))
+            .map(|aperture| self.upload_aperture_texture(aperture, lens, groups_aperture))
             .transpose()?;
         let aperture_bounds = match aperture {
             Some(aperture) if use_integrals => {
@@ -272,7 +280,10 @@ impl WgpuRunner {
         let view_of =
             |texture: &wgpu::Texture| texture.create_view(&wgpu::TextureViewDescriptor::default());
         let source_view = view_of(&source_texture);
-        let aperture_view = aperture_texture.as_ref().map(view_of);
+        let aperture_view = aperture_texture
+            .as_ref()
+            .unwrap_or(&source_texture)
+            .create_view(&APERTURE_VIEW);
         let (near_color_view, far_color_view) =
             (view_of(&near_color_texture), view_of(&far_color_texture));
         let (near_metadata_view, far_metadata_view) = (
@@ -329,7 +340,7 @@ impl WgpuRunner {
             search_radii: &search_radii_buffer,
             lens: &lens_buffer,
             integral_nodes: [&near_nodes_buffer, &far_nodes_buffer],
-            aperture_view: aperture_view.as_ref().unwrap_or(&source_view),
+            aperture_view: &aperture_view,
             aperture_bounds: &aperture_bounds,
             topology: &topology,
         };

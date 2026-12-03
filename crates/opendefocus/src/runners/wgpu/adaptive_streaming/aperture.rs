@@ -1,6 +1,7 @@
 //! Creates the sampler and GPU aperture resources for streamed gathers.
 use crate::convolve_settings::ConvolveSettings;
 use crate::kernel::ApertureMip;
+use crate::runners::wgpu::gather::APERTURE_VIEW;
 use crate::{
     error::{Error, Result},
     renders::resize::MipmapBuffer,
@@ -130,7 +131,7 @@ impl WgpuRunner {
                     contents: bytemuck::cast_slice(&packed_bounds),
                     usage: wgpu::BufferUsages::STORAGE,
                 });
-            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let view = texture.create_view(&APERTURE_VIEW);
             Ok(StreamAperture {
                 sampler,
                 view: Some(view),

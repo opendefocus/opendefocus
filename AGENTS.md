@@ -108,8 +108,9 @@ Details and reasons are in [ARCHITECTURE.md](ARCHITECTURE.md).
   picks the adapter, including its fallback. There is no CPU convolution or
   pyramid renderer, as product or as test oracle; do not add one. Return
   initialization, resource and render errors.
-- Accurate means exact source-pixel integration; precision comes before the
-  ~1 s 1080p target. Fast may sample, interpolate or upscale, but must keep sharp
+- Accurate means exact source-pixel integration, except that image apertures may
+  differ from it by at most 0.1% of a pixel's value (see ARCHITECTURE.md);
+  precision comes before the ~1 s 1080p target. Fast may sample, interpolate or upscale, but must keep sharp
   focused surfaces, HDR and premultiplied alpha, and must not hide artifacts
   with blur or truncation.
 - Never relax a gate or change a depth convention to hide an artifact.
