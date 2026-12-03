@@ -2,7 +2,7 @@
 
 This crate is the public rendering API. `OpenDefocusRenderer` initializes WGPU
 and renders scenes through one Adaptive GPU pipeline. Accurate integrates exact
-source-pixel weights; Fast uses its sample budget.
+source-pixel weights, within 0.1% for image apertures; Fast uses its sample budget.
 Initialization and rendering failures return errors. WGPU selects the adapter,
 including its fallback adapter; there is no separate CPU or Legacy product path.
 

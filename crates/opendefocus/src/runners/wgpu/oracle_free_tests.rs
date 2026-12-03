@@ -25,6 +25,8 @@ mod front_tests;
 mod frozen;
 /// Hardware tests for the gather against analytic references.
 mod gather_tests;
+/// Hardware tests for the aggregation of tree nodes through image apertures.
+mod image_aperture_tests;
 /// Hardware tests for the Accurate layer paths.
 mod layer_tests;
 /// Hardware tests for lens effects against analytic references.

@@ -147,6 +147,8 @@ struct StreamSourceResources {
     _source_texture: wgpu::Texture,
     /// View of the source texture.
     source_view: wgpu::TextureView,
+    /// The source as a texture array, bound as the aperture when there is none.
+    source_array_view: wgpu::TextureView,
     /// Prepared base textures and mip levels of the chunk.
     prepared: super::adaptive_gpu::GatherTextures,
     /// Views of the four prepared layer textures.

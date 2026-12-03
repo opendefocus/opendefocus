@@ -152,7 +152,7 @@ struct Interval {
 @group(0) @binding(11) var<uniform> lens: ConvolveSettings;
 @group(0) @binding(12) var<storage, read> near_nodes: array<NodeSums>;
 @group(0) @binding(13) var<storage, read> far_nodes: array<NodeSums>;
-@group(0) @binding(14) var aperture: texture_2d<f32>;
+@group(0) @binding(14) var aperture: texture_2d_array<f32>;
 @group(0) @binding(15) var<storage, read> aperture_bounds: array<ApertureBounds>;
 @group(0) @binding(16) var<storage, read> topology: array<vec4<u32>>;
 
@@ -435,7 +435,7 @@ fn aperture_sample(radius: f32, distance: vec2<f32>, footprint: f32) -> vec4<f32
     if dot(normalized, normalized) >= 1.0 { return vec4<f32>(0.0); }
     let max_scale = max(diameter / resolution.x, diameter / resolution.y);
     let lod = max(log2(1.0 / max_scale), 0.0);
-    return textureSampleLevel(aperture, linear_sampler, uv, lod);
+    return textureSampleLevel(aperture, linear_sampler, uv, 0, lod);
 }
 
 fn aperture_weight(position: vec2<u32>, distance: vec2<f32>, coc: f32, search_radius: f32) -> vec4<f32> {
@@ -896,9 +896,19 @@ fn leaf_position(node: IntegralNode, child: u32) -> vec2<u32> {
     return node.bounds.xy + vec2<u32>(child & 1u, child >> 1u) * (node.leaves & 0x0fffffffu);
 }
 
-fn tree_length(near_tree: bool) -> u32 {
-    if near_tree { return arrayLength(&near_nodes); }
-    return arrayLength(&far_nodes);
+// The node buffers may hold deviation records after their nodes, so their own
+// length is not the number of nodes.
+fn tree_length() -> u32 { return topology[0].z; }
+
+// Deviation of the summed colour in node `index`: the records after the nodes
+// hold eight values each, in node order.
+fn node_deviation(index: u32, near_tree: bool) -> f32 {
+    let record = tree_length() + (index >> 3u);
+    let slot = index & 7u;
+    var values: NodeSums;
+    if near_tree { values = near_nodes[record]; } else { values = far_nodes[record]; }
+    if slot < 4u { return values.weighted_premul[slot]; }
+    return vec4<f32>(values.coc_min, values.coc_max, values.weighted_valid, values.occupied_area)[slot - 4u];
 }
 
 // Prepared pixel without its colour: `premul` holds the factor that turns the
@@ -1130,7 +1140,7 @@ fn circle_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potenti
         }
         return result;
     }
-    let count = tree_length(near_tree);
+    let count = tree_length();
     var reference = 0u;
     while reference < count {
         let node = load_node(reference, near_tree);
@@ -1232,7 +1242,7 @@ fn integrate_fused_capped_circle(destination: vec2<u32>) -> FusedCircleIntegral 
         return FusedCircleIntegral(front, potential);
     }
 
-    let count = tree_length(true);
+    let count = tree_length();
     var reference = 0u;
     var front_skip_end = 0u;
     var potential_skip_end = 0u;
@@ -1339,6 +1349,221 @@ fn integrate_fused_capped_circle(destination: vec2<u32>) -> FusedCircleIntegral 
     return FusedCircleIntegral(front, potential);
 }
 
+// Image apertures without lens effects.
+fn is_image_aperture() -> bool {
+    return !PLAIN_CIRCLE && (lens_flags() & (GLOBAL_SIMPLE_DISC | GLOBAL_USE_NON_UNIFORM | GLOBAL_AXIAL_ABERRATION)) == 0u;
+}
+
+// Pixels of a tile take the same path through the tree, decided for the whole
+// tile: pixels that each take their own path cost a third to a half more on
+// Metal, without any difference in the output.
+const IMAGE_TILE: u32 = 8u;
+// Layers of `aperture` that hold the mean weight of a 2^n pixel square node,
+// and after them the deviation of the weights in it.
+const GROUP_LEVELS: u32 = 5u;
+// Largest share of a result that aggregating one node may be off by.
+const GROUP_TOLERANCE: f32 = 1.0e-6;
+// Largest deviation of the weights in an aggregated node above 2x2 pixels,
+// relative to the mean aperture weight: the mean weight of a 2x2 node is exact,
+// that of larger nodes is interpolated and off most at hard aperture edges.
+const GROUP_MAX_DEVIATION: f32 = 0.06;
+// Largest shift in pixels of the aperture over a node that the CoC range of
+// the node may cause: its pixels share one mean radius.
+const GROUP_MAX_SKEW: f32 = 0.5;
+// Darkest reference the relative tolerance applies to.
+const GROUP_REFERENCE_FLOOR: f32 = 0.01;
+
+// What one tile needs to decide whether nodes may be aggregated.
+struct ImageGroups {
+    enabled: bool,
+    mean_weight: f32,
+    last_lod: f32,
+    reference: f32,
+};
+
+// Strongest channel of the mean colour around `position` at the scale of its
+// blur.
+fn image_reference(position: vec2<u32>, near_tree: bool) -> f32 {
+    let count = tree_length();
+    var index = 0u;
+    while index < count {
+        let node = load_node(index, near_tree);
+        if any(position < node.bounds.xy) || any(position >= node.bounds.zw) {
+            index = node.subtree_end;
+            continue;
+        }
+        index += 1u;
+        if f32(node.bounds.z - node.bounds.x) <= max(node.coc_max, 2.0) || node.subtree_end == index {
+            let color = node.weighted_premul.xyz / max(node.weighted_valid, 1.0e-12);
+            return max(max(max(color.x, color.y), color.z), GROUP_REFERENCE_FLOOR);
+        }
+    }
+    return GROUP_REFERENCE_FLOOR;
+}
+
+fn image_groups(tile: vec2<u32>, near_tree: bool, potential: bool) -> ImageGroups {
+    var groups = ImageGroups(false, 0.0, 0.0, 1.0);
+    if textureNumLayers(aperture) <= 2u * GROUP_LEVELS || lens.filter_resolution.x != lens.filter_resolution.y { return groups; }
+    let last_level = textureNumLevels(aperture) - 1u;
+    let mean = textureLoad(aperture, vec2<i32>(0), 0, i32(last_level));
+    groups.mean_weight = max(max(mean.x, mean.y), max(mean.z, mean.w)) * 4.0 / PI;
+    groups.last_lod = f32(last_level);
+    groups.enabled = groups.mean_weight > 0.0;
+    if !potential { groups.reference = image_reference(min(tile + vec2<u32>(IMAGE_TILE / 2u), settings.frame.xy - vec2<u32>(1u)), near_tree); }
+    return groups;
+}
+
+// Mean aperture weight of a square of `side` pixels around `uv`; `texels` is the
+// size of a pixel in aperture texels.
+fn image_square_weight(uv: vec2<f32>, side: u32, texels: f32) -> vec4<f32> {
+    let lod = log2(texels);
+    if side == 1u { return textureSampleLevel(aperture, linear_sampler, uv, 0, max(lod, 0.0)); }
+    let level = firstTrailingBit(side);
+    if texels >= 1.0 {
+        // Between two mips the averaged area grows with the square of the
+        // scale, the mip blend linearly.
+        return textureSampleLevel(aperture, linear_sampler, uv, level, floor(lod) + (exp2(2.0 * fract(lod)) - 1.0) / 3.0);
+    }
+    // The aperture is magnified: blend the two squares around this one so that
+    // the spread of the averaged positions is kept.
+    let spread = (f32(side * side) - 1.0) * texels * texels + 1.0;
+    let lower = u32(floor(0.5 * log2(spread)));
+    let base = exp2(2.0 * f32(lower));
+    return mix(
+        textureSampleLevel(aperture, linear_sampler, uv, lower, 0.0),
+        textureSampleLevel(aperture, linear_sampler, uv, min(lower + 1u, GROUP_LEVELS), 0.0),
+        (spread - base) / (3.0 * base),
+    );
+}
+
+// Mean aperture weight of a square node of `side` pixels of one radius whose
+// centre lies at `uv`, from its four quarters: exact for 2x2 pixels.
+fn image_mean_weight(uv: vec2<f32>, side: u32, radius: f32, texels: f32) -> vec4<f32> {
+    let offset = 0.125 * f32(side) / radius;
+    return 0.25 * (image_square_weight(uv + vec2<f32>(-offset, -offset), side / 2u, texels)
+        + image_square_weight(uv + vec2<f32>(offset, -offset), side / 2u, texels)
+        + image_square_weight(uv + vec2<f32>(-offset, offset), side / 2u, texels)
+        + image_square_weight(uv + vec2<f32>(offset, offset), side / 2u, texels));
+}
+
+// Deviation of the aperture weights in a node of `side` pixels seen from any
+// pixel of a tile, or a negative value when the aperture has no bound for it.
+// `uv` is the node centre seen from the tile centre and `skew` how far the CoC
+// range of the node moves it.
+fn image_weight_deviation(uv: vec2<f32>, side: f32, skew: f32, texels: f32, last_lod: f32) -> f32 {
+    // The coarser mip, where a group covers at least as many pixels.
+    let lod = ceil(max(log2(texels), 0.0));
+    if lod > last_lod { return -1.0; }
+    let covered = (side + f32(IMAGE_TILE - 1u) + skew) * min(texels, 1.0);
+    let level = max(u32(ceil(log2(covered) - 0.01)), 1u);
+    if level > GROUP_LEVELS { return -1.0; }
+    return textureSampleLevel(aperture, linear_sampler, uv, GROUP_LEVELS + level, lod).x;
+}
+
+// Contribution of one pixel to `image_tree`.
+fn image_leaf(position: vec2<u32>, destination: vec2<u32>, sign_value: f32, near_tree: bool, potential_radius: f32) -> LensIntegral {
+    if potential_radius > 0.5 {
+        return potential_leaf(position, vec2<u32>(0u), destination, vec4<f32>(potential_radius), sign_value, true, CHANNEL_MASK);
+    }
+    var result = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+    let pixel = load_leaf_meta(position, near_tree);
+    if pixel.valid > 0.0 && pixel.coc > 0.5 {
+        let weights = aperture_weight(destination, vec2<f32>(position) - vec2<f32>(destination), sign_value * pixel.coc, 1.0) * pixel.valid;
+        result.premul = load_leaf_color(position, near_tree) * pixel.premul * weights;
+        result.valid = weights;
+        result.presence = select(vec4<f32>(0.0), vec4<f32>(pixel.coc), weights > vec4<f32>(0.0));
+    }
+    return result;
+}
+
+// `integrate_disk`, or with a potential radius `integrate_potential`, for image
+// apertures. A node is aggregated with its mean aperture weight when the error
+// of that, at most the deviation of its pixels times that of the weights, is
+// below `GROUP_TOLERANCE` of the result.
+fn image_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potential_radius: f32) -> LensIntegral {
+    var result = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+    let potential = potential_radius > 0.5;
+    let resolution = f32(min(lens.filter_resolution.x, lens.filter_resolution.y));
+    let tile = destination / IMAGE_TILE * IMAGE_TILE;
+    let tile_low = vec2<f32>(tile);
+    let tile_high = tile_low + f32(IMAGE_TILE - 1u);
+    let tile_center = 0.5 * (tile_low + tile_high);
+    let groups = image_groups(tile, near_tree, potential);
+    let share = GROUP_TOLERANCE * PI * groups.mean_weight * select(1.0, potential_radius * potential_radius, potential);
+    var shift = vec2<f32>(0.0);
+    if sign_value > 0.0 && (lens_flags() & GLOBAL_INVERSE_FOREGROUND) != 0u { shift = 2.0 / vec2<f32>(lens.filter_resolution); }
+    let count = tree_length();
+    var reference = 0u;
+    while reference < count {
+        let node = load_node(reference, near_tree);
+        let coc_min = select(node.coc_min, potential_radius, potential);
+        let coc_max = select(node.coc_max, potential_radius, potential);
+        let node_low = vec2<f32>(node.bounds.xy) + shift * coc_min;
+        let node_high = vec2<f32>(node.bounds.zw - vec2<u32>(1u)) + shift * coc_max;
+        let lo = node_low - tile_high;
+        let hi = node_high - tile_low;
+        let closest = max(max(lo, vec2<f32>(0.0)), -hi);
+        let support = max(coc_max, 0.5) + 0.01;
+        if (!potential && node.weighted_valid <= 0.0) || dot(closest, closest) >= support * support {
+            reference = node.subtree_end;
+            continue;
+        }
+        let farthest = max(abs(lo), abs(hi));
+        let extent = node.bounds.zw - node.bounds.xy;
+        if groups.enabled && coc_min > 0.5 && dot(farthest, farthest) < coc_min * coc_min && extent.x == extent.y && extent.x <= (1u << GROUP_LEVELS) && countOneBits(extent.x) == 1u {
+            var radius = potential_radius;
+            if !potential { radius = clamp(sqrt(node.occupied_area / node.weighted_valid), coc_min, coc_max); }
+            let texels = resolution / (2.0 * radius);
+            let node_center = 0.5 * (node_low + node_high);
+            let offset = node_center - tile_center;
+            let skew = length(offset) * (coc_max - coc_min) / coc_min;
+            let deviation = image_weight_deviation(
+                vec2<f32>(0.5) - offset / (2.0 * radius), f32(extent.x),
+                skew, texels, groups.last_lod,
+            );
+            if skew <= GROUP_MAX_SKEW && deviation >= 0.0 && (extent.x == 2u || deviation <= GROUP_MAX_DEVIATION * groups.mean_weight) {
+                let area = f32(extent.x * extent.y);
+                var spread: f32;
+                if potential {
+                    spread = sqrt(max(node.occupied_area * (area - node.occupied_area), 0.0));
+                } else {
+                    // Bhatia-Davis bound of the validity weights.
+                    let mean = node.weighted_valid / area;
+                    let high = 1.0 / (coc_min * coc_min);
+                    let covered = mean * coc_max * coc_max >= 0.9999;
+                    let low = select(0.0, 1.0 / (coc_max * coc_max), covered);
+                    spread = area * sqrt(max((high - mean) * (mean - low), 0.0)) + node_deviation(reference, near_tree) / groups.reference;
+                }
+                if deviation * spread <= share {
+                    let middle = node_center - vec2<f32>(destination);
+                    let weight = image_mean_weight(vec2<f32>(0.5) - middle / (2.0 * radius), extent.x, radius, texels);
+                    if potential {
+                        let inverse = 1.0 / (potential_radius * potential_radius);
+                        result.premul += node.occupied_area * inverse * weight;
+                        result.valid += area * inverse * weight;
+                    } else {
+                        result.premul += node.weighted_premul * weight;
+                        result.valid += node.weighted_valid * weight;
+                        result.presence = max(result.presence, select(vec4<f32>(0.0), vec4<f32>(coc_max), weight > vec4<f32>(0.0)));
+                    }
+                    reference = node.subtree_end;
+                    continue;
+                }
+            }
+        }
+        for (var child = 0u; child < 4u; child++) {
+            if has_leaf(node, child) {
+                let leaf = image_leaf(leaf_position(node, child), destination, sign_value, near_tree, potential_radius);
+                result.premul += leaf.premul;
+                result.valid += leaf.valid;
+                result.presence = max(result.presence, leaf.presence);
+            }
+        }
+        reference += 1u;
+    }
+    return result;
+}
+
 // `origin` and `extent` place the bound tree and layer textures in the
 // coordinates of `destination`: the whole frame for a block gather, one source
 // chunk for a streamed one.
@@ -1352,10 +1577,11 @@ fn integrate_disk(destination: vec2<u32>, sign_value: f32, search_radius: f32, n
     if frame.x == 1u && frame.y == 1u {
         return disk_leaf(vec2<u32>(0u), origin, destination, sign_value, search_radius, near_tree, CHANNEL_MASK);
     }
+    if !STREAMED && is_image_aperture() { return image_tree(destination, sign_value, near_tree, 0.0); }
     // Stackless preorder walk: `skip` holds, per channel, the end of the
     // subtree that channel has already settled. A private stack costs every
     // pixel of the gather its register budget.
-    let node_count = tree_length(near_tree);
+    let node_count = tree_length();
     var skip = vec4<u32>(0u);
     var reference = 0u;
     while reference < node_count {
@@ -1443,9 +1669,14 @@ fn integrate_potential(destination: vec2<u32>, radii: vec4<f32>, sign_value: f32
     if frame.x == 1u && frame.y == 1u {
         return potential_leaf(vec2<u32>(0u), origin, destination, radii, sign_value, same_radius, root_mask);
     }
+    if !STREAMED && is_image_aperture() && same_radius {
+        result = image_tree(destination, sign_value, true, radii.x);
+        result.presence = radii;
+        return result;
+    }
     // Stackless like `integrate_disk`; channels without a radius are settled
     // for the whole tree.
-    let node_count = arrayLength(&near_nodes);
+    let node_count = tree_length();
     var skip = settle_channels(vec4<u32>(0u), CHANNEL_MASK & ~root_mask, node_count);
     var reference = 0u;
     while reference < node_count {
@@ -1551,7 +1782,7 @@ fn integrate_local(destination: vec2<u32>, origin: vec2<u32>, extent: vec2<u32>)
         local_support_radius += length(4.0 / vec2<f32>(lens.filter_resolution));
     }
     if frame.x == 1u && frame.y == 1u { return local_leaf(vec2<u32>(0u), destination, origin); }
-    let node_count = arrayLength(&near_nodes);
+    let node_count = tree_length();
     var reference = 0u;
     while reference < node_count {
         let node = load_node(reference, true);
@@ -1882,7 +2113,7 @@ fn far_walk(mode: u32, destination: vec2<u32>, occlusion: FarOcclusion, origin: 
     var sums = far_walk_empty();
     if any(extent == vec2<u32>(0u)) { return sums; }
     if far_tree_is_single_pixel(extent) { return far_walk_leaf(mode, vec2<u32>(0u), destination, occlusion, origin); }
-    let count = tree_length(false);
+    let count = tree_length();
     var reference = 0u;
     while reference < count {
         let node = load_node(reference, false);
