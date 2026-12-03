@@ -22,7 +22,8 @@ fn summed_color(pixel: AdaptiveLayerPixel, near: bool) -> Vec4 {
 }
 
 /// Appends the deviation of every node in `nodes` as whole records: the pixel count times the standard deviation of the
-/// summed colour over the pixels of the node, of its most varying colour channel. `pixels` are the prepared pixels of
+/// summed colour over the pixels of the node, of its most varying channel. Alpha varies in proportion to the colour,
+/// so it counts by the strongest colour channel for each unit of alpha. `pixels` are the prepared pixels of
 /// the `width` pixels wide frame.
 pub(super) fn append_node_deviations(
     nodes: &mut Vec<[u32; RECORD_VALUES]>,
@@ -54,10 +55,17 @@ pub(super) fn append_node_deviations(
         }
         squares[index] = sum;
         let area = (upper - lower).element_product() as f32;
-        let [red, green, blue] = [0, 1, 2].map(|channel| f32::from_bits(nodes[index][channel]));
-        let total = Vec4::new(red, green, blue, 0.0);
+        let total =
+            Vec4::from_array([0, 1, 2, 3].map(|channel| f32::from_bits(nodes[index][channel])));
         let spread = (sum * area - total * total).max(Vec4::ZERO);
-        deviations[index] = spread.truncate().max_element().sqrt().to_bits();
+        let spread = Vec4::from_array(spread.to_array().map(f32::sqrt));
+        let alpha_scale = if total.w > 0.0 {
+            total.truncate().max_element() / total.w
+        } else {
+            0.0
+        };
+        let deviation = spread.truncate().max_element().max(spread.w * alpha_scale);
+        deviations[index] = deviation.to_bits();
     }
     nodes.extend_from_slice(deviations.as_chunks::<RECORD_VALUES>().0);
 }
