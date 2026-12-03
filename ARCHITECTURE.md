@@ -129,15 +129,20 @@ Focus reconstruction reads prepared pixels from the owning source cores across c
   from the prepared layers. Block, Fast and streamed gathers share it; streamed
   chunks read one full-frame map. f is found with three fixed-point steps from
   the largest, the smallest and, for wide ranges, the middle `CoC` that reaches
-  the pixel's tile. The map range bounds whole nodes of the far tree. Eclipsed
+  the pixel (`near_reaching_range`). The map range bounds whole nodes of the far
+  tree. Where it does not, one ray stands for a node that covers two pixels of
+  the map, or eight when the node has one colour, with the mip that filters that
+  size; larger footprints soften the silhouette in single highlights. Eclipsed
   sources join the far occlusion's hidden sum, so the remaining far gather is
   normalised by the visible rays and the front coverage alone dims it. `ECLIPSED`
   is a pipeline constant: disabled renders are bit-identical. The visible
   sources near a silhouette lie behind it, where the far layer is a continuation
   of about one maximum radius; where fewer are found than the front coverage
-  leaves open the eclipse fades to the unhidden gather (`eclipsed_far_color`),
-  because the few that are left show as streaks, and any replacement colour as
-  an arc along the silhouette. Scattered Fast highlights take the same test on
+  leaves open, in any channel, the eclipse fades to the gather without it
+  (`eclipsed_far_color`), because the few that are left show as streaks or
+  coloured wedges, and any other colour as an arc along the silhouette. That
+  gather still has the far surface's own occlusion, so the hidden validity of
+  the far surface alone is kept beside the hidden sums. Scattered Fast highlights take the same test on
   the CPU (`scatter/eclipse.rs`), and foreground pixels no longer hide them
   whole. The map and the test use one radius for all axial channels, and rays
   outside the aperture (astigmatism) are shortened to it, so lookups stay within

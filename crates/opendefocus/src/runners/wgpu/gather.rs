@@ -322,7 +322,11 @@ impl WgpuRunner {
                 radius: [max_radius_px, max_mip, disc_shift.x, disc_shift.y],
             }),
         );
-        let output = self.create_gather_output(&geometry, use_integrals && !plain_circle)?;
+        let output = self.create_gather_output(
+            &geometry,
+            use_integrals && !plain_circle,
+            use_integrals && lens.is_some_and(eclipses_bokeh),
+        )?;
         let native_lens = native_lens(lens, width, height, max_radius_px, aperture.is_some());
         let lens_buffer =
             self.uniform_buffer("Adaptive lens parameters", bytemuck::bytes_of(&native_lens));
@@ -428,7 +432,8 @@ impl WgpuRunner {
     }
 
     /// Creates the gather output buffer for `geometry`: the gathered layout, followed by the per-channel hidden far
-    /// validity when `per_channel_hidden` (exact gathers through apertures whose channels weigh differently).
+    /// validity when `per_channel_hidden` (exact gathers through apertures whose channels weigh differently) and the
+    /// validity that the far surface hides alone when `eclipsed`.
     ///
     /// # Errors
     /// Returns `SizeLimitExceeded` when the buffer exceeds one storage binding.
@@ -436,16 +441,15 @@ impl WgpuRunner {
         &self,
         geometry: &validation::GatherGeometry,
         per_channel_hidden: bool,
+        eclipsed: bool,
     ) -> Result<wgpu::Buffer> {
-        let hidden_channels_size = if per_channel_hidden {
-            u64::from(geometry.width)
-                * u64::from(geometry.height)
-                * FAR_HIDDEN_CHANNEL_FLOATS
-                * std::mem::size_of::<f32>() as u64
-        } else {
-            0
-        };
-        let size = geometry.output_size + hidden_channels_size;
+        let hidden_floats =
+            u64::from(per_channel_hidden) * FAR_HIDDEN_CHANNEL_FLOATS + u64::from(eclipsed);
+        let hidden_size = u64::from(geometry.width)
+            * u64::from(geometry.height)
+            * hidden_floats
+            * std::mem::size_of::<f32>() as u64;
+        let size = geometry.output_size + hidden_size;
         if size > geometry.max_storage {
             return Err(Error::SizeLimitExceeded);
         }
