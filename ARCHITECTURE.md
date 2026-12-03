@@ -183,8 +183,7 @@ for every group size. What decided the error:
 
 The pixels of an 8x8 tile take the same path through the tree, decided for the
 whole tile. That alone is bit-identical and a third faster on Metal. Doing it for
-catseye and axial aberration with subgroup operations gained nothing: there the
-lens maths per source pixel is the cost. Apertures that are not square, larger
+catseye and axial aberration with subgroup operations gained nothing. Apertures that are not square, larger
 than 512 pixels, without mips (2D mode) or combined with a lens effect, and
 streamed gathers, read every pixel that their exact walk reads.
 
