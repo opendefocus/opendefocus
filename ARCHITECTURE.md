@@ -187,6 +187,15 @@ catseye and axial aberration with subgroup operations gained nothing. Apertures 
 than 512 pixels, without mips (2D mode) or combined with a lens effect, and
 streamed gathers, read every pixel that their exact walk reads.
 
+Every disc gather, lens effects included, reads and weighs 2x2 leaf blocks at
+once, except streamed ones. Lens frames spent their time in reading pixels one by
+one and, with axial aberration, in classifying nodes channel by channel, not in
+the lens maths: removing catseye's leaf maths altogether saved 0.3% of a frame,
+so precomputing it per source pixel is not worth a texture. Blocks and testing
+all axial channels at once measured 2.2x on catseye and 2.5x on axial aberration.
+Fusing the near and potential walks, which helps the plain disc, gained nothing
+there.
+
 Full-frame host loops (CoC conversion, layer readback, tree build, scans) run in
 bands through `src/parallel.rs`, which falls back to the calling thread on the
 web; that took 47 ms off every 1080p Accurate frame. Use it instead of spawning
