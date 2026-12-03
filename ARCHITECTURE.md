@@ -174,7 +174,7 @@ once, except streamed ones. Lens frames spent their time in reading pixels one b
 one and, with axial aberration, in classifying nodes channel by channel, not in
 the lens maths: removing catseye's leaf maths altogether saved 0.3% of a frame,
 so precomputing it per source pixel is not worth a texture. Blocks and testing
-all axial channels at once measured 2.2x on catseye and 2.4x on axial aberration.
+all axial channels at once measured 2.2x on catseye and 2.5x on axial aberration.
 Fusing the near and potential walks, which helps the plain disc, gained nothing
 there.
 
