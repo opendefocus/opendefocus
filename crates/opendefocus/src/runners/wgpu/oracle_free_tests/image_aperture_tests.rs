@@ -8,9 +8,9 @@ use crate::renders::resize::{MipmapBuffer, create_mipmaps};
 use crate::runners::adaptive::AdaptiveLayerPixel;
 
 /// Frame size (width, height), not a multiple of the tiles the traversal shares.
-const SIZE: (usize, usize) = (203, 171);
+pub(super) const SIZE: (usize, usize) = (203, 171);
 /// Index outside `effect_settings`: no lens effect.
-const NO_EFFECT: usize = usize::MAX;
+pub(super) const NO_EFFECT: usize = usize::MAX;
 /// Error an Accurate pixel may have, relative to its value.
 const MAX_RELATIVE_ERROR: f32 = 1e-3;
 /// Values below this are compared as if they were this large.
@@ -19,7 +19,7 @@ const REFERENCE_FLOOR: f32 = 0.01;
 const HIGHLIGHT: f32 = 400.0;
 
 /// Frame colour: a smooth slope, grain in one half, and sparse highlights.
-fn color(x: usize, y: usize) -> [f32; 4] {
+pub(super) fn color(x: usize, y: usize) -> [f32; 4] {
     let grain = if x < SIZE.0 / 2 {
         ((x * 7919 + y * 104_729) % 97) as f32 / 970.0
     } else {
@@ -92,11 +92,15 @@ async fn largest_error(
         );
     }
     assert_ne!(outputs[0], outputs[1], "no node was aggregated");
-    let exact_rows = outputs[1].rows();
-    outputs[0]
+    largest_difference(&outputs[0], &outputs[1])
+}
+
+/// Largest difference of a pixel of `actual` from `exact`, relative to the value of the pixel.
+pub(super) fn largest_difference(actual: &Array3<f32>, exact: &Array3<f32>) -> f32 {
+    actual
         .rows()
         .into_iter()
-        .zip(exact_rows)
+        .zip(exact.rows())
         .map(|(actual, exact)| {
             let scale = exact
                 .iter()
@@ -110,12 +114,12 @@ async fn largest_error(
 }
 
 /// Far layer pixel of the test frame with `coc`.
-fn far(x: usize, y: usize, coc: f32) -> AdaptiveLayerPixel {
+pub(super) fn far(x: usize, y: usize, coc: f32) -> AdaptiveLayerPixel {
     super::scenes::far_pixel(color(x, y), coc)
 }
 
 /// Near layer pixel of the test frame with `coc`, in front of a far layer.
-fn near(x: usize, y: usize, coc: f32) -> AdaptiveLayerPixel {
+pub(super) fn near(x: usize, y: usize, coc: f32) -> AdaptiveLayerPixel {
     AdaptiveLayerPixel {
         near_rgba: color(x, y),
         near_coc: coc,

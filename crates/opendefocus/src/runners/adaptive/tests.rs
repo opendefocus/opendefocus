@@ -388,6 +388,37 @@ fn integral_trees_preserve_prepared_coverage_and_canonical_far_radius() {
 }
 
 #[test]
+/// Verifies the deviation of a node is zero for equal pixels and covers colour and alpha, scaled to the colour.
+fn node_deviations_cover_color_and_alpha() {
+    let deviation = |colors: [[f32; 4]; 4]| {
+        let pixels = colors.map(|far_rgba| AdaptiveLayerPixel {
+            far_rgba,
+            far_coc: -1.0,
+            far_valid: 1.0,
+            ..AdaptiveLayerPixel::zeroed()
+        });
+        let prepared = PreparedLayers {
+            width: 2,
+            height: 2,
+            pixels: pixels.to_vec(),
+            near_edge_distance: vec![-1.0; 4],
+        };
+        let (_, far) = build_gather_integral_nodes_with_deviations(&prepared).unwrap();
+        // One node, then one record whose first value is its deviation.
+        f32::from_bits(far[1][0])
+    };
+    let mut colors = [[0.5, 0.25, 0.0, 1.0]; 4];
+    assert_eq!(deviation(colors), 0.0);
+    colors[0][0] = 0.1;
+    // Four times the standard deviation of 0.1 and three times 0.5.
+    assert!((deviation(colors) - 4.0 * 0.4 * 0.1875_f32.sqrt()).abs() < 1e-6);
+    let mut colors = [[0.5, 0.25, 0.0, 1.0]; 4];
+    colors[0][3] = 0.0;
+    // That of one zero and three ones, at two thirds of red for each unit of alpha.
+    assert!((deviation(colors) - 4.0 * 0.1875_f32.sqrt() * 2.0 / 3.0).abs() < 1e-6);
+}
+
+#[test]
 /// Verifies a one-pixel hierarchy still produces a non-empty GPU binding payload.
 fn empty_single_pixel_hierarchy_has_a_nonempty_gpu_binding_payload() {
     let prepared = PreparedLayers {

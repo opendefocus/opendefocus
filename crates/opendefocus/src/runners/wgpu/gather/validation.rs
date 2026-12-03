@@ -21,6 +21,8 @@ const FLOAT_BYTES: u64 = 4;
 const INTEGRAL_NODE_BYTES: u64 = 32;
 /// CoC radius in pixels above which the fused capped-circle specialization can pay off.
 const FUSED_MIN_RADIUS_PX: f32 = 2.0;
+/// Smallest CoC radius in pixels of a disc whose edge is weighed in blocks; `EDGE_MIN_RADIUS` in the gather shader.
+const EDGE_GROUP_MIN_RADIUS_PX: f32 = 32.0;
 
 /// Frame dimensions and the sizes derived from them for one gather.
 pub(super) struct GatherGeometry {
@@ -137,8 +139,7 @@ impl WgpuRunner {
 }
 
 /// Builds the packed near and far integral trees for exact Accurate gathers. Other budgets get a placeholder
-/// root, because the shader still binds both buffers. `with_deviations` adds what aggregating nodes through an image
-/// aperture needs.
+/// root, because the shader still binds both buffers. `with_deviations` adds what aggregating nodes needs.
 ///
 /// # Errors
 /// Returns `SizeLimitExceeded` when a tree is empty or larger than one storage binding.
@@ -167,6 +168,15 @@ pub(super) fn integral_trees(
     } else {
         Err(Error::SizeLimitExceeded)
     }
+}
+
+/// Whether a tile holds a disc large enough that weighing nodes at its edge in blocks saves more than it costs.
+pub(super) fn reaches_edge_groups(features: &[TileFeatures]) -> bool {
+    features.iter().any(|tile| {
+        tile.values[..2]
+            .iter()
+            .any(|coc| coc.abs() >= EDGE_GROUP_MIN_RADIUS_PX)
+    })
 }
 
 /// Returns true when most valid near pixels sit at the radius cap, where the fused capped-circle

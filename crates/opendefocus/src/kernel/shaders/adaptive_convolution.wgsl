@@ -175,6 +175,7 @@ const GLOBAL_USE_NON_UNIFORM: u32 = 0x08u;
 const GLOBAL_INVERSE_FOREGROUND: u32 = 0x10u;
 const GLOBAL_AXIAL_ABERRATION: u32 = 0x20u;
 const GLOBAL_INVERSE_Y: u32 = 0x40u;
+const NON_UNIFORM_BARNDOORS: u32 = 0x20u;
 
 // Simple disc, non-uniform effects and axial aberration.
 const SPECIALIZED_LENS_BITS: u32 = 0x2au;
@@ -338,7 +339,7 @@ fn non_uniform(position: vec2<u32>, distance: vec2<f32>, coc: f32) -> NonUniform
     let screen = (real_position + corrected_distance - lens.center) / normalizer * inverse_y;
     let kernel = corrected_distance / coc * 2.0;
 
-    if (flags & 0x20u) != 0u {
+    if (flags & NON_UNIFORM_BARNDOORS) != 0u {
         var multiplier = vec2<f32>(lens.barndoors_amount);
         multiplier *= clamp(abs(coc) * 0.2, 0.0, 1.0);
         multiplier.x *= select(lens.barndoors_left, lens.barndoors_right, screen.x < 0.0) * 0.02;
@@ -1123,6 +1124,122 @@ fn quad_potential_channel(quad: LeafQuad, coc: f32, channel: u32, sign_value: f3
     return vec2<f32>(dot(weights, quad.valid), dot(weights, vec4<f32>(1.0)));
 }
 
+// Largest side of a node whose pixels a disc edge weighs in four blocks.
+const EDGE_MAX_SIDE: u32 = 16u;
+// Smallest radius in pixels of a disc whose edge is weighed in blocks:
+// `EDGE_GROUP_MIN_RADIUS_PX` of the host, which adds the deviations to the
+// trees. Smaller discs gain less than that costs.
+const EDGE_MIN_RADIUS: f32 = 32.0;
+// Smallest radius of the disc in sides of such a node, and that of the smallest
+// axial channel. With fewer the blocks show as a grid in the error.
+const EDGE_MIN_RADIUS_SIDES: f32 = 8.0;
+const EDGE_MIN_CHANNEL_SIDES: f32 = 6.0;
+// Largest CoC range in pixels of such a node.
+const EDGE_MAX_COC_RANGE: f32 = 0.25;
+// Largest deviation of its colour, relative to the strongest channel.
+const EDGE_MAX_VARIATION: f32 = 0.1;
+// Largest stretch of such a node by astigmatism.
+const EDGE_MAX_STRETCH: f32 = 3.0;
+// Share of the pixels of such a node that must be valid.
+const EDGE_MIN_VALID: f32 = 0.999;
+
+fn node_side(node: IntegralNode) -> f32 { return f32(node.bounds.z - node.bounds.x); }
+
+// Whether `node` is a square that is small for a disc of `coc`, of a frame whose
+// trees carry deviations. Barndoors stay exact: along a straight edge all blocks
+// are off in the same direction.
+fn is_edge_square(node: IntegralNode, coc: f32, sign_value: f32) -> bool {
+    if STREAMED || arrayLength(&near_nodes) <= tree_length() { return false; }
+    var smallest = coc;
+    if !PLAIN_CIRCLE {
+        if (lens_flags() & GLOBAL_SIMPLE_DISC) == 0u { return false; }
+        if (lens_flags() & GLOBAL_USE_NON_UNIFORM) != 0u && (non_uniform_flags() & NON_UNIFORM_BARNDOORS) != 0u { return false; }
+        let channels = abs(axial_radii(sign_value));
+        smallest *= min(min(channels.x, channels.y), channels.z);
+    }
+    let extent = node.bounds.zw - node.bounds.xy;
+    return extent.x == extent.y && extent.x <= EDGE_MAX_SIDE && countOneBits(extent.x) == 1u
+        && coc >= max(EDGE_MIN_RADIUS, EDGE_MIN_RADIUS_SIDES * f32(extent.x))
+        && smallest >= EDGE_MIN_CHANNEL_SIDES * f32(extent.x);
+}
+
+// Whether a disc edge may weigh node `index` in blocks: its pixels are valid and
+// have nearly one CoC and colour. Black nodes stay exact, as their alpha has no
+// colour to compare with.
+fn is_edge_disk(node: IntegralNode, index: u32, near_tree: bool) -> bool {
+    if node.coc_max - node.coc_min > EDGE_MAX_COC_RANGE || !is_edge_square(node, node.coc_min, select(-1.0, 1.0, near_tree)) { return false; }
+    if node.occupied_area < EDGE_MIN_VALID * node_side(node) * node_side(node) { return false; }
+    let color = node.weighted_premul.xyz;
+    return node_deviation(index, near_tree) < EDGE_MAX_VARIATION * max(max(color.x, color.y), color.z);
+}
+
+// `is_edge_disk` for the potential disc of `radius`, which reads occupancy only.
+fn is_edge_potential(node: IntegralNode, radius: f32) -> bool {
+    return is_edge_square(node, radius, 1.0)
+        && (node.occupied_area <= 0.0 || node.occupied_area >= EDGE_MIN_VALID * node_side(node) * node_side(node));
+}
+
+// Mean CoC of the node.
+fn edge_coc(node: IntegralNode) -> f32 {
+    return clamp(sqrt(node.occupied_area / node.weighted_valid), node.coc_min, node.coc_max);
+}
+
+// The four blocks of the node, at their centres, through the lens effects.
+fn edge_blocks(node: IntegralNode, coc: f32, sign_value: f32, destination: vec2<u32>) -> QuadLens {
+    let side = 0.5 * node_side(node);
+    let offset = vec2<f32>(node.bounds.xy) - vec2<f32>(destination) + 0.5 * (side - 1.0);
+    let quad = LeafQuad(
+        offset.x + side * vec4<f32>(0.0, 1.0, 1.0, 0.0), offset.y + side * vec4<f32>(1.0, 1.0, 0.0, 0.0),
+        vec4<f32>(1.0), vec4<f32>(coc), vec4<f32>(1.0),
+    );
+    return quad_lens(quad, quad.coc, sign_value, destination);
+}
+
+// Whether the lens effects keep the blocks of a node of `side` pixels together.
+fn are_compact(blocks: QuadLens, side: f32) -> bool {
+    if PLAIN_CIRCLE || (lens_flags() & GLOBAL_USE_NON_UNIFORM) == 0u { return true; }
+    let a = vec2<f32>(blocks.x.x - blocks.x.z, blocks.y.x - blocks.y.z);
+    let b = vec2<f32>(blocks.x.y - blocks.x.w, blocks.y.y - blocks.y.w);
+    return max(dot(a, a), dot(b, b)) <= 0.5 * side * side * EDGE_MAX_STRETCH * EDGE_MAX_STRETCH;
+}
+
+// Mean weight of the blocks of a node of `side` pixels in a disc, before the
+// division by its area. The edge ramps over a block instead of a pixel.
+fn edge_weight(blocks: QuadLens, radius: f32, shift: vec2<f32>, side: f32) -> f32 {
+    let x = blocks.x + shift.x * radius;
+    let y = blocks.y + shift.y * radius;
+    let kernel = clamp((radius - sqrt(x * x + y * y)) / (0.5 * side) + 0.5, vec4<f32>(0.0), vec4<f32>(1.0));
+    return 0.25 * dot(kernel, blocks.opacity);
+}
+
+// Contribution of the node, whose blocks are `blocks` at `coc`, to the disk
+// integral.
+fn edge_disk(node: IntegralNode, blocks: QuadLens, coc: f32, sign_value: f32) -> LensIntegral {
+    let weight = edge_weight(blocks, coc, disc_phase(sign_value), node_side(node));
+    return LensIntegral(node.weighted_premul * weight, vec4<f32>(node.weighted_valid * weight), vec4<f32>(select(0.0, node.coc_max, weight > 0.0)));
+}
+
+// Occupied and total weight of the node in the potential disc of `radius`.
+fn edge_potential(node: IntegralNode, blocks: QuadLens, radius: f32) -> vec2<f32> {
+    let side = node_side(node);
+    let weight = edge_weight(blocks, radius, disc_phase(1.0), side) / (radius * radius);
+    return vec2<f32>(node.occupied_area, side * side) * weight;
+}
+
+// `edge_weight` with the axial radius of each channel of `channels` for `coc`,
+// relative to the area of the disc of `coc`.
+fn edge_channel_weights(node: IntegralNode, blocks: QuadLens, coc: f32, sign_value: f32, channels: u32) -> vec4<f32> {
+    let side = node_side(node);
+    let scales = axial_radii(sign_value) * sign_value;
+    let radii = max(abs(scales) * coc, vec4<f32>(0.5));
+    return channel_mask_vec(channels) * vec4<f32>(
+        edge_weight(blocks, radii.x, disc_phase(sign_value * scales.x), side),
+        edge_weight(blocks, radii.y, disc_phase(sign_value * scales.y), side),
+        edge_weight(blocks, radii.z, disc_phase(sign_value * scales.z), side),
+        edge_weight(blocks, radii.w, disc_phase(sign_value * scales.w), side),
+    ) * (coc * coc) / (radii * radii);
+}
+
 fn circle_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potential_radius: f32) -> LensIntegral {
     var result = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
     let potential = potential_radius > 0.5;
@@ -1167,6 +1284,27 @@ fn circle_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potenti
             }
             reference = node.subtree_end;
         } else {
+            var is_edge: bool;
+            if potential { is_edge = is_edge_potential(node, potential_radius); }
+            else { is_edge = is_edge_disk(node, reference, near_tree); }
+            if is_edge {
+                let coc = select(edge_coc(node), potential_radius, potential);
+                let blocks = edge_blocks(node, coc, sign_value, destination);
+                if are_compact(blocks, node_side(node)) {
+                    if potential {
+                        let weights = edge_potential(node, blocks, coc);
+                        result.premul += vec4<f32>(weights.x);
+                        result.valid += vec4<f32>(weights.y);
+                    } else {
+                        let group = edge_disk(node, blocks, coc, sign_value);
+                        result.premul += group.premul;
+                        result.valid += group.valid;
+                        result.presence = max(result.presence, group.presence);
+                    }
+                    reference = node.subtree_end;
+                    continue;
+                }
+            }
             // Nodes are preorder-contiguous. Evaluate pixel children here;
             // advancing visits the internal children exactly once.
             if is_quad(node) {
@@ -1303,6 +1441,24 @@ fn integrate_fused_capped_circle(destination: vec2<u32>) -> FusedCircleIntegral 
             continue;
         }
 
+        if front_active && is_edge_disk(node, reference, true) {
+            let coc = edge_coc(node);
+            let group = edge_disk(node, edge_blocks(node, coc, 1.0, destination), coc, 1.0);
+            front.premul += group.premul;
+            front.valid += group.valid;
+            front.presence = max(front.presence, group.presence);
+            front_skip_end = subtree_end;
+            front_active = false;
+        }
+        if potential_active && is_edge_potential(node, cap) {
+            potential += edge_potential(node, edge_blocks(node, cap, 1.0, destination), cap);
+            potential_skip_end = subtree_end;
+            potential_active = false;
+        }
+        if !front_active && !potential_active {
+            reference = min(front_skip_end, potential_skip_end);
+            continue;
+        }
         if is_quad(node) {
             let quad = load_quad(node, destination, true);
             let phase = disc_phase(1.0);
@@ -1362,7 +1518,7 @@ const IMAGE_TILE: u32 = 8u;
 // and after them the deviation of the weights in it.
 const GROUP_LEVELS: u32 = 5u;
 // Largest share of a result that aggregating one node may be off by.
-const GROUP_TOLERANCE: f32 = 1.0e-6;
+const GROUP_TOLERANCE: f32 = 1.0e-5;
 // Largest deviation of the weights in an aggregated node above 2x2 pixels,
 // relative to the mean aperture weight: the mean weight of a 2x2 node is exact,
 // that of larger nodes is interpolated and off most at hard aperture edges.
@@ -1604,6 +1760,18 @@ fn integrate_disk(destination: vec2<u32>, sign_value: f32, search_radius: f32, n
             reference = subtree_end;
             continue;
         }
+        if is_edge_disk(node, reference, near_tree) {
+            let coc = edge_coc(node);
+            let blocks = edge_blocks(node, coc, sign_value, destination);
+            if are_compact(blocks, node_side(node)) {
+                let weights = edge_channel_weights(node, blocks, coc, sign_value, descend);
+                result.premul += node.weighted_premul * weights;
+                result.valid += node.weighted_valid * weights;
+                result.presence = max(result.presence, select(vec4<f32>(0.0), vec4<f32>(node.coc_max), weights > vec4<f32>(0.0)));
+                reference = subtree_end;
+                continue;
+            }
+        }
         skip = settle_channels(skip, active_mask & ~descend, subtree_end);
         if is_quad(node) {
             let block = quad_disk_channels(load_quad(node, destination, near_tree), node, near_tree, sign_value, destination, descend);
@@ -1716,6 +1884,16 @@ fn integrate_potential(destination: vec2<u32>, radii: vec4<f32>, sign_value: f32
         if descend == 0u {
             reference = subtree_end;
             continue;
+        }
+        if same_radius && is_edge_potential(node, radii.x) {
+            let blocks = edge_blocks(node, radii.x, sign_value, destination);
+            if are_compact(blocks, node_side(node)) {
+                let weights = edge_channel_weights(node, blocks, radii.x, sign_value, descend) / (radii.x * radii.x);
+                result.premul += node.occupied_area * weights;
+                result.valid += area * weights;
+                reference = subtree_end;
+                continue;
+            }
         }
         skip = settle_channels(skip, active_mask & ~descend, subtree_end);
         if is_quad(node) {

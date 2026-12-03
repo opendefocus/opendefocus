@@ -162,8 +162,10 @@ cost 8%, and replacing the leaf branches by selects cost 5%: on Metal the
 branches, not the texture loads, are what a divergent walk pays for. Skipping
 whole walks per tile, where every pixel of a workgroup agrees, is what gains.
 
-Accurate may be off by at most 0.1% of a pixel's value, floored at 0.01, for
-image apertures only (`image_tree`); everything else stays exact. The error of
+Accurate may be slightly off where that saves time and cannot be seen: up to about
+0.4% of a pixel's value, floored at 0.01, through image apertures (`image_tree`),
+and typically 0.5% at disc edges (below). Judge such changes by looking at the
+render, its amplified error and a focus pull, not by one threshold. The error of
 weighing a whole node with its mean aperture weight is at most the deviation of
 its summed colour times the deviation of the weights, so a node is aggregated
 when that product is below `GROUP_TOLERANCE` of the pixel. Aggregating by the
@@ -186,6 +188,26 @@ whole tile. That alone is bit-identical and a third faster on Metal. Doing it fo
 catseye and axial aberration with subgroup operations gained nothing. Apertures that are not square, larger
 than 512 pixels, without mips (2D mode) or combined with a lens effect, and
 streamed gathers, read every pixel that their exact walk reads.
+
+Disc gathers of radius 32 and more weigh small square nodes across a disc edge as
+four blocks (`is_edge_disk`), when the node is valid and of nearly one CoC and
+colour; the potential disc does so for nodes that are fully or not at all
+occupied. Reading the pixels at the edge was nearly all of the time of a large
+disc, and axial aberration has three edges. What to keep:
+
+- The radius limits are per node, not per frame, so the same pixels take blocks in
+  every stripe and region. Trees carry deviations only when a tile reaches the
+  radius; smaller discs gain less than building them costs.
+- At least eight sides in the radius. With four, the blocks show as a grid in the
+  error. The smallest axial channel counts too: at amount 4 its disc is tiny and
+  blocks as large as the other channels allow were off by more than 100%.
+- Barndoors stay exact: along a straight edge all blocks err the same way (8%,
+  and far more for extreme settings). So do blocks that astigmatism stretches.
+- Colour deviation includes alpha, scaled to the colour. Highlights and noise
+  stronger than a tenth of the node stay exact.
+
+Streamed gathers read every pixel. Regions that start elsewhere have another grid
+of nodes, so they differ from each other by as much as from the exact render.
 
 Every disc gather, lens effects included, reads and weighs 2x2 leaf blocks at
 once, except streamed ones. Lens frames spent their time in reading pixels one by
