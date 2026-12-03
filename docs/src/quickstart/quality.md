@@ -8,7 +8,7 @@ This is a feature that makes it possible for *OpenDefocus* to render complicated
 The **Quality** parameter (Defocus tab) has two choices: `Fast` and `Accurate`. The default is `Accurate`.
 
 * `Fast` is a quick approximation of `Accurate` with the same features. It renders at half resolution, upsamples the result and keeps pixels the blur does not change at full resolution. Expect slightly softer or noisier bokeh edges; in-focus areas stay sharp.
-* `Accurate` is exact and slower.
+* `Accurate` is exact (within 0.1% for generated and image bokehs) and slower.
 
 It is recommended to set the quality to Fast during compositing work, and to Accurate for the final render.
 

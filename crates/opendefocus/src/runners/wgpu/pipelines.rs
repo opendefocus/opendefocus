@@ -6,6 +6,15 @@ use wgpu::util::DeviceExt;
 
 /// Lens flags of a specialized exact gather pipeline.
 mod specialization;
+/// Layout of a filterable float texture binding with views of `view_dimension`.
+fn float_texture(view_dimension: wgpu::TextureViewDimension) -> wgpu::BindingType {
+    wgpu::BindingType::Texture {
+        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+        view_dimension,
+        multisampled: false,
+    }
+}
+
 impl WgpuRunner {
     /// Creates the focal and bokeh preview compute pipeline.
     pub(super) fn create_adaptive_preview(device: &wgpu::Device) -> wgpu::ComputePipeline {
@@ -90,11 +99,8 @@ impl WgpuRunner {
                         min_binding_size: None,
                     },
                     1 => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    3..=7 | 14 => wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
+                    3..=7 => float_texture(wgpu::TextureViewDimension::D2),
+                    14 => float_texture(wgpu::TextureViewDimension::D2Array),
                     _ => wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Storage {
                             read_only: binding != 2,
@@ -172,11 +178,8 @@ impl WgpuRunner {
                         min_binding_size: None,
                     },
                     1 => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    3..=7 | 14 => wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
+                    3..=7 => float_texture(wgpu::TextureViewDimension::D2),
+                    14 => float_texture(wgpu::TextureViewDimension::D2Array),
                     _ => wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Storage {
                             read_only: binding != 2,

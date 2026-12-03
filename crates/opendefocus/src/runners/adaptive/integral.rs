@@ -1,4 +1,5 @@
 //! Packs prepared near and far layers into the integral-tree samples that the exact Accurate gather walks.
+use super::deviation::append_node_deviations;
 use super::{AdaptiveLayerPixel, PreparedLayers};
 use crate::kernel::IntegralPixel;
 
@@ -25,6 +26,26 @@ pub(crate) fn build_gather_integral_nodes(
         if near.is_empty() { vec![[0; 8]] } else { near },
         if far.is_empty() { vec![[0; 8]] } else { far },
     ))
+}
+
+/// Builds the packed near and far trees of `prepared` like [`build_gather_integral_nodes`], with the deviation of every
+/// node in records after the nodes.
+///
+/// # Errors
+/// Returns `InvalidDimensions` or `SizeLimitExceeded` when the prepared layer size is invalid for the integral trees.
+pub(crate) fn build_gather_integral_nodes_with_deviations(
+    prepared: &PreparedLayers,
+) -> crate::error::Result<(Vec<[u32; 8]>, Vec<[u32; 8]>)> {
+    let (width, height) = integral_tree_dimensions(prepared)?;
+    let (mut near, mut far) = build_gather_integral_nodes(prepared)?;
+    let topology = gather_integral_topology(width, height)?;
+    let append = |nodes: &mut Vec<[u32; 8]>, is_near| {
+        append_node_deviations(nodes, &topology, &prepared.pixels, width, is_near);
+    };
+    let near_task: Box<dyn FnOnce() + Send> = Box::new(|| append(&mut near, true));
+    let far_task: Box<dyn FnOnce() + Send> = Box::new(|| append(&mut far, false));
+    crate::parallel::run_all(vec![near_task, far_task]);
+    Ok((near, far))
 }
 
 /// Topology of the trees of a `width` by `height` frame, or one empty record for a single pixel, which has no node.
