@@ -222,6 +222,8 @@ fn settings_to_globalflags(settings: &Settings, non_uniform_flags: NonUniformFla
 
     if settings.defocus.defocus_mode() == DefocusMode::Twod {
         flags |= GlobalFlags::IS_2D;
+    } else if settings.non_uniform.eclipsed_bokeh {
+        flags |= GlobalFlags::ECLIPSED_BOKEH;
     }
     if settings.non_uniform.inverse_foreground {
         flags |= GlobalFlags::INVERSE_FOREGROUND_BOKEH_SHAPE;

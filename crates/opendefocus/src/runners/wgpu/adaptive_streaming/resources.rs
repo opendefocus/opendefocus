@@ -4,7 +4,7 @@ use crate::{
     error::{Error, Result},
     runners::{
         adaptive_streaming::AdaptiveSourceChunk,
-        wgpu::{GatherParams, WgpuRunner, buffer_entry, disc_shift, view_entry},
+        wgpu::{GatherParams, NEAR_MAP_BINDING, WgpuRunner, buffer_entry, disc_shift, view_entry},
     },
 };
 use wgpu::util::DeviceExt;
@@ -193,6 +193,10 @@ impl WgpuRunner {
             buffer_entry(15, &destination.aperture.bounds),
             buffer_entry(16, &source.topology),
             buffer_entry(17, &stream_params),
+            view_entry(
+                NEAR_MAP_BINDING,
+                destination.near_map.unwrap_or(source_view),
+            ),
         ];
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Adaptive streamed Accurate bindings"),

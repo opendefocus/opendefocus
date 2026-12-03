@@ -9,6 +9,8 @@ mod adaptive_streaming;
 mod classify;
 /// Adaptive gather dispatch and integral-tree subtree ends.
 mod gather;
+/// Near map upload.
+mod near_map;
 /// Compute pipeline creation for the adaptive shaders.
 mod pipelines;
 /// Layer preparation dispatch: near and far initialization, jump flooding and composition.
@@ -21,7 +23,7 @@ mod pyramid;
 pub(crate) use adaptive_streaming::{StreamGather, StreamSource};
 pub(crate) use gather::GATHER_OUTPUT_CHANNELS;
 use gather::GatherPipelines;
-use pipelines::LensSpecialization;
+use pipelines::{LensSpecialization, NEAR_MAP_BINDING, eclipses_bokeh};
 #[cfg(test)]
 #[path = "adaptive_streaming_gpu_tests.rs"]
 /// Hardware tests for streamed gathers.
@@ -165,17 +167,18 @@ pub struct WgpuRunner {
     adaptive_pyramid: Option<wgpu::ComputePipeline>,
     /// Packing pipeline that writes the gather layout.
     adaptive_pack: Option<wgpu::ComputePipeline>,
-    /// Sampled gather pipeline for Fast, built on first use.
-    adaptive_convolution_sampled: std::sync::OnceLock<GatherPipelines>,
+    /// Sampled gather pipelines for Fast without and with eclipsed bokeh, built on first use.
+    adaptive_convolution_sampled: [std::sync::OnceLock<GatherPipelines>; 2],
     /// Exact Accurate gather pipelines, one per lens flag combination, built on first use. Clones of the runner
     /// share the cache.
     adaptive_convolution_high: std::sync::Arc<
         std::sync::Mutex<std::collections::HashMap<LensSpecialization, GatherPipelines>>,
     >,
-    /// Exact plain-circle Accurate specialization, built on first use.
-    adaptive_convolution_circle: std::sync::OnceLock<GatherPipelines>,
-    /// Fused plain-circle Accurate specialization that walks the near tree once, built on first use.
-    adaptive_convolution_circle_fused: std::sync::OnceLock<GatherPipelines>,
+    /// Exact plain-circle Accurate specializations without and with eclipsed bokeh, built on first use.
+    adaptive_convolution_circle: [std::sync::OnceLock<GatherPipelines>; 2],
+    /// Fused plain-circle Accurate specializations that walk the near tree once, without and with eclipsed bokeh, built
+    /// on first use.
+    adaptive_convolution_circle_fused: [std::sync::OnceLock<GatherPipelines>; 2],
     /// Frame size and buffer of the last integral tree topology. Clones of the runner share it.
     integral_topology_cache: std::sync::Arc<std::sync::Mutex<Option<((u32, u32), wgpu::Buffer)>>>,
     /// Accurate gather for streamed source cores, built on first use.
@@ -427,10 +430,10 @@ impl WgpuRunner {
             adaptive_prepare_compose: None,
             adaptive_pyramid: None,
             adaptive_pack: None,
-            adaptive_convolution_sampled: std::sync::OnceLock::new(),
+            adaptive_convolution_sampled: Default::default(),
             adaptive_convolution_high: std::sync::Arc::default(),
-            adaptive_convolution_circle: std::sync::OnceLock::new(),
-            adaptive_convolution_circle_fused: std::sync::OnceLock::new(),
+            adaptive_convolution_circle: Default::default(),
+            adaptive_convolution_circle_fused: Default::default(),
             integral_topology_cache: std::sync::Arc::default(),
             adaptive_convolution_stream_high: std::sync::Arc::default(),
             adaptive_stream_compact: std::sync::OnceLock::new(),

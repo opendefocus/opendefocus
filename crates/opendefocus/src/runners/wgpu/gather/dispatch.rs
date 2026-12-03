@@ -1,5 +1,5 @@
 //! Binds the adaptive gather resources, selects its pipeline and runs the pass with readback.
-use super::super::{LensSpecialization, WgpuRunner, buffer_entry, view_entry};
+use super::super::{LensSpecialization, NEAR_MAP_BINDING, WgpuRunner, buffer_entry, view_entry};
 use crate::error::Result;
 use ndarray::Array3;
 
@@ -37,6 +37,8 @@ pub(super) struct GatherBindings<'a> {
     pub(super) aperture_bounds: &'a wgpu::Buffer,
     /// Exclusive subtree end of each integral node (binding 16).
     pub(super) topology: &'a wgpu::Buffer,
+    /// Near map view, or the source view without eclipsed bokeh (binding 19).
+    pub(super) near_map_view: &'a wgpu::TextureView,
 }
 
 impl<'a> GatherBindings<'a> {
@@ -63,6 +65,7 @@ impl<'a> GatherBindings<'a> {
             buffer_entry(13, self.integral_nodes[1]),
             buffer_entry(15, self.aperture_bounds),
             buffer_entry(16, self.topology),
+            view_entry(NEAR_MAP_BINDING, self.near_map_view),
         ]
     }
 }
@@ -103,13 +106,14 @@ impl WgpuRunner {
             return specialized
                 .entry(lens)
                 .or_insert_with(|| {
-                    Self::create_gather_pipelines(&self.device, true, false, false, Some(lens))
+                    Self::create_gather_pipelines(&self.device, true, false, false, lens)
                 })
                 .clone();
         } else {
             (&self.adaptive_convolution_sampled, false, false, false)
         };
-        cell.get_or_init(|| Self::create_gather_pipelines(&self.device, high, plain, fused, None))
+        cell[usize::from(lens.eclipsed)]
+            .get_or_init(|| Self::create_gather_pipelines(&self.device, high, plain, fused, lens))
             .clone()
     }
 

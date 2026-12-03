@@ -175,11 +175,12 @@ async fn check_forced_adaptive_blocks_match_single_pass() {
 #[ignore = "requires a WGPU adapter; run with the shared validation lock outside sandbox"]
 /// Hardware check that depth blocks keep focus edges and HDR across boundaries.
 async fn depth_blocks_preserve_focus_edges_and_hdr_across_boundaries() {
-    check_depth_blocks_preserve_focus_edges_and_hdr_across_boundaries().await;
+    check_depth_blocks_preserve_focus_edges_and_hdr_across_boundaries(false).await;
+    check_depth_blocks_preserve_focus_edges_and_hdr_across_boundaries(true).await;
 }
 
-/// Runs the depth block boundary comparison and asserts the focus edges and HDR match.
-async fn check_depth_blocks_preserve_focus_edges_and_hdr_across_boundaries() {
+/// Runs the depth block boundary comparison, with eclipsed bokeh if `eclipsed`, and asserts the focus edges and HDR match.
+async fn check_depth_blocks_preserve_focus_edges_and_hdr_across_boundaries(eclipsed: bool) {
     let mut settings = Settings::default();
     settings.render.resolution = UVector2 { x: 96, y: 80 };
     settings.render.gui = true;
@@ -187,6 +188,7 @@ async fn check_depth_blocks_preserve_focus_edges_and_hdr_across_boundaries() {
     settings.defocus.set_defocus_mode(DefocusMode::Depth);
     settings.defocus.use_direct_math = true;
     settings.defocus.circle_of_confusion.max_size = 4.0;
+    settings.non_uniform.eclipsed_bokeh = eclipsed;
     let depth = Array2::from_shape_fn((80, 96), |(y, x)| {
         if (x as i32 - 46).pow(2) + (y as i32 - 39).pow(2) < 19 * 19 {
             0.0
@@ -245,7 +247,8 @@ async fn check_depth_blocks_preserve_focus_edges_and_hdr_across_boundaries() {
 async fn hardware_roi_and_block_renders_match_full_frame() {
     check_cropped_render_matches_full_frame_with_offset_tiles().await;
     check_forced_adaptive_blocks_match_single_pass().await;
-    check_depth_blocks_preserve_focus_edges_and_hdr_across_boundaries().await;
+    check_depth_blocks_preserve_focus_edges_and_hdr_across_boundaries(false).await;
+    check_depth_blocks_preserve_focus_edges_and_hdr_across_boundaries(true).await;
 }
 
 #[tokio::test]

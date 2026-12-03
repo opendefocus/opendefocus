@@ -1,11 +1,14 @@
 //! Compute pipeline creation for the adaptive shaders. Each builder loads one embedded WGSL source and returns its pipeline.
 use super::{GatherPipelines, WgpuRunner};
 use crate::kernel::adaptive_gather_sample_offsets;
-pub(super) use specialization::LensSpecialization;
+pub(super) use specialization::{LensSpecialization, eclipses_bokeh};
 use wgpu::util::DeviceExt;
 
 /// Lens flags of a specialized exact gather pipeline.
 mod specialization;
+/// Binding of the near map, or its placeholder, in the gather layouts.
+pub(in crate::runners::wgpu) const NEAR_MAP_BINDING: u32 = 19;
+
 /// Layout of a filterable float texture binding with views of `view_dimension`.
 fn float_texture(view_dimension: wgpu::TextureViewDimension) -> wgpu::BindingType {
     wgpu::BindingType::Texture {
@@ -44,13 +47,13 @@ impl WgpuRunner {
 
     /// Creates the pipelines of one gather variant: the sampled gather, or the exact Accurate gather with its far
     /// occlusion pass. The fused specialization applies only to the plain-circle case.
-    /// With `lens`, the lens flags become pipeline constants; see [`LensSpecialization`].
+    /// The lens flags become constants of the other exact pipelines; see [`LensSpecialization`].
     pub(super) fn create_gather_pipelines(
         device: &wgpu::Device,
         high: bool,
         plain_circle: bool,
         use_fused_capped_circle: bool,
-        lens: Option<LensSpecialization>,
+        lens: LensSpecialization,
     ) -> GatherPipelines {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Native adaptive convolution"),
@@ -65,7 +68,8 @@ impl WgpuRunner {
                 entry_point,
                 plain_circle,
                 use_fused_capped_circle,
-                lens,
+                (high && !plain_circle).then_some(lens),
+                lens.eclipsed,
             )
         };
         if high {
@@ -89,6 +93,7 @@ impl WgpuRunner {
     fn create_adaptive_convolution_layout(device: &wgpu::Device) -> wgpu::PipelineLayout {
         // Keep one resource contract for circular and spatial aperture kernels.
         let entries: Vec<_> = (0..17)
+            .chain([NEAR_MAP_BINDING])
             .map(|binding| wgpu::BindGroupLayoutEntry {
                 binding,
                 visibility: wgpu::ShaderStages::COMPUTE,
@@ -99,7 +104,7 @@ impl WgpuRunner {
                         min_binding_size: None,
                     },
                     1 => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    3..=7 => float_texture(wgpu::TextureViewDimension::D2),
+                    3..=7 | NEAR_MAP_BINDING => float_texture(wgpu::TextureViewDimension::D2),
                     14 => float_texture(wgpu::TextureViewDimension::D2Array),
                     _ => wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Storage {
@@ -133,6 +138,7 @@ impl WgpuRunner {
         plain_circle: bool,
         use_fused_capped_circle: bool,
         lens: Option<LensSpecialization>,
+        eclipsed: bool,
     ) -> wgpu::ComputePipeline {
         let flags = lens.unwrap_or_default();
         device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -148,6 +154,7 @@ impl WgpuRunner {
                         if use_fused_capped_circle { 1.0 } else { 0.0 },
                     ),
                     ("LENS_SPECIALIZED", if lens.is_some() { 1.0 } else { 0.0 }),
+                    ("ECLIPSED", if eclipsed { 1.0 } else { 0.0 }),
                     ("LENS_FLAGS", f64::from(flags.flags)),
                     ("NON_UNIFORM_FLAGS", f64::from(flags.non_uniform_flags)),
                 ],
@@ -168,6 +175,7 @@ impl WgpuRunner {
             source: wgpu::ShaderSource::Wgsl(crate::kernel::ADAPTIVE_CONVOLUTION_WGSL.into()),
         });
         let entries: Vec<_> = (0..18)
+            .chain([NEAR_MAP_BINDING])
             .map(|binding| wgpu::BindGroupLayoutEntry {
                 binding,
                 visibility: wgpu::ShaderStages::COMPUTE,
@@ -178,7 +186,7 @@ impl WgpuRunner {
                         min_binding_size: None,
                     },
                     1 => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    3..=7 => float_texture(wgpu::TextureViewDimension::D2),
+                    3..=7 | NEAR_MAP_BINDING => float_texture(wgpu::TextureViewDimension::D2),
                     14 => float_texture(wgpu::TextureViewDimension::D2Array),
                     _ => wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Storage {
@@ -210,6 +218,7 @@ impl WgpuRunner {
                     ("PLAIN_CIRCLE", 0.0),
                     ("STREAMED", 1.0),
                     ("LENS_SPECIALIZED", 1.0),
+                    ("ECLIPSED", if lens.eclipsed { 1.0 } else { 0.0 }),
                     ("LENS_FLAGS", f64::from(lens.flags)),
                     ("NON_UNIFORM_FLAGS", f64::from(lens.non_uniform_flags)),
                 ],

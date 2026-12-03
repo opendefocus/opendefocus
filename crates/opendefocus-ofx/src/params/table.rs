@@ -275,6 +275,14 @@ pub const PARAMS: &[ParamDef] = &[
         apply: |s, v| s.non_uniform.inverse_foreground = boolean(v),
     },
     ParamDef {
+        name: "eclipsedBokeh",
+        label: "Eclipsed Bokeh",
+        hint: "Let blurred foreground objects cut into the bokeh of the background, as in a real lens. Needs depth",
+        kind: ParamKind::Bool { default: false },
+        group: "nonUniform",
+        apply: |s, v| s.non_uniform.eclipsed_bokeh = boolean(v),
+    },
+    ParamDef {
         name: "bokehFilterType",
         label: "Filter Type",
         hint: "Simple uses the fast built-in filter and ignores the other Bokeh settings. Disc and Blade generate the bokeh shape: round or polygon blades",

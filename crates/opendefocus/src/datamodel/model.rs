@@ -349,6 +349,10 @@ pub mod non_uniform {
         pub barndoors: Barndoors,
         /// Flag indicating whether to invert effects for foreground
         pub inverse_foreground: bool,
+        /// Whether the blurred foreground cuts into the bokeh of the background, as in a real lens. Off by default, and
+        /// without effect in 2D mode.
+        #[cfg_attr(feature = "serde", serde(default))]
+        pub eclipsed_bokeh: bool,
     }
 
     impl Default for Settings {
@@ -359,6 +363,7 @@ pub mod non_uniform {
                 astigmatism: Astigmatism::default(),
                 barndoors: Barndoors::default(),
                 inverse_foreground: true,
+                eclipsed_bokeh: false,
             }
         }
     }

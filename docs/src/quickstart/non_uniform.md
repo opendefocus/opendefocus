@@ -59,3 +59,8 @@ What happens visually, is the following:
 ![Inverse foreground title](../assets/inverse_out_of_focus.jpg)
 ![Inverse focus](../assets/inverse_focus.jpg)
 >In the first image, everything is out of focus. In the second image the foreground is now in the out of focus, but in the foreground, and the background is in focus. Notice how the non uniform shapes across the edges of the image are inversed.
+
+---
+
+## Eclipsed bokeh
+Turn on **Eclipsed Bokeh** to let blurred foreground objects cut into the bokeh of the background, instead of only dimming it. More on the [<i class="fa-solid fa-moon"></i> Eclipsed bokeh](../detailed/non_uniform/eclipsed_bokeh.md) page.

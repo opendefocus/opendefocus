@@ -10,14 +10,14 @@ mod validation;
 
 use super::adaptive_gpu;
 use super::disc_shift;
-use super::{GatherParams, LensSpecialization, TileFeatures, WgpuRunner};
+use super::{GatherParams, LensSpecialization, TileFeatures, WgpuRunner, eclipses_bokeh};
 use crate::AdaptiveSampleBudget;
 use crate::convolve_settings::{ConvolveSettings, GlobalFlags};
 use crate::error::{Error, Result};
 use crate::renders::resize::MipmapBuffer;
 use crate::runners::adaptive::{
-    EMPTY_TOPOLOGY, PreparedLayers, adaptive_gather_tile_class, adaptive_layer_search_radii,
-    gather_integral_topology,
+    EMPTY_TOPOLOGY, NearMap, NearMapPart, PreparedLayers, adaptive_gather_tile_class,
+    adaptive_layer_search_radii, gather_integral_topology,
 };
 pub(super) use aperture::APERTURE_VIEW;
 use aperture::aperture_is_grouped;
@@ -296,8 +296,8 @@ impl WgpuRunner {
             "Adaptive gather tile classes",
             bytemuck::cast_slice(&classes),
         );
-        let search_radii =
-            adaptive_layer_search_radii(prepared, max_radius_px, geometry.tile_origin);
+        let (search_radii, near_map_view) =
+            self.search_radii_and_near_map(prepared, lens, geometry.tile_origin, max_radius_px)?;
         let search_radii_buffer = self.storage_buffer(
             "Adaptive gather packed near/far search radii",
             bytemuck::cast_slice(&search_radii),
@@ -343,6 +343,7 @@ impl WgpuRunner {
             aperture_view: &aperture_view,
             aperture_bounds: &aperture_bounds,
             topology: &topology,
+            near_map_view: near_map_view.as_ref().unwrap_or(&source_view),
         };
         let pipelines = self.gather_pipeline(
             use_integrals,
@@ -359,6 +360,36 @@ impl WgpuRunner {
 }
 
 impl WgpuRunner {
+    /// Returns the search radii per tile of the prepared frame. When `lens` enables eclipsed bokeh, they are followed by
+    /// the reach of the near map, which is uploaded and returned too.
+    ///
+    /// # Errors
+    /// Returns `SizeLimitExceeded` when the map does not fit a texture.
+    fn search_radii_and_near_map(
+        &self,
+        prepared: &PreparedLayers,
+        lens: Option<&ConvolveSettings>,
+        tile_origin: glam::UVec2,
+        max_radius_px: f32,
+    ) -> Result<(Vec<f32>, Option<wgpu::TextureView>)> {
+        let mut search_radii = adaptive_layer_search_radii(prepared, max_radius_px, tile_origin);
+        if !lens.is_some_and(eclipses_bokeh) {
+            return Ok((search_radii, None));
+        }
+        let part = NearMapPart {
+            origin: [0, 0],
+            layers: prepared,
+        };
+        let map = NearMap::new(
+            [prepared.width, prepared.height],
+            &[part],
+            tile_origin.to_array().map(|value| value as usize),
+            max_radius_px,
+        );
+        search_radii.extend(&map.smallest_reach);
+        Ok((search_radii, Some(self.upload_near_map(&map)?)))
+    }
+
     /// Returns the buffer with the topology of the integral trees of a `width` by `height` frame. It depends on the
     /// size only, so the buffer of the last size is kept. Without `use_integrals` it is a placeholder, because the
     /// shader still binds it.
