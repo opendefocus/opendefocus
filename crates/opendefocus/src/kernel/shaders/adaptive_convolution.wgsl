@@ -688,6 +688,48 @@ fn lens_bounds(bounds: vec4<u32>, destination: vec2<u32>, radius_min: f32, radiu
     return result;
 }
 
+// Mask of the channels for which `chosen` holds.
+fn channel_bits(chosen: vec4<bool>) -> u32 {
+    return select(0u, 1u, chosen.x) | select(0u, 2u, chosen.y) | select(0u, 4u, chosen.z) | select(0u, 8u, chosen.w);
+}
+
+// `aperture_node_class_for` of discs with an axial radius per channel, for a
+// node whose lowest and highest offsets to the destination are `offsets`. All
+// channels are tested at once: one by one cost a quarter of an axial frame.
+fn axial_disc_class(offsets: vec4<f32>, coc_min: f32, coc_max: f32, sign_value: f32, search_radius: f32, opacity: u32, channels: u32) -> NodeClass {
+    var result = NodeClass(0u, 0u, vec4<f32>(0.0));
+    let scales = axial_radii(sign_value) * sign_value;
+    let lower_radius = max(coc_min * abs(scales), vec4<f32>(0.5));
+    let upper_radius = max(coc_max * abs(scales), vec4<f32>(0.5));
+    var shift_x = vec4<f32>(0.0);
+    var shift_y = vec4<f32>(0.0);
+    if (lens_flags() & GLOBAL_INVERSE_FOREGROUND) != 0u && lens.filter_resolution.x > 0u && lens.filter_resolution.y > 0u {
+        let shift = 2.0 / vec2<f32>(lens.filter_resolution);
+        shift_x = select(vec4<f32>(0.0), vec4<f32>(shift.x), sign_value * scales > vec4<f32>(0.0));
+        shift_y = select(vec4<f32>(0.0), vec4<f32>(shift.y), sign_value * scales > vec4<f32>(0.0));
+    }
+    let x_lo = offsets.x + shift_x * lower_radius;
+    let x_hi = offsets.z + shift_x * upper_radius;
+    let y_lo = offsets.y + shift_y * lower_radius;
+    let y_hi = offsets.w + shift_y * upper_radius;
+    let x_padding = max(max(abs(x_lo), abs(x_hi)), vec4<f32>(1.0)) * (16.0 * 1.1920929e-7);
+    let y_padding = max(max(abs(y_lo), abs(y_hi)), vec4<f32>(1.0)) * (16.0 * 1.1920929e-7);
+    let x_closest = max(max(x_lo - x_padding, vec4<f32>(0.0)), -(x_hi + x_padding));
+    let y_closest = max(max(y_lo - y_padding, vec4<f32>(0.0)), -(y_hi + y_padding));
+    let x_farthest = max(abs(x_lo - x_padding), abs(x_hi + x_padding));
+    let y_farthest = max(abs(y_lo - y_padding), abs(y_hi + y_padding));
+    let outer = upper_radius + 0.5;
+    let inner = max(lower_radius - 0.5, vec4<f32>(0.0));
+    result.empty_mask = channel_bits(x_closest * x_closest + y_closest * y_closest >= outer * outer) & channels;
+    if opacity == 1u {
+        // Below half a pixel of radius `inner` is zero and nothing is inside.
+        let inside = x_farthest * x_farthest + y_farthest * y_farthest <= inner * inner;
+        result.accept_mask = channel_bits(inside) & channels;
+        result.coefficient = select(vec4<f32>(0.0), search_radius * search_radius / (scales * scales), inside);
+    }
+    return result;
+}
+
 fn aperture_node_class(
     bounds: vec4<u32>, destination: vec2<u32>, coc_min: f32, coc_max: f32,
     sign_value: f32, search_radius: f32,
@@ -707,7 +749,10 @@ fn aperture_node_class_for(
     var source_x = Interval(f32(bounds.x) - f32(destination.x), f32(bounds.z - 1u) - f32(destination.x));
     var source_y = Interval(f32(bounds.y) - f32(destination.y), f32(bounds.w - 1u) - f32(destination.y));
     var opacity = 1u;
-    if !PLAIN_CIRCLE && (lens_flags() & GLOBAL_USE_NON_UNIFORM) != 0u {
+    // Effects that only clip the disc: most nodes are settled by the disc alone.
+    let clips_only = !PLAIN_CIRCLE && (non_uniform_flags() & 0x10u) == 0u &&
+        (lens_flags() & (GLOBAL_SIMPLE_DISC | GLOBAL_USE_NON_UNIFORM | GLOBAL_AXIAL_ABERRATION)) == (GLOBAL_SIMPLE_DISC | GLOBAL_USE_NON_UNIFORM);
+    if !PLAIN_CIRCLE && (lens_flags() & GLOBAL_USE_NON_UNIFORM) != 0u && !clips_only {
         let bounded = lens_bounds(bounds, destination, coc_min, coc_max, sign_value);
         source_x = Interval(bounded.distance.x, bounded.distance.z);
         source_y = Interval(bounded.distance.y, bounded.distance.w);
@@ -739,7 +784,13 @@ fn aperture_node_class_for(
         let inner = max(radius.x - 0.5, 0.0);
         if dot(closest, closest) >= outer * outer {
             result.empty_mask = CHANNEL_MASK;
-        } else if dot(farthest, farthest) <= inner * inner {
+            return result;
+        }
+        if clips_only {
+            opacity = lens_bounds(bounds, destination, coc_min, coc_max, sign_value).opacity;
+            if opacity == 0u { return NodeClass(CHANNEL_MASK, 0u, vec4<f32>(0.0)); }
+        }
+        if dot(farthest, farthest) <= inner * inner {
             let weight_scale = node_weight_scale(coc_min, coc_max, 1.0);
             if weight_scale > 0.0 && opacity == 1u {
                 result.accept_mask = CHANNEL_MASK;
@@ -776,10 +827,9 @@ fn aperture_node_class_for(
         // the pixels it saves, for flat apertures too.
         return result;
     }
-    var disc_known = false;
-    var disc_scale = 0.0;
-    var disc_empty = false;
-    var disc_inside = false;
+    if (lens_flags() & GLOBAL_SIMPLE_DISC) != 0u {
+        return axial_disc_class(vec4<f32>(source_x.lo, source_y.lo, source_x.hi, source_y.hi), coc_min, coc_max, sign_value, search_radius, opacity, channels);
+    }
     for (var channel = 0u; channel < 4u; channel++) {
         let bit = 1u << channel;
         if (channels & bit) == 0u { continue; }
@@ -787,44 +837,6 @@ fn aperture_node_class_for(
         if scale != scale || abs(scale) > 3.402823e38 { continue; }
         let radius = Interval(max(coc_min * abs(scale), 0.5), max(coc_max * abs(scale), 0.5));
         if radius.lo <= 0.0 { continue; }
-
-        if PLAIN_CIRCLE || (lens_flags() & GLOBAL_SIMPLE_DISC) != 0u {
-            var shift = vec2<f32>(0.0);
-            if sign_value * scale > 0.0 {
-                if (lens_flags() & GLOBAL_INVERSE_FOREGROUND) != 0u && lens.filter_resolution.x > 0u && lens.filter_resolution.y > 0u {
-                    shift = 2.0 / vec2<f32>(lens.filter_resolution);
-                } else if PLAIN_CIRCLE || (lens_flags() & GLOBAL_AXIAL_ABERRATION) == 0u {
-                    shift = settings.radius.zw;
-                }
-            }
-            // Channels that share a scale share a disc. Squared distances in
-            // pixel space avoid division and square roots, as for one disc.
-            if !disc_known || scale != disc_scale {
-                disc_known = true;
-                disc_scale = scale;
-                let phase_min = min(shift * radius.lo, shift * radius.hi);
-                let phase_max = max(shift * radius.lo, shift * radius.hi);
-                let lo = vec2<f32>(source_x.lo, source_y.lo) + phase_min;
-                let hi = vec2<f32>(source_x.hi, source_y.hi) + phase_max;
-                let padding = max(max(abs(lo), abs(hi)), vec2<f32>(1.0)) * (16.0 * 1.1920929e-7);
-                let closest = max(max(lo - padding, vec2<f32>(0.0)), -(hi + padding));
-                let farthest = max(abs(lo - padding), abs(hi + padding));
-                let outer = radius.hi + 0.5;
-                let inner = max(radius.lo - 0.5, 0.0);
-                disc_empty = dot(closest, closest) >= outer * outer;
-                disc_inside = dot(farthest, farthest) <= inner * inner;
-            }
-            if disc_empty {
-                result.empty_mask |= bit;
-            } else if disc_inside {
-                let weight_scale = node_weight_scale(coc_min, coc_max, scale);
-                if weight_scale > 0.0 && opacity == 1u {
-                    result.accept_mask |= bit;
-                    result.coefficient = with_component(result.coefficient, channel, search_radius * search_radius * weight_scale);
-                }
-            }
-            continue;
-        }
 
         let diameter = Interval(max(radius.lo * 2.0, 1.0), max(radius.hi * 2.0, 1.0));
         var ux = ratio_interval(source_x, diameter);
@@ -932,10 +944,11 @@ fn load_integral_pixel(position: vec2<u32>, near_front: bool) -> IntegralPixel {
     );
 }
 
-// The four pixels of a 2x2 block of a plain disc walk, in the order of
+// The four pixels of a 2x2 block of a disc walk, in the order of
 // textureGather: pixel offsets to the destination, inverse stored validity,
 // CoC and (front) validity. Reading and weighing the block at once instead of
-// pixel by pixel measured 4% to 9% of a frame on Metal.
+// pixel by pixel measured 4% to 9% of a plain disc frame on Metal, and half of
+// a frame with a lens effect.
 struct LeafQuad {
     dx: vec4<f32>,
     dy: vec4<f32>,
@@ -971,62 +984,132 @@ fn load_quad(node: IntegralNode, destination: vec2<u32>, near_front: bool) -> Le
     );
 }
 
+// Lens effects on the block: the offsets its pixels are seen at and their
+// opacity.
+struct QuadLens {
+    x: vec4<f32>,
+    y: vec4<f32>,
+    opacity: vec4<f32>,
+};
+
+fn quad_lens(quad: LeafQuad, coc: vec4<f32>, sign_value: f32, destination: vec2<u32>) -> QuadLens {
+    var result = QuadLens(quad.dx, quad.dy, vec4<f32>(1.0));
+    if !PLAIN_CIRCLE && (lens_flags() & GLOBAL_USE_NON_UNIFORM) != 0u {
+        let v0 = non_uniform(destination, vec2<f32>(quad.dx.x, quad.dy.x), sign_value * coc.x);
+        let v1 = non_uniform(destination, vec2<f32>(quad.dx.y, quad.dy.y), sign_value * coc.y);
+        let v2 = non_uniform(destination, vec2<f32>(quad.dx.z, quad.dy.z), sign_value * coc.z);
+        let v3 = non_uniform(destination, vec2<f32>(quad.dx.w, quad.dy.w), sign_value * coc.w);
+        result.x += vec4<f32>(v0.offset.x, v1.offset.x, v2.offset.x, v3.offset.x);
+        result.y += vec4<f32>(v0.offset.y, v1.offset.y, v2.offset.y, v3.offset.y);
+        result.opacity = vec4<f32>(v0.opacity, v1.opacity, v2.opacity, v3.opacity);
+    }
+    return result;
+}
+
 // Disc weights of the block for the CoC `radius`, like `aperture_weight` of a
-// plain disc with the aperture phase `shift` per pixel of radius.
-fn quad_weights(quad: LeafQuad, radius: vec4<f32>, shift: vec2<f32>) -> vec4<f32> {
-    let x = quad.dx + shift.x * radius;
-    let y = quad.dy + shift.y * radius;
-    let kernel = clamp(max(radius, vec4<f32>(0.5)) - sqrt(x * x + y * y) + 0.5, vec4<f32>(0.0), vec4<f32>(1.0));
-    return kernel / max(radius * radius, vec4<f32>(0.25));
+// disc with the aperture phase `shift` per pixel of radius.
+fn quad_weights(block: QuadLens, radius: vec4<f32>, shift: vec2<f32>) -> vec4<f32> {
+    let support = max(radius, vec4<f32>(0.5));
+    let x = block.x + shift.x * support;
+    let y = block.y + shift.y * support;
+    let kernel = clamp(support - sqrt(x * x + y * y) + 0.5, vec4<f32>(0.0), vec4<f32>(1.0));
+    return kernel * block.opacity / (support * support);
+}
+
+// Sum of the stored colours of the block, each channel weighted by its column
+// of `weights`.
+fn quad_color_channels(node: IntegralNode, weights: mat4x4<f32>, near_front: bool) -> vec4<f32> {
+    let uv = quad_uv(node);
+    if near_front {
+        return vec4<f32>(
+            dot(textureGather(0, near_color, linear_sampler, uv), weights[0]), dot(textureGather(1, near_color, linear_sampler, uv), weights[1]),
+            dot(textureGather(2, near_color, linear_sampler, uv), weights[2]), dot(textureGather(3, near_color, linear_sampler, uv), weights[3]),
+        );
+    }
+    return vec4<f32>(
+        dot(textureGather(0, far_color, linear_sampler, uv), weights[0]), dot(textureGather(1, far_color, linear_sampler, uv), weights[1]),
+        dot(textureGather(2, far_color, linear_sampler, uv), weights[2]), dot(textureGather(3, far_color, linear_sampler, uv), weights[3]),
+    );
 }
 
 // Sum of the stored colours of the block weighted by `weights`.
 fn quad_color(node: IntegralNode, weights: vec4<f32>, near_front: bool) -> vec4<f32> {
-    let uv = quad_uv(node);
-    if near_front {
-        return vec4<f32>(
-            dot(textureGather(0, near_color, linear_sampler, uv), weights), dot(textureGather(1, near_color, linear_sampler, uv), weights),
-            dot(textureGather(2, near_color, linear_sampler, uv), weights), dot(textureGather(3, near_color, linear_sampler, uv), weights),
-        );
-    }
-    return vec4<f32>(
-        dot(textureGather(0, far_color, linear_sampler, uv), weights), dot(textureGather(1, far_color, linear_sampler, uv), weights),
-        dot(textureGather(2, far_color, linear_sampler, uv), weights), dot(textureGather(3, far_color, linear_sampler, uv), weights),
-    );
+    return quad_color_channels(node, mat4x4<f32>(weights, weights, weights, weights), near_front);
 }
 
-// Aperture phase of a plain disc source per pixel of radius.
+// Aperture phase of a disc source per pixel of radius.
 fn disc_phase(sign_value: f32) -> vec2<f32> {
     if sign_value <= 0.0 { return vec2<f32>(0.0); }
     if (lens_flags() & GLOBAL_INVERSE_FOREGROUND) != 0u && lens.filter_resolution.x > 0u && lens.filter_resolution.y > 0u {
         return 2.0 / vec2<f32>(lens.filter_resolution);
     }
+    if !PLAIN_CIRCLE && (lens_flags() & (GLOBAL_USE_NON_UNIFORM | GLOBAL_AXIAL_ABERRATION)) != 0u { return vec2<f32>(0.0); }
     return settings.radius.zw;
 }
 
 // Four leaf children of one pixel each.
 const QUAD_LEAVES: u32 = 0xf0000001u;
 
-fn is_quad(node: IntegralNode) -> bool { return PLAIN_CIRCLE && node.leaves == QUAD_LEAVES; }
+fn is_quad(node: IntegralNode) -> bool {
+    return (PLAIN_CIRCLE || (!STREAMED && (lens_flags() & GLOBAL_SIMPLE_DISC) != 0u)) && node.leaves == QUAD_LEAVES;
+}
+
+// Weights of the block in the disk integral around `destination`.
+fn quad_disk_weights(quad: LeafQuad, block: QuadLens, scale: f32, shift: vec2<f32>) -> vec4<f32> {
+    let usable = (quad.valid > vec4<f32>(0.0)) & (quad.coc > vec4<f32>(GATHER_MIN_COC));
+    return select(vec4<f32>(0.0), quad_weights(block, quad.coc * scale, shift), usable) * quad.valid;
+}
+
+// Largest CoC of the block that has a weight.
+fn quad_reach(quad: LeafQuad, weights: vec4<f32>) -> f32 {
+    let reached = select(vec4<f32>(0.0), quad.coc, weights > vec4<f32>(0.0));
+    return max(max(reached.x, reached.y), max(reached.z, reached.w));
+}
 
 // Contribution of the block to the disk integral around `destination`.
-fn quad_disk(quad: LeafQuad, node: IntegralNode, near_tree: bool, phase: vec2<f32>) -> LensIntegral {
+fn quad_disk(quad: LeafQuad, node: IntegralNode, near_tree: bool, destination: vec2<u32>, phase: vec2<f32>) -> LensIntegral {
     var result = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
-    let usable = (quad.valid > vec4<f32>(0.0)) & (quad.coc > vec4<f32>(GATHER_MIN_COC));
-    let weights = select(vec4<f32>(0.0), quad_weights(quad, quad.coc, phase), usable) * quad.valid;
+    let weights = quad_disk_weights(quad, quad_lens(quad, quad.coc, select(-1.0, 1.0, near_tree), destination), 1.0, phase);
     // The colours cost four gathers; most blocks at the disc edge need them.
     if any(weights > vec4<f32>(0.0)) {
         result.premul = quad_color(node, weights * quad.inverse_valid, near_tree);
         result.valid = vec4<f32>(dot(weights, vec4<f32>(1.0)));
-        let reached = select(vec4<f32>(0.0), quad.coc, weights > vec4<f32>(0.0));
-        result.presence = vec4<f32>(max(max(reached.x, reached.y), max(reached.z, reached.w)));
+        result.presence = vec4<f32>(quad_reach(quad, weights));
     }
     return result;
 }
 
 // Occupied and total weight of the block in the potential disc of `radius`.
-fn quad_potential(quad: LeafQuad, radius: f32, phase: vec2<f32>) -> vec2<f32> {
-    let weights = quad_weights(quad, vec4<f32>(radius), phase);
+fn quad_potential(quad: LeafQuad, radius: f32, phase: vec2<f32>, destination: vec2<u32>) -> vec2<f32> {
+    let weights = quad_weights(quad_lens(quad, vec4<f32>(radius), 1.0, destination), vec4<f32>(radius), phase);
+    return vec2<f32>(dot(weights, quad.valid), dot(weights, vec4<f32>(1.0)));
+}
+
+// `quad_disk` with the axial radius of each channel of `channels`.
+fn quad_disk_channels(quad: LeafQuad, node: IntegralNode, near_tree: bool, sign_value: f32, destination: vec2<u32>, channels: u32) -> LensIntegral {
+    var result = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+    let block = quad_lens(quad, quad.coc, sign_value, destination);
+    let scales = axial_radii(sign_value) * sign_value;
+    let red = quad_disk_weights(quad, block, abs(scales.x), disc_phase(sign_value * scales.x));
+    let green = quad_disk_weights(quad, block, abs(scales.y), disc_phase(sign_value * scales.y));
+    let blue = quad_disk_weights(quad, block, abs(scales.z), disc_phase(sign_value * scales.z));
+    let alpha = quad_disk_weights(quad, block, abs(scales.w), disc_phase(sign_value * scales.w));
+    if any(red + green + blue + alpha > vec4<f32>(0.0)) {
+        let mask = channel_mask_vec(channels);
+        result.premul = mask * quad_color_channels(node, mat4x4<f32>(
+            red * quad.inverse_valid, green * quad.inverse_valid, blue * quad.inverse_valid, alpha * quad.inverse_valid,
+        ), near_tree);
+        let one = vec4<f32>(1.0);
+        result.valid = mask * vec4<f32>(dot(red, one), dot(green, one), dot(blue, one), dot(alpha, one));
+        result.presence = mask * vec4<f32>(quad_reach(quad, red), quad_reach(quad, green), quad_reach(quad, blue), quad_reach(quad, alpha));
+    }
+    return result;
+}
+
+// `quad_potential` with the axial radius of `channel` for the CoC `coc`.
+fn quad_potential_channel(quad: LeafQuad, coc: f32, channel: u32, sign_value: f32, destination: vec2<u32>) -> vec2<f32> {
+    let scale = axial_scale(sign_value, channel);
+    let weights = quad_weights(quad_lens(quad, vec4<f32>(coc), sign_value, destination), vec4<f32>(coc * abs(scale)), disc_phase(sign_value * scale));
     return vec2<f32>(dot(weights, quad.valid), dot(weights, vec4<f32>(1.0)));
 }
 
@@ -1080,11 +1163,11 @@ fn circle_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potenti
                 let quad = load_quad(node, destination, near_tree);
                 let phase = disc_phase(sign_value);
                 if potential {
-                    let weights = quad_potential(quad, potential_radius, phase);
+                    let weights = quad_potential(quad, potential_radius, phase, destination);
                     result.premul += vec4<f32>(weights.x);
                     result.valid += vec4<f32>(weights.y);
                 } else {
-                    let block = quad_disk(quad, node, near_tree, phase);
+                    let block = quad_disk(quad, node, near_tree, destination, phase);
                     result.premul += block.premul;
                     result.valid += block.valid;
                     result.presence = max(result.presence, block.presence);
@@ -1214,12 +1297,12 @@ fn integrate_fused_capped_circle(destination: vec2<u32>) -> FusedCircleIntegral 
             let quad = load_quad(node, destination, true);
             let phase = disc_phase(1.0);
             if front_active {
-                let block = quad_disk(quad, node, true, phase);
+                let block = quad_disk(quad, node, true, destination, phase);
                 front.premul += block.premul;
                 front.valid += block.valid;
                 front.presence = max(front.presence, block.presence);
             }
-            if potential_active { potential += quad_potential(quad, cap, phase); }
+            if potential_active { potential += quad_potential(quad, cap, phase, destination); }
             reference += 1u;
             continue;
         }
@@ -1263,7 +1346,7 @@ fn integrate_disk(destination: vec2<u32>, sign_value: f32, search_radius: f32, n
     var result = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
     let frame = extent;
     if frame.x == 0u || frame.y == 0u { return result; }
-    if PLAIN_CIRCLE || (!STREAMED && (lens_flags() & (GLOBAL_SIMPLE_DISC | GLOBAL_USE_NON_UNIFORM | GLOBAL_AXIAL_ABERRATION)) == GLOBAL_SIMPLE_DISC && (frame.x > 1u || frame.y > 1u)) {
+    if PLAIN_CIRCLE || (!STREAMED && (lens_flags() & (GLOBAL_SIMPLE_DISC | GLOBAL_AXIAL_ABERRATION)) == GLOBAL_SIMPLE_DISC && (frame.x > 1u || frame.y > 1u)) {
         return circle_tree(destination, sign_value, near_tree, 0.0);
     }
     if frame.x == 1u && frame.y == 1u {
@@ -1296,6 +1379,14 @@ fn integrate_disk(destination: vec2<u32>, sign_value: f32, search_radius: f32, n
             continue;
         }
         skip = settle_channels(skip, active_mask & ~descend, subtree_end);
+        if is_quad(node) {
+            let block = quad_disk_channels(load_quad(node, destination, near_tree), node, near_tree, sign_value, destination, descend);
+            result.premul += block.premul;
+            result.valid += block.valid;
+            result.presence = max(result.presence, block.presence);
+            reference += 1u;
+            continue;
+        }
         for (var child = 0u; child < 4u; child++) {
             if has_leaf(node, child) {
                 let leaf_result = disk_leaf(leaf_position(node, child), origin, destination, sign_value, search_radius, near_tree, descend);
@@ -1313,7 +1404,7 @@ fn integrate_disk(destination: vec2<u32>, sign_value: f32, search_radius: f32, n
 // the preorder node `reference`; see `settle_channels`.
 fn active_channels(reference: u32, skip: vec4<u32>) -> u32 {
     let open = vec4<u32>(reference) >= skip;
-    return select(0u, 1u, open.x) | select(0u, 2u, open.y) | select(0u, 4u, open.z) | select(0u, 8u, open.w);
+    return channel_bits(open);
 }
 
 // Returns `skip` with the channels of `settled` skipping to `subtree_end`.
@@ -1341,7 +1432,7 @@ fn integrate_potential(destination: vec2<u32>, radii: vec4<f32>, sign_value: f32
     let frame = extent;
     if frame.x == 0u || frame.y == 0u { return result; }
     let same_radius = all(radii == vec4<f32>(radii.x));
-    if PLAIN_CIRCLE || (!STREAMED && same_radius && (lens_flags() & (GLOBAL_SIMPLE_DISC | GLOBAL_USE_NON_UNIFORM | GLOBAL_AXIAL_ABERRATION)) == GLOBAL_SIMPLE_DISC && (frame.x > 1u || frame.y > 1u)) {
+    if PLAIN_CIRCLE || (!STREAMED && same_radius && (lens_flags() & (GLOBAL_SIMPLE_DISC | GLOBAL_AXIAL_ABERRATION)) == GLOBAL_SIMPLE_DISC && (frame.x > 1u || frame.y > 1u)) {
         return circle_tree(destination, sign_value, true, radii.x);
     }
     var root_mask = 0u;
@@ -1396,6 +1487,18 @@ fn integrate_potential(destination: vec2<u32>, radii: vec4<f32>, sign_value: f32
             continue;
         }
         skip = settle_channels(skip, active_mask & ~descend, subtree_end);
+        if is_quad(node) {
+            let quad = load_quad(node, destination, true);
+            for (var channel = 0u; channel < 4u; channel++) {
+                if (descend & (1u << channel)) != 0u {
+                    let weights = quad_potential_channel(quad, component(radii, channel), channel, sign_value, destination);
+                    result.premul = with_added_component(result.premul, channel, weights.x);
+                    result.valid = with_added_component(result.valid, channel, weights.y);
+                }
+            }
+            reference += 1u;
+            continue;
+        }
         for (var child = 0u; child < 4u; child++) {
             if has_leaf(node, child) {
                 let leaf_result = potential_leaf(leaf_position(node, child), origin, destination, radii, sign_value, same_radius, descend);
