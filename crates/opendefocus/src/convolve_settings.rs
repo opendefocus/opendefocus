@@ -168,6 +168,15 @@ pub struct ConvolveSettings {
     /// Explicit padding that keeps the struct at the 160-byte size the WGSL uniform expects.
     pub _padding: u32,
 }
+
+/// Returns whether `pixel_aspect` is exactly one, the only value at which the
+/// gather does not squeeze the bokeh. The plain-circle pipelines and the Fast
+/// highlight scatter draw round discs, so they serve square pixels only.
+#[must_use]
+pub(crate) fn is_square_pixel_aspect(pixel_aspect: f32) -> bool {
+    pixel_aspect.total_cmp(&1.0).is_eq()
+}
+
 impl ConvolveSettings {
     /// Returns the weight of one sample for a CoC radius in pixels.
     /// The ring point counts are summed until the radius is covered, and the result is `1 / total_points`, capped at `LARGEST_WEIGHT`.
