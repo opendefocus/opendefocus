@@ -1,6 +1,10 @@
 //! Highlight scatter of the half-resolution Fast path: small, much brighter than their surroundings pixels are drawn as exact bokeh discs, because a sampled gather only hits them with a few samples and shows spiral ribs.
+/// Eclipse of background highlights by the blurred foreground.
+mod eclipse;
+
 use super::half::smoothstep;
 use crate::datamodel::{Settings, render::FilterMode};
+use eclipse::{Eclipse, FRONT_COC};
 use ndarray::{Array2, Array3};
 
 /// Smallest disc radius in half-size pixels that is scattered; smaller discs are gathered well.
@@ -101,15 +105,16 @@ pub(super) fn extract(
 }
 
 /// Returns how much of `highlight` is seen at pixel `(y, x)`, following the gather. A foreground highlight belongs to the front layer, one normalised gather in which no near source hides another, so it is always seen. A background highlight is hidden by surfaces that are in focus or in front of it, when they are nearer (a larger CoC, positive is foreground), and by a less blurred far surface in front of it (`far_hidden`).
-fn visibility(coc: &Array2<f32>, y: usize, x: usize, highlight: &Highlight) -> f32 {
+fn visibility(coc: &Array2<f32>, y: usize, x: usize, highlight: &Highlight, eclipsed: bool) -> f32 {
     if highlight.coc >= 0.0 {
         return 1.0;
     }
-    (1.0 - sharp_hidden(coc, y, x, highlight.coc)) * (1.0 - far_hidden(coc, y, x, highlight))
+    (1.0 - sharp_hidden(coc, y, x, highlight.coc, eclipsed))
+        * (1.0 - far_hidden(coc, y, x, highlight))
 }
 
-/// Returns how much of a background highlight with CoC `source_coc` a surface at pixel `(y, x)` that is in focus or in front of it hides. The CoC is averaged over 3x3 pixels to soften the silhouette.
-fn sharp_hidden(coc: &Array2<f32>, y: usize, x: usize, source_coc: f32) -> f32 {
+/// Returns how much of a background highlight with CoC `source_coc` a surface at pixel `(y, x)` that is in focus or in front of it hides; with `eclipsed` blurred foreground surfaces are left to the [`Eclipse`]. The CoC is averaged over 3x3 pixels to soften the silhouette.
+fn sharp_hidden(coc: &Array2<f32>, y: usize, x: usize, source_coc: f32, eclipsed: bool) -> f32 {
     let (height, width) = coc.dim();
     let rows = y.saturating_sub(1)..=(y + 1).min(height - 1);
     let columns = x.saturating_sub(1)..=(x + 1).min(width - 1);
@@ -123,7 +128,13 @@ fn sharp_hidden(coc: &Array2<f32>, y: usize, x: usize, source_coc: f32) -> f32 {
     let here = sum / count as f32;
     let nearer = ((here - source_coc - OCCLUDE_FROM) / OCCLUDE_RAMP).clamp(0.0, 1.0);
     let sharp = ((here + FOCUS_BLUR_LIMIT) / FOCUS_BLUR_RAMP).clamp(0.0, 1.0);
-    nearer * sharp
+    // An eclipse decides per ray what a blurred foreground surface hides.
+    let front = if eclipsed {
+        smoothstep(FRONT_COC[0], FRONT_COC[1], here)
+    } else {
+        0.0
+    };
+    nearer * sharp * (1.0 - front)
 }
 
 /// Returns how much of a background `highlight` the far surface at pixel `(y, x)` hides, with the gather's far occlusion tested on the highlight's own ray: the surface probes a disc of [`FAR_PROBE_SCALE`] times its CoC, the highlight is behind it by its CoC (zero at the probe radius, one at [`FAR_BEHIND_SCALE`] times it), and its ray crosses the probe depth at `probe / radius` of the way from the pixel to the highlight, where the pixel there blocks it unless it is more blurred than the probe radius. Rays from highlights that do not lie behind the surface are never hidden.
@@ -165,10 +176,23 @@ fn bilinear_blocking(coc: &Array2<f32>, y: f32, x: f32, probe: f32) -> f32 {
     upper * (1.0 - fy) + lower * fy
 }
 
-/// Adds every highlight to `render` as a disc with a one pixel feather whose total weight is one, hidden where a nearer surface in `coc` covers it.
-pub(super) fn splat(render: &mut Array3<f32>, coc: &Array2<f32>, highlights: &[Highlight]) {
+/// Adds every highlight to `render` as a disc with a one pixel feather whose total weight is one, hidden where a nearer surface in `coc` covers it. With `eclipsed` blurred foreground surfaces cut into the discs of background highlights, as in the gather.
+pub(super) fn splat(
+    render: &mut Array3<f32>,
+    coc: &Array2<f32>,
+    highlights: &[Highlight],
+    eclipsed: bool,
+) {
     let (height, width, _) = render.dim();
+    let eclipse = eclipsed.then(|| Eclipse::new(coc));
     for highlight in highlights {
+        let front = eclipse
+            .as_ref()
+            .filter(|_| highlight.coc < 0.0)
+            .and_then(|eclipse| {
+                let range = eclipse.range(highlight.y, highlight.x, highlight.radius)?;
+                Some((eclipse, range))
+            });
         let reach = highlight.radius.ceil() as i64 + 1;
         let mut weights = Vec::new();
         let mut total = 0.0;
@@ -184,7 +208,14 @@ pub(super) fn splat(render: &mut Array3<f32>, coc: &Array2<f32>, highlights: &[H
             }
         }
         for (y, x, weight) in weights {
-            let seen = weight * visibility(coc, y, x, highlight) / total;
+            let mut seen = weight * visibility(coc, y, x, highlight, eclipsed) / total;
+            if let Some((eclipse, range)) = front
+                && seen > 0.0
+            {
+                let ray = [(y, highlight.y), (x, highlight.x)]
+                    .map(|(pixel, source)| (pixel as f32 - source as f32) / highlight.radius);
+                seen *= 1.0 - eclipse.hidden((y, x), ray, range);
+            }
             for channel in 0..4 {
                 render[[y, x, channel]] += highlight.rgba[channel] * seen;
             }
@@ -219,7 +250,7 @@ mod tests {
         let highlights = extract(&mut rgba, &coc, 32.0);
         assert_eq!(highlights.len(), 1);
         assert!(total(&rgba).abs() < 1e-3);
-        splat(&mut rgba, &coc, &highlights);
+        splat(&mut rgba, &coc, &highlights, false);
         assert!((total(&rgba) - before).abs() < 1e-2);
         assert!(rgba[[20, 20, 0]] > 0.0 && rgba[[20, 26, 0]] > 0.0 && rgba[[20, 30, 0]] == 0.0);
     }
@@ -240,14 +271,14 @@ mod tests {
         let (mut rgba, mut coc) = frame(6.0, 40.0);
         let highlights = extract(&mut rgba, &coc, 32.0);
         let mut open = Array3::zeros((40, 40, 4));
-        splat(&mut open, &coc, &highlights);
+        splat(&mut open, &coc, &highlights, false);
         for y in 22..40 {
             for x in 0..40 {
                 coc[[y, x]] = 10.0;
             }
         }
         let mut covered = Array3::zeros((40, 40, 4));
-        splat(&mut covered, &coc, &highlights);
+        splat(&mut covered, &coc, &highlights, false);
         assert!((total(&covered) - total(&open)).abs() < 1e-4);
     }
 
@@ -258,7 +289,7 @@ mod tests {
         let (mut rgba, mut coc) = frame(-12.0, 40.0);
         let highlights = extract(&mut rgba, &coc, 32.0);
         let mut open = Array3::zeros((40, 40, 4));
-        splat(&mut open, &coc, &highlights);
+        splat(&mut open, &coc, &highlights, false);
         for (surface, hidden) in [(-2.0, true), (-10.0, false)] {
             for y in 0..40 {
                 for x in 0..20 {
@@ -266,7 +297,7 @@ mod tests {
                 }
             }
             let mut render = Array3::zeros((40, 40, 4));
-            splat(&mut render, &coc, &highlights);
+            splat(&mut render, &coc, &highlights, false);
             let left = |image: &Array3<f32>| -> f32 {
                 (0..40)
                     .flat_map(|y| (8..16).map(move |x| (y, x)))
@@ -287,14 +318,14 @@ mod tests {
             columns.map(|x| render[[20, x, 0]]).sum()
         };
         let mut open = Array3::zeros((40, 40, 4));
-        splat(&mut open, &coc, &highlights);
+        splat(&mut open, &coc, &highlights, false);
         for x in 22..40 {
             for y in 0..40 {
                 coc[[y, x]] = 0.0;
             }
         }
         let mut sharp = Array3::zeros((40, 40, 4));
-        splat(&mut sharp, &coc, &highlights);
+        splat(&mut sharp, &coc, &highlights, false);
         assert!(sum(&sharp, 23..40) < 1e-3 && sum(&sharp, 14..22) > 0.0);
         for x in 22..40 {
             for y in 0..40 {
@@ -302,7 +333,7 @@ mod tests {
             }
         }
         let mut blurred = Array3::zeros((40, 40, 4));
-        splat(&mut blurred, &coc, &highlights);
+        splat(&mut blurred, &coc, &highlights, false);
         assert!((sum(&blurred, 14..27) - sum(&open, 14..27)).abs() < 1e-4);
     }
 }

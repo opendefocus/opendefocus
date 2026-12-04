@@ -13,6 +13,8 @@ use crate::AdaptiveSampleBudget;
 
 use super::{TileFeatures, WgpuRunner};
 
+/// Hardware tests for eclipsed bokeh.
+mod eclipse_tests;
 /// Hardware tests for weighing nodes at disc edges in blocks.
 mod edge_block_tests;
 /// Brute-force reference of the far gather with the far occlusion model.

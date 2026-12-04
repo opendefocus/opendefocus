@@ -120,6 +120,33 @@ Focus reconstruction reads prepared pixels from the owning source cores across c
   the leak. Streaming must subtract per chunk without clamping and apply that
   rule once to the sums. The probe cover and the hidden sum share one
   stackless far-tree walk (`far_walk`).
+- Eclipsed bokeh (off by default) hides the far sources whose ray a blurred near
+  surface blocks. A source at offset d of `CoC` b reaches pixel p through the
+  aperture point -d / b and crosses the depth of `CoC` f at p - d f / b. The near
+  surface there is read from the near map: half-float texels with the front
+  occupancy (validity, front ramp and alpha), `CoC` times occupancy and the `CoC`
+  range, with seven mips, 10.7 bytes per pixel of the frame, built on the host
+  from the prepared layers. Block, Fast and streamed gathers share it; streamed
+  chunks read one full-frame map. f is found with three fixed-point steps from
+  the largest, the smallest and, for wide ranges, the middle `CoC` that reaches
+  the pixel (`near_reaching_range`). The map range bounds whole nodes of the far
+  tree. Where it does not, one ray stands for a node that covers two pixels of
+  the map, or eight when the node has one colour, with the mip that filters that
+  size; larger footprints soften the silhouette in single highlights. Eclipsed
+  sources join the far occlusion's hidden sum, so the remaining far gather is
+  normalised by the visible rays and the front coverage alone dims it. `ECLIPSED`
+  is a pipeline constant: disabled renders are bit-identical. The visible
+  sources near a silhouette lie behind it, where the far layer is a continuation
+  of about one maximum radius; where fewer are found than the front coverage
+  leaves open, in any channel, the eclipse fades to the gather without it
+  (`eclipsed_far_color`), because the few that are left show as streaks or
+  coloured wedges, and any other colour as an arc along the silhouette. That
+  gather still has the far surface's own occlusion, so the hidden validity of
+  the far surface alone is kept beside the hidden sums. Scattered Fast highlights take the same test on
+  the CPU (`scatter/eclipse.rs`), and foreground pixels no longer hide them
+  whole. The map and the test use one radius for all axial channels, and rays
+  outside the aperture (astigmatism) are shortened to it, so lookups stay within
+  one near radius and the existing padding.
 - No setting, host, or saved state may select a CPU render path; there is none.
   Reproduce the bundled
   depth case with 1/Z, including negative depth and the x=1379 zero column.

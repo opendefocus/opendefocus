@@ -45,6 +45,8 @@ bitflags! {
         const AXIAL_ABERRATION_ENABLE                       = 0b00100000;
         /// Interpret the y from bottom to top
         const INVERSE_Y                                     = 0b01000000;
+        /// Let the blurred foreground cut into the bokeh of the background
+        const ECLIPSED_BOKEH                                = 0b10000000;
 
     }
 

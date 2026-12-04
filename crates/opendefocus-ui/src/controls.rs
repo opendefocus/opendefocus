@@ -443,6 +443,9 @@ impl Viewer {
                 "Inverse bokeh in foreground",
             )
             .changed();
+        changed |= ui
+            .checkbox(&mut non_uniform.eclipsed_bokeh, "Eclipsed bokeh")
+            .changed();
         ui.separator();
         if let Some(image) = &self.original {
             ui.separator();

@@ -18,3 +18,4 @@ Check the sidebar for the topic you want to know more about.
     - [Astigmatism](./non_uniform/astigmatism.md)
     - [Axial aberration](./non_uniform/axial_aberration.md)
     - [Inverse foreground](./non_uniform/inverse_foreground.md)
+    - [Eclipsed bokeh](./non_uniform/eclipsed_bokeh.md)

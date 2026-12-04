@@ -111,6 +111,8 @@ struct StreamDestination<'a> {
     search_radii: &'a wgpu::Buffer,
     /// Sample offset table.
     sample_offsets: &'a wgpu::Buffer,
+    /// Near map of eclipsed bokeh, when enabled.
+    near_map: Option<&'a wgpu::TextureView>,
     /// Aperture resources.
     aperture: &'a StreamAperture,
     /// Streamed convolution pipeline.
@@ -133,6 +135,8 @@ pub(crate) struct StreamFrameCache {
     selected: Vec<bool>,
     /// Cached GPU resources per chunk, created on first use.
     resources: Vec<Option<StreamSourceResources>>,
+    /// Near map of eclipsed bokeh with its reach per tile, created on first use.
+    near_map: Option<(wgpu::TextureView, Vec<f32>)>,
     /// Whether every source chunk is fully opaque.
     source_opaque: bool,
     /// Byte budget for retained resources.
@@ -273,6 +277,7 @@ impl WgpuRunner {
         StreamFrameCache {
             selected,
             resources: (0..chunks.len()).map(|_| None).collect(),
+            near_map: None,
             source_opaque: stream_sources_are_opaque(chunks),
             budget,
             selected_bytes,

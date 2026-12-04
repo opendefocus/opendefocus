@@ -302,7 +302,12 @@ pub(super) async fn render_half(
         max_block_pixels,
     )
     .await?;
-    scatter::splat(&mut half_render, &half_coc, &highlights);
+    scatter::splat(
+        &mut half_render,
+        &half_coc,
+        &highlights,
+        half_settings.non_uniform.eclipsed_bokeh,
+    );
     let blended = composite(
         &Inputs {
             source: &source,

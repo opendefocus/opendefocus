@@ -4,9 +4,11 @@ use crate::{
     AdaptiveSampleBudget,
     error::{Error, Result},
     runners::{
-        adaptive::{adaptive_gather_tile_class, adaptive_near_far_search_radii},
-        adaptive_streaming::ADAPTIVE_OUTPUT_BYTES_PER_PIXEL,
-        wgpu::{LensSpecialization, WgpuRunner},
+        adaptive::{
+            NearMap, NearMapPart, adaptive_gather_tile_class, adaptive_near_far_search_radii,
+        },
+        adaptive_streaming::{ADAPTIVE_OUTPUT_BYTES_PER_PIXEL, AdaptiveSourceChunk},
+        wgpu::{LensSpecialization, WgpuRunner, eclipses_bokeh},
     },
 };
 use ndarray::Array3;
@@ -27,6 +29,36 @@ const PHASE_GATHER_FRONT: u32 = 0;
 const PHASE_INTEGRATE: u32 = 1;
 /// Phase that finalizes the accumulated output.
 const PHASE_FINALIZE: u32 = 3;
+
+/// Builds the near map of the frame `full` from the cores of its source chunks.
+///
+/// # Errors
+/// Returns `InvalidDimensions` when a chunk lies outside the frame.
+fn stream_near_map(
+    chunks: &[AdaptiveSourceChunk],
+    full: &IVector4,
+    max_radius: f32,
+) -> Result<NearMap> {
+    let size = |value: i32| usize::try_from(value).map_err(|_| Error::InvalidDimensions);
+    let parts = chunks
+        .iter()
+        .map(|chunk| {
+            Ok(NearMapPart {
+                origin: [
+                    size(chunk.region.core.x - full.x)?,
+                    size(chunk.region.core.y - full.y)?,
+                ],
+                layers: &chunk.prepared,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(NearMap::new(
+        [size(full.z - full.x)?, size(full.w - full.y)?],
+        &parts,
+        [full.x, full.y].map(|value| value.rem_euclid(GATHER_TILE_SIZE) as usize),
+        max_radius,
+    ))
+}
 
 impl WgpuRunner {
     /// Gathers one destination from the streamed source chunks with the Accurate tier. Each chunk contributes through the cache, and the output is returned for `output_region`.
@@ -51,8 +83,16 @@ impl WgpuRunner {
             .iter()
             .map(adaptive_gather_tile_class)
             .collect();
-        let search_radii =
+        let mut search_radii =
             adaptive_near_far_search_radii(source.features, tiles_x, tiles_y, gather.max_radius_px);
+        if eclipses_bokeh(gather.lens) && cache.near_map.is_none() {
+            let map = stream_near_map(source.chunks, full, gather.max_radius_px)?;
+            cache.near_map = Some((self.upload_near_map(&map)?, map.smallest_reach));
+        }
+        let near_map = cache.near_map.as_ref().map(|(view, smallest_reach)| {
+            search_radii.extend(smallest_reach);
+            view.clone()
+        });
         let classes_buffer = self.storage_buffer(
             "Adaptive streamed global tile classes",
             bytemuck::cast_slice(&classes),
@@ -92,6 +132,7 @@ impl WgpuRunner {
                 .adaptive_sample_offsets
                 .as_ref()
                 .ok_or(Error::AdaptiveClassifierUnavailable)?,
+            near_map: near_map.as_ref(),
             aperture: &aperture,
             pipeline: &pipeline,
             dispatch: [

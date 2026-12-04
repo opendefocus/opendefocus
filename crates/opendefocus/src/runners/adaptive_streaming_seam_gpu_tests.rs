@@ -45,6 +45,7 @@ fn focus_ramp_lens(
     width: usize,
     height: usize,
     max_radius: f32,
+    eclipsed: bool,
 ) -> ConvolveSettings {
     let specs = crate::datamodel::render::RenderSpecs::from_rects(
         glam::IVec4::new(full.x, full.y, full.z, full.w),
@@ -68,6 +69,7 @@ fn focus_ramp_lens(
     settings
         .render
         .set_quality(crate::datamodel::render::Quality::Accurate);
+    settings.non_uniform.eclipsed_bokeh = eclipsed;
     settings.non_uniform.astigmatism.enable = true;
     settings.non_uniform.astigmatism.amount = 2.0;
     settings.non_uniform.astigmatism.gamma = 1.4;
@@ -214,6 +216,8 @@ struct SeamPlan {
     max_pixels: usize,
     /// Largest source core in pixels.
     max_core_pixels: usize,
+    /// Whether the foreground eclipses far sources.
+    eclipsed: bool,
 }
 
 /// Plan of the focus ramp and far occluder scenes.
@@ -222,6 +226,7 @@ const SEAM_PLAN: SeamPlan = SeamPlan {
     max_radius: 8.0,
     max_pixels: 10_000,
     max_core_pixels: 10_000,
+    eclipsed: false,
 };
 /// Largest radius of the nearly hidden scene, in pixels: its background `CoC`.
 const HIDDEN_MAX_RADIUS: f32 = 32.0;
@@ -232,6 +237,7 @@ const HIDDEN_PLAN: SeamPlan = SeamPlan {
     max_radius: HIDDEN_MAX_RADIUS,
     max_pixels: 33_000,
     max_core_pixels: 6_400,
+    eclipsed: false,
 };
 /// Far `CoC` of the single far pixel of the nearly hidden scene: its probe disc (twice this) lies on the in-focus
 /// plate, and the background is wholly behind it.
@@ -287,6 +293,39 @@ async fn hardware_streamed_focus_ramp_matches_full_gather_across_roi_and_source_
 /// full gather's far occlusion pre-pass.
 async fn hardware_streamed_far_occlusion_matches_full_gather_across_source_seams() {
     assert_streamed_matches_full_gather_at_seam(far_occluder_fixture, SEAM_PLAN).await;
+}
+
+/// Builds blurred foreground bars in front of a bright, strongly blurred far pattern around the source seam at
+/// `seam_x`.
+fn eclipse_fixture(width: usize, height: usize, seam_x: i32) -> (Array3<f32>, Array2<f32>) {
+    let near = |x: usize| (x as i32 - seam_x).rem_euclid(13) < 4;
+    let source = Array3::from_shape_fn((height, width, 4), |(y, x, channel)| {
+        let color = if near(x) {
+            [0.1, 0.05, 0.02, 1.0]
+        } else if (x + y) % 7 == 0 {
+            [9.0, 4.0, 2.0, 1.0]
+        } else {
+            [0.2, 0.3, 0.4, 1.0]
+        };
+        color[channel]
+    });
+    let coc = Array2::from_shape_fn((height, width), |(_, x)| if near(x) { 5.0 } else { -8.0 });
+    (source, coc)
+}
+
+#[tokio::test]
+#[ignore = "requires an available hardware GPU"]
+/// Hardware check that streamed eclipsed bokeh, which reads one near map for all source cores, matches the full gather.
+async fn hardware_streamed_eclipse_matches_full_gather_across_source_seams() {
+    let mut plan = SEAM_PLAN;
+    let (plain, _) = assert_streamed_matches_full_gather_at_seam(eclipse_fixture, plan).await;
+    plan.eclipsed = true;
+    let (eclipsed, _) = assert_streamed_matches_full_gather_at_seam(eclipse_fixture, plan).await;
+    let change = plain
+        .iter()
+        .zip(&eclipsed)
+        .fold(0.0_f32, |largest, (a, b)| largest.max((a - b).abs()));
+    assert!(change > 0.01, "{change}");
 }
 
 #[tokio::test]
@@ -358,7 +397,7 @@ async fn assert_streamed_matches_full_gather_at_seam(
         let (_, _, tiles_x, tiles_y) = global_tile_layout(&full).unwrap();
         (tiles_x, tiles_y)
     };
-    let lens = focus_ramp_lens(&full, width, height, max_radius);
+    let lens = focus_ramp_lens(&full, width, height, max_radius, plan.eclipsed);
     let budget =
         crate::AdaptiveSampleBudget::for_quality(crate::datamodel::render::Quality::Accurate);
     let full_output = runner

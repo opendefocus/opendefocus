@@ -4,6 +4,8 @@
 mod deviation;
 /// Integral-tree construction for the exact Accurate gather.
 mod integral;
+/// Near map of eclipsed bokeh.
+mod near_map;
 /// Preview and overlay images for prepared layers and classifier tiles.
 mod previews;
 /// Gather search radii for near and far source tiles.
@@ -18,6 +20,7 @@ pub(crate) use integral::{
     EMPTY_TOPOLOGY, build_gather_integral_nodes, build_gather_integral_nodes_with_deviations,
     gather_integral_topology,
 };
+pub(crate) use near_map::{NEAR_MAP_LEVELS, NearMap, NearMapPart};
 pub use previews::classifier_overlay;
 pub use search_radii::{adaptive_far_search_radii, adaptive_near_search_radii};
 pub(crate) use search_radii::{adaptive_layer_search_radii, adaptive_near_far_search_radii};
