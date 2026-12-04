@@ -307,6 +307,7 @@ pub(super) async fn render_half(
         &half_coc,
         &highlights,
         half_settings.non_uniform.eclipsed_bokeh,
+        scatter::pixel_aspect_scale(half_settings.defocus.circle_of_confusion.pixel_aspect),
     );
     let blended = composite(
         &Inputs {

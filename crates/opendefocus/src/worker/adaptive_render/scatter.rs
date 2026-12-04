@@ -28,17 +28,19 @@ const FAR_BEHIND_SCALE: f32 = 1.25;
 /// Multiple of the probe radius up to which a far pixel blocks fully; its blocking fades out at the probe radius (`FAR_BLOCKED_SCALE`).
 const FAR_BLOCKED_SCALE: f32 = 0.8;
 
-/// Returns whether the aperture is a plain disc: a flat disc is all this scatter can draw, so any filter image, pixel aspect other than one, non-uniform effect or axial aberration leaves the highlights to the gather.
+/// Returns whether the aperture is a plain disc: a flat disc, squeezed by the pixel aspect, is all this scatter can draw, so any filter image, non-uniform effect or axial aberration leaves the highlights to the gather.
 pub(super) fn plain_disc(settings: &Settings) -> bool {
     let lens = &settings.non_uniform;
     settings.render.filter.mode() == FilterMode::Simple
-        && crate::convolve_settings::is_square_pixel_aspect(
-            settings.defocus.circle_of_confusion.pixel_aspect,
-        )
         && !(lens.catseye.enable
             || lens.astigmatism.enable
             || lens.barndoors.enable
             || lens.axial_aberration.enable)
+}
+
+/// Returns the factors (x, y) that map pixel offsets into the round lens space at `pixel_aspect`, as `pixel_aspect_scale` in the gather: the disc is squeezed along the wide axis of the pixels.
+pub(super) fn pixel_aspect_scale(pixel_aspect: f32) -> [f32; 2] {
+    [pixel_aspect.max(1.0), 1.0 / pixel_aspect.min(1.0)]
 }
 
 /// One scattered highlight.
@@ -179,12 +181,13 @@ fn bilinear_blocking(coc: &Array2<f32>, y: f32, x: f32, probe: f32) -> f32 {
     upper * (1.0 - fy) + lower * fy
 }
 
-/// Adds every highlight to `render` as a disc with a one pixel feather whose total weight is one, hidden where a nearer surface in `coc` covers it. With `eclipsed` blurred foreground surfaces cut into the discs of background highlights, as in the gather.
+/// Adds every highlight to `render` as a disc with a one pixel feather whose total weight is one, hidden where a nearer surface in `coc` covers it. With `eclipsed` blurred foreground surfaces cut into the discs of background highlights, as in the gather. Pixel offsets are multiplied by `scale` (x, y) before they are compared with the radius, which squeezes the disc into an ellipse inside it ([`pixel_aspect_scale`]).
 pub(super) fn splat(
     render: &mut Array3<f32>,
     coc: &Array2<f32>,
     highlights: &[Highlight],
     eclipsed: bool,
+    scale: [f32; 2],
 ) {
     let (height, width, _) = render.dim();
     let eclipse = eclipsed.then(|| Eclipse::new(coc));
@@ -202,7 +205,7 @@ pub(super) fn splat(
         for dy in -reach..=reach {
             for dx in -reach..=reach {
                 let (y, x) = (highlight.y as i64 + dy, highlight.x as i64 + dx);
-                let distance = ((dx * dx + dy * dy) as f32).sqrt();
+                let distance = (dx as f32 * scale[0]).hypot(dy as f32 * scale[1]);
                 let weight = (highlight.radius - distance + 0.5).clamp(0.0, 1.0);
                 if weight > 0.0 && y >= 0 && x >= 0 && y < height as i64 && x < width as i64 {
                     weights.push((y as usize, x as usize, weight));
@@ -231,6 +234,9 @@ pub(super) fn splat(
 mod tests {
     use super::*;
 
+    /// Scale of square pixels: the disc stays round.
+    const ROUND: [f32; 2] = [1.0, 1.0];
+
     /// A dark 40x40 frame with one bright pixel at the centre and a constant CoC.
     fn frame(coc_radius: f32, peak: f32) -> (Array3<f32>, Array2<f32>) {
         let mut rgba = Array3::zeros((40, 40, 4));
@@ -253,9 +259,22 @@ mod tests {
         let highlights = extract(&mut rgba, &coc, 32.0);
         assert_eq!(highlights.len(), 1);
         assert!(total(&rgba).abs() < 1e-3);
-        splat(&mut rgba, &coc, &highlights, false);
+        splat(&mut rgba, &coc, &highlights, false, ROUND);
         assert!((total(&rgba) - before).abs() < 1e-2);
         assert!(rgba[[20, 20, 0]] > 0.0 && rgba[[20, 26, 0]] > 0.0 && rgba[[20, 30, 0]] == 0.0);
+    }
+
+    #[test]
+    /// At a pixel aspect of two the disc is squeezed to half its width, and the energy is kept.
+    fn pixel_aspect_squeezes_the_disc() {
+        let (mut rgba, coc) = frame(8.0, 40.0);
+        let before = total(&rgba);
+        let highlights = extract(&mut rgba, &coc, 32.0);
+        splat(&mut rgba, &coc, &highlights, false, pixel_aspect_scale(2.0));
+        assert!((total(&rgba) - before).abs() < 1e-2);
+        assert!(rgba[[28, 20, 0]] > 0.0 && rgba[[20, 24, 0]] > 0.0);
+        assert!(rgba[[20, 26, 0]] == 0.0 && rgba[[20, 14, 0]] == 0.0);
+        assert_eq!(pixel_aspect_scale(0.5), [1.0, 2.0]);
     }
 
     #[test]
@@ -274,14 +293,14 @@ mod tests {
         let (mut rgba, mut coc) = frame(6.0, 40.0);
         let highlights = extract(&mut rgba, &coc, 32.0);
         let mut open = Array3::zeros((40, 40, 4));
-        splat(&mut open, &coc, &highlights, false);
+        splat(&mut open, &coc, &highlights, false, ROUND);
         for y in 22..40 {
             for x in 0..40 {
                 coc[[y, x]] = 10.0;
             }
         }
         let mut covered = Array3::zeros((40, 40, 4));
-        splat(&mut covered, &coc, &highlights, false);
+        splat(&mut covered, &coc, &highlights, false, ROUND);
         assert!((total(&covered) - total(&open)).abs() < 1e-4);
     }
 
@@ -292,7 +311,7 @@ mod tests {
         let (mut rgba, mut coc) = frame(-12.0, 40.0);
         let highlights = extract(&mut rgba, &coc, 32.0);
         let mut open = Array3::zeros((40, 40, 4));
-        splat(&mut open, &coc, &highlights, false);
+        splat(&mut open, &coc, &highlights, false, ROUND);
         for (surface, hidden) in [(-2.0, true), (-10.0, false)] {
             for y in 0..40 {
                 for x in 0..20 {
@@ -300,7 +319,7 @@ mod tests {
                 }
             }
             let mut render = Array3::zeros((40, 40, 4));
-            splat(&mut render, &coc, &highlights, false);
+            splat(&mut render, &coc, &highlights, false, ROUND);
             let left = |image: &Array3<f32>| -> f32 {
                 (0..40)
                     .flat_map(|y| (8..16).map(move |x| (y, x)))
@@ -321,14 +340,14 @@ mod tests {
             columns.map(|x| render[[20, x, 0]]).sum()
         };
         let mut open = Array3::zeros((40, 40, 4));
-        splat(&mut open, &coc, &highlights, false);
+        splat(&mut open, &coc, &highlights, false, ROUND);
         for x in 22..40 {
             for y in 0..40 {
                 coc[[y, x]] = 0.0;
             }
         }
         let mut sharp = Array3::zeros((40, 40, 4));
-        splat(&mut sharp, &coc, &highlights, false);
+        splat(&mut sharp, &coc, &highlights, false, ROUND);
         assert!(sum(&sharp, 23..40) < 1e-3 && sum(&sharp, 14..22) > 0.0);
         for x in 22..40 {
             for y in 0..40 {
@@ -336,7 +355,7 @@ mod tests {
             }
         }
         let mut blurred = Array3::zeros((40, 40, 4));
-        splat(&mut blurred, &coc, &highlights, false);
+        splat(&mut blurred, &coc, &highlights, false, ROUND);
         assert!((sum(&blurred, 14..27) - sum(&open, 14..27)).abs() < 1e-4);
     }
 }
