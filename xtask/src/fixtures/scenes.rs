@@ -2,7 +2,7 @@
 
 pub(super) mod analytic;
 mod artifacts;
-pub(super) mod exr;
+pub(crate) mod exr;
 pub(super) mod json;
 mod png;
 

@@ -1,6 +1,8 @@
 //! Renders the parity scenes with a head and a base build of the CLI and writes the images,
-//! timings and Markdown comment that the pull request preview workflow publishes.
+//! timings and Markdown comment that the pull request preview workflow publishes, with a scene
+//! that shows every non-uniform lens effect.
 mod compare;
+mod effects;
 mod markdown;
 mod render;
 mod sweep;
@@ -78,11 +80,13 @@ pub fn run(args: &Args) -> Result<()> {
             difference,
         });
     }
+    let effects = effects::run(&args.head, args.base.as_deref(), &args.out)?;
     let sweep = sweep::run(&root, &args.head, args.base.as_deref(), &args.out)?;
     fs::write(
         args.out.join("comment.md"),
         markdown::comment(
             &rows,
+            Some(&effects),
             Some(&sweep),
             &args.image_base_url,
             args.web_url.as_deref(),

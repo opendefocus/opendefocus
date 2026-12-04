@@ -3,7 +3,7 @@
 mod adaptive;
 mod quality;
 mod render3d;
-mod scenes;
+pub(crate) mod scenes;
 mod sync;
 
 use anyhow::Result;
