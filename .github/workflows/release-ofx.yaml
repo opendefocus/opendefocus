@@ -13,6 +13,8 @@ name: OFX installers
 #
 # The macOS packages are unsigned. The Windows installer is unsigned until SignPath is set up.
 # Each runner publishes its own installer, so a slow or failed job leaves the others in place.
+# When all installer jobs have finished, the documentation is rebuilt so the downloads page,
+# which lists the installers attached to each release, includes this release.
 #
 # Optional signing runs only when the matching secrets are set, so forks and unsigned
 # builds work without configuration. Secrets:
@@ -244,3 +246,21 @@ jobs:
           INSTALLER: ${{ steps.installer.outputs.path }}
         run: |
           gh release upload "$RELEASE_TAG" "$INSTALLER" "$INSTALLER.sha256" --clobber --repo "$GITHUB_REPOSITORY"
+
+  docs:
+    needs: installer
+    # Also after a failed installer job: the downloads page lists the installers that were attached.
+    if: ${{ !cancelled() && github.repository == 'opendefocus/opendefocus' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'release-docs.yaml',
+              ref: 'main',
+            });

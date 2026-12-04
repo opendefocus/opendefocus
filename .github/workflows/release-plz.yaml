@@ -3,9 +3,10 @@ name: Crate releases
 # Opens the release pull request on every push to main. Publishing the crates is started by
 # hand (Run workflow) after the release pull request is merged, so nothing is published
 # without a decision. Releases created with the default GITHUB_TOKEN do not start other
-# workflows, so the Python wheels, the OFX installers and the documentation are started here
-# by dispatch. Both jobs put the "Release notes" sections of the merged pull requests above the
-# changelog of the release pull request and the opendefocus release.
+# workflows, so the Python wheels and the OFX installers are started here by dispatch. The OFX
+# installer workflow rebuilds the documentation once the installers are attached. Both jobs
+# put the "Release notes" sections of the merged pull requests above the changelog of the
+# release pull request and the opendefocus release.
 
 on:
   push:
@@ -139,12 +140,6 @@ jobs:
               workflow_id: 'release-ofx.yaml',
               ref: 'main',
               inputs: { tag: process.env.RELEASE_TAG },
-            });
-            await github.rest.actions.createWorkflowDispatch({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              workflow_id: 'release-docs.yaml',
-              ref: 'main',
             });
 
   circle-of-confusion-python:
