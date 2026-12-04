@@ -246,8 +246,19 @@ disc, and axial aberration has three edges. What to keep:
 - At least eight sides in the radius. With four, the blocks show as a grid in the
   error. The smallest axial channel counts too: at amount 4 its disc is tiny and
   blocks as large as the other channels allow were off by more than 100%.
-- Barndoors stay exact: along a straight edge all blocks err the same way (8%,
-  and far more for extreme settings). So do blocks that astigmatism stretches.
+- Barndoors count the pixels of each block they leave open. Their cut is
+  separable, so one estimate per node, from the slope of the cut, gives the open
+  columns and rows of all four blocks. It is checked at the pixels on either side
+  of the crossing: along a straight cut every node errs alike, so a ramp or an
+  unchecked estimate shows as lines (8%, and far more for extreme settings).
+  Checking both ends of the node or bisecting cost a seventh of the frame for
+  nothing visible.
+- With barndoors, nodes span at most 0.05 px of CoC instead of 0.25. The count
+  takes the mean CoC, and at 0.25 the cut moved across rows of nodes at once:
+  lines of up to 5% error in a focus pull.
+- Where the barndoors close the middle of a disc, what is left is a sliver along
+  its rim, where blocks weigh the few open pixels poorly (18% at amount 2). Those
+  discs read every pixel. So do blocks that astigmatism stretches.
 - Colour deviation includes alpha, scaled to the colour. Highlights and noise
   stronger than a tenth of the node stay exact.
 
