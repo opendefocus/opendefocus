@@ -130,9 +130,11 @@ Focus reconstruction reads prepared pixels from the owning source cores across c
   chunks read one full-frame map. f is found with three fixed-point steps from
   the largest, the smallest and, for wide ranges, the middle `CoC` that reaches
   the pixel (`near_reaching_range`). The map range bounds whole nodes of the far
-  tree. Where it does not, one ray stands for a node that covers two pixels of
-  the map, or eight when the node has one colour, with the mip that filters that
-  size; larger footprints soften the silhouette in single highlights. Eclipsed
+  tree. Where it does not, one ray stands for a node that covers one pixel of
+  the map, or two when the node has one colour, with the mip that filters that
+  size. Larger footprints move the cut in steps of the node: two and eight
+  pixels drew stripes of about 3 px in cut bokeh, and still larger ones soften
+  the silhouette in single highlights. Eclipsed
   sources join the far occlusion's hidden sum, so the remaining far gather is
   normalised by the visible rays and the front coverage alone dims it. `ECLIPSED`
   is a pipeline constant: disabled renders are bit-identical. The visible
@@ -140,7 +142,10 @@ Focus reconstruction reads prepared pixels from the owning source cores across c
   of about one maximum radius; where fewer are found than the front coverage
   leaves open, in any channel, the eclipse fades to the gather without it
   (`eclipsed_far_color`), because the few that are left show as streaks or
-  coloured wedges, and any other colour as an arc along the silhouette. That
+  coloured wedges, and any other colour as an arc along the silhouette. Where
+  nearly every source is hidden, the visible colour also falls back to that
+  gather and not to the far surface at the pixel, which behind a silhouette is
+  the continuation and copies highlights beside it as sharp specks. That
   gather still has the far surface's own occlusion, so the hidden validity of
   the far surface alone is kept beside the hidden sums. Scattered Fast highlights take the same test on
   the CPU (`scatter/eclipse.rs`), and foreground pixels no longer hide them

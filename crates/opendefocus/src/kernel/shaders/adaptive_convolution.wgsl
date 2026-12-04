@@ -2268,8 +2268,8 @@ const ECLIPSE_NARROW_RANGE: f32 = 1.25;
 const ECLIPSE_MIN_OCCUPANCY: f32 = 1.0e-3;
 // Largest size in pixels of the near map of a source node that one ray stands
 // for, the same for a node of one colour, and the largest ratio of its CoCs.
-const ECLIPSE_NODE_FOOTPRINT: f32 = 2.0;
-const ECLIPSE_SMOOTH_FOOTPRINT: f32 = 8.0;
+const ECLIPSE_NODE_FOOTPRINT: f32 = 1.0;
+const ECLIPSE_SMOOTH_FOOTPRINT: f32 = 2.0;
 const ECLIPSE_NODE_COC_RANGE: f32 = 1.1;
 // Near map texels across the reach of a pixel that are tested against it.
 const NEAR_REACH_TEXELS: u32 = 6u;

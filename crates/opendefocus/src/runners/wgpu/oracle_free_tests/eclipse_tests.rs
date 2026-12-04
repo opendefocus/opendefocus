@@ -218,3 +218,47 @@ async fn hardware_continued_highlight_stays_hidden() {
         }
     }
 }
+
+/// Columns and rows of the uniform far area of `hardware_cut_bokeh_has_a_smooth_edge`.
+const AREA: (std::ops::Range<usize>, std::ops::Range<usize>) = (20..56, 24..72);
+/// Rows of that test on which the profile is checked.
+const PROFILE_ROWS: [usize; 3] = [40, 48, 56];
+/// Part of the open brightness between which a profile value lies on the slope of the cut.
+const SLOPE: std::ops::RangeInclusive<f32> = 0.15..=0.85;
+/// Largest change of the slope between neighbouring pixels, as a part of the open brightness.
+const SLOPE_CURVATURE: f32 = 0.012;
+
+#[tokio::test]
+#[ignore = "requires an available hardware GPU"]
+/// An edge in front of a uniform far area cuts away a smooth slope of its blur. Testing a group of far pixels with one
+/// ray moved the cut in steps of the group, which showed as stripes.
+async fn hardware_cut_bokeh_has_a_smooth_edge() {
+    let far = |x: usize, y: usize| {
+        if AREA.0.contains(&x) && AREA.1.contains(&y) {
+            [4.0, 2.0, 1.0, 1.0]
+        } else {
+            [0.01, 0.01, 0.01, 1.0]
+        }
+    };
+    let scene = Scene {
+        near: &|x, _| x >= EDGE,
+        far: &far,
+        alpha: 1.0,
+        near_coc: NEAR_COC,
+    };
+    let image = render_scene(&scene, usize::MAX, true, Quality::Accurate).await;
+    for y in PROFILE_ROWS {
+        let row: Vec<f32> = (0..SIZE.0).map(|x| image[[y, x, 0]]).collect();
+        let open = row.iter().copied().fold(0.0, f32::max);
+        let on_slope = |x: usize| SLOPE.contains(&(row[x] / open));
+        for x in 1..SIZE.0 - 1 {
+            if on_slope(x - 1) && on_slope(x) && on_slope(x + 1) {
+                let curvature = (row[x - 1] - 2.0 * row[x] + row[x + 1]).abs() / open;
+                assert!(
+                    curvature <= SLOPE_CURVATURE,
+                    "row {y} column {x}: {curvature}"
+                );
+            }
+        }
+    }
+}
