@@ -126,6 +126,16 @@ pub const OFX_PARAM_PROP_PAGE_CHILD: &CStr = c"OfxParamPropPageChild";
 pub const OFX_PARAM_PROP_SECRET: &CStr = c"OfxParamPropSecret";
 /// kOfxParamPropEnabled (ofxParam.h:714)
 pub const OFX_PARAM_PROP_ENABLED: &CStr = c"OfxParamPropEnabled";
+/// kOfxParamPropPersistant (ofxParam.h:325)
+pub const OFX_PARAM_PROP_PERSISTANT: &CStr = c"OfxParamPropPersistant";
+/// kOfxParamPropEvaluateOnChange (ofxParam.h:334)
+pub const OFX_PARAM_PROP_EVALUATE_ON_CHANGE: &CStr = c"OfxParamPropEvaluateOnChange";
+/// kOfxParamPropStringMode (ofxParam.h:927)
+pub const OFX_PARAM_PROP_STRING_MODE: &CStr = c"OfxParamPropStringMode";
+/// kOfxParamStringIsLabel (ofxParam.h:956)
+pub const OFX_PARAM_STRING_IS_LABEL: &CStr = c"OfxParamStringIsLabel";
+/// kOfxImageEffectHostPropIsBackground (ofxImageEffect.h:757)
+pub const OFX_IMAGE_EFFECT_HOST_PROP_IS_BACKGROUND: &CStr = c"OfxImageEffectHostPropIsBackground";
 
 /// kOfxParamTypeInteger (ofxParam.h:42)
 pub const OFX_PARAM_TYPE_INTEGER: &CStr = c"OfxParamTypeInteger";
@@ -135,6 +145,8 @@ pub const OFX_PARAM_TYPE_DOUBLE: &CStr = c"OfxParamTypeDouble";
 pub const OFX_PARAM_TYPE_BOOLEAN: &CStr = c"OfxParamTypeBoolean";
 /// kOfxParamTypeChoice (ofxParam.h:48)
 pub const OFX_PARAM_TYPE_CHOICE: &CStr = c"OfxParamTypeChoice";
+/// kOfxParamTypeString (ofxParam.h:64)
+pub const OFX_PARAM_TYPE_STRING: &CStr = c"OfxParamTypeString";
 /// kOfxParamTypeGroup (ofxParam.h:70)
 pub const OFX_PARAM_TYPE_GROUP: &CStr = c"OfxParamTypeGroup";
 /// kOfxParamTypePage (ofxParam.h:72)

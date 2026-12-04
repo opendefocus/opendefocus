@@ -15,6 +15,7 @@ crate-type = ["cdylib", "rlib"]
 ndarray = "0.17.2"
 opendefocus = { path = "../opendefocus" }
 pollster = "1.0.1"
+ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
 # The parity test serializes Settings::default() to compare JSON leaves; that needs `serde`.

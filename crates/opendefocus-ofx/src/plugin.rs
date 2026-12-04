@@ -26,10 +26,11 @@ use crate::ofx_sys::{
     OFX_TYPE_PARAMETER, OfxHost, OfxImageEffectHandle, OfxPlugin, OfxPropertySetHandle,
     OfxPropertySetStruct, OfxStatus,
 };
-use crate::params::{define_params, set_page_order, sync_enabled};
+use crate::params::{define_notice, define_params, set_page_order, show_notice, sync_enabled};
 use crate::render;
 use crate::suites::{
-    HostSuites, Props, Result, check, load_suites, set_host as store_host, stored_suites,
+    HostSuites, Props, Result, check, host_is_background, load_suites, set_host as store_host,
+    stored_suites,
 };
 
 /// Plugin identifier, as required by the OFX plugin descriptor.
@@ -155,6 +156,7 @@ fn dispatch(
         return status(unsafe { load() });
     }
     if action == OFX_ACTION_UNLOAD {
+        crate::update::stop();
         crate::suites::clear();
         return OFX_STAT_OK;
     }
@@ -178,8 +180,8 @@ fn dispatch(
     } else if action == OFX_IMAGE_EFFECT_ACTION_DESCRIBE_IN_CONTEXT {
         describe_in_context(handle)
     } else if action == OFX_ACTION_CREATE_INSTANCE {
-        // Best effort: the enabled state is cosmetic and must not stop the instance being created.
-        sync_enabled_states(handle).ok();
+        // Best effort: the UI state is cosmetic and must not stop the instance being created.
+        sync_ui(handle).ok();
         render::create_instance(handle)
     } else if action == OFX_ACTION_DESTROY_INSTANCE {
         render::destroy_instance(handle)
@@ -202,19 +204,23 @@ fn instance_changed(effect: OfxImageEffectHandle, in_args: OfxPropertySetHandle)
         _ => return Ok(()),
     }
     // Cosmetic: a failure must not make the host see the edit as failed.
-    sync_enabled_states(effect).ok();
+    sync_ui(effect).ok();
     Ok(())
 }
 
-/// Greys out the sub-parameters of each Enable toggle to match its value. Run on create as well
-/// as on change, since a host may not send `InstanceChanged` when it loads a project.
-fn sync_enabled_states(effect: OfxImageEffectHandle) -> Result<()> {
+/// Greys out the sub-parameters of each Enable toggle to match its value, and shows the update
+/// notice once a newer release is known. Run on create as well as on change, since a host may
+/// not send `InstanceChanged` when it loads a project.
+fn sync_ui(effect: OfxImageEffectHandle) -> Result<()> {
     let suites = stored_suites()?;
     let mut param_set = core::ptr::null_mut();
     // SAFETY: `effect` is the handle the host passed to this action; `param_set` is an out pointer.
     check(unsafe { (suites.image_effect.getParamSet)(effect, &raw mut param_set) })?;
     // SAFETY: `param_set` was just returned by the host for this effect.
-    unsafe { sync_enabled(param_set) }
+    let enabled = unsafe { sync_enabled(param_set) };
+    // SAFETY: as above.
+    let notice = unsafe { show_notice(param_set) };
+    enabled.and(notice)
 }
 
 /// Converts a handler result to the OFX status it reports: OK, or the status carried by the error.
@@ -225,7 +231,7 @@ fn status(result: Result<()>) -> OfxStatus {
     }
 }
 
-/// Fetches the host suites and stores them for later actions.
+/// Fetches the host suites and stores them for later actions, and starts the release check.
 ///
 /// # Safety
 ///
@@ -234,6 +240,7 @@ unsafe fn load() -> Result<()> {
     // SAFETY: forwarded from this function's contract.
     let suites = unsafe { load_suites()? };
     crate::suites::store_suites(suites);
+    crate::update::start(host_is_background(&suites));
     Ok(())
 }
 
@@ -353,6 +360,11 @@ fn describe_in_context(effect: OfxImageEffectHandle) -> Result<()> {
     check(unsafe { (suites.image_effect.getParamSet)(effect, &raw mut param_set) })?;
     // SAFETY: `param_set` was just returned by the host for this action.
     unsafe { define_params(&suites, param_set) }?;
+    // Best effort: a host that rejects a label parameter only loses the update notice.
+    // SAFETY: as above.
+    if let Err(error) = unsafe { define_notice(&suites, param_set) } {
+        crate::suites::diagnostic(&format!("host rejected the update notice: {}", error.0));
+    }
     // Best effort: Natron rejects kOfxPluginPropParamPageOrder (kOfxStatErrUnknown), on the
     // descriptor in Describe and in DescribeInContext alike. Without the property the host uses
     // the declaration order, which is PAGES order, so the failure is ignored.
