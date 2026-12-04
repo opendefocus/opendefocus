@@ -56,6 +56,10 @@ pub enum Error {
     /// The image, depth or region dimensions are zero, mismatched or outside the full region.
     #[error("Image, depth or region dimensions are invalid or inconsistent")]
     InvalidDimensions,
+    /// GPU work did not run to the end, which happens when the system aborts it, for example when another process
+    /// hangs the GPU or when a single submission runs too long.
+    #[error("The GPU did not finish the render; the system may have aborted it")]
+    GpuWorkIncomplete,
     /// The image or buffer size exceeds what the GPU or the index types support.
     #[error("Image or buffer size exceeds what the GPU or the index types support")]
     SizeLimitExceeded,

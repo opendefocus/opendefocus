@@ -1,6 +1,8 @@
 //! Adaptive gather dispatch on the WGPU runner: frame-level entry points, the shared implementation, and the cached integral topology.
 /// Aperture texture and bounds upload.
 mod aperture;
+/// Per-workgroup completion marks of the gather.
+mod completion;
 /// Bind group, pipeline selection and the gather pass.
 mod dispatch;
 /// Small shared GPU resources.
@@ -432,8 +434,8 @@ impl WgpuRunner {
     }
 
     /// Creates the gather output buffer for `geometry`: the gathered layout, followed by the per-channel hidden far
-    /// validity when `per_channel_hidden` (exact gathers through apertures whose channels weigh differently) and the
-    /// validity that the far surface hides alone when `eclipsed`.
+    /// validity when `per_channel_hidden` (exact gathers through apertures whose channels weigh differently), the
+    /// validity that the far surface hides alone when `eclipsed`, and the completion marks.
     ///
     /// # Errors
     /// Returns `SizeLimitExceeded` when the buffer exceeds one storage binding.
@@ -449,14 +451,18 @@ impl WgpuRunner {
             * u64::from(geometry.height)
             * hidden_floats
             * std::mem::size_of::<f32>() as u64;
-        let size = geometry.output_size + hidden_size;
+        let size = geometry.output_size
+            + hidden_size
+            + completion::marks_size(geometry.width, geometry.height);
         if size > geometry.max_storage {
             return Err(Error::SizeLimitExceeded);
         }
         Ok(self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Adaptive gathered output"),
             size,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         }))
     }

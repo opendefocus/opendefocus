@@ -1,5 +1,6 @@
 //! Binds the adaptive gather resources, selects its pipeline and runs the pass with readback.
 use super::super::{LensSpecialization, NEAR_MAP_BINDING, WgpuRunner, buffer_entry, view_entry};
+use super::completion;
 use crate::error::Result;
 use ndarray::Array3;
 
@@ -134,7 +135,7 @@ impl WgpuRunner {
     /// Dispatches the gather over a `width` by `height` frame and reads the five-channel result back.
     ///
     /// # Errors
-    /// Returns an error when the GPU work fails or the readback cannot be mapped.
+    /// Returns an error when the GPU work fails, did not complete or the readback cannot be mapped.
     pub(super) async fn run_gather(
         &self,
         pipelines: &GatherPipelines,
@@ -142,9 +143,10 @@ impl WgpuRunner {
         (width, height): (u32, u32),
         output_size: u64,
     ) -> Result<Array3<f32>> {
+        let marks_size = completion::marks_size(width, height);
         let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Adaptive gather readback"),
-            size: output_size,
+            size: output_size + marks_size,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
@@ -153,6 +155,8 @@ impl WgpuRunner {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("Adaptive circular gather encoder"),
             });
+        let marks_offset = bindings.output.size() - marks_size;
+        encoder.clear_buffer(bindings.output, marks_offset, Some(marks_size));
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("Adaptive smooth/detail gathers"),
@@ -168,10 +172,21 @@ impl WgpuRunner {
             for pipeline in pipelines.far_occlusion.iter().chain([&pipelines.gather]) {
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, &bind_group, &[]);
-                pass.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), 1);
+                pass.dispatch_workgroups(
+                    width.div_ceil(completion::GROUP_SIDE),
+                    height.div_ceil(completion::GROUP_SIDE),
+                    1,
+                );
             }
         }
         encoder.copy_buffer_to_buffer(bindings.output, 0, &staging, 0, output_size);
+        encoder.copy_buffer_to_buffer(
+            bindings.output,
+            marks_offset,
+            &staging,
+            output_size,
+            marks_size,
+        );
         let (sender, receiver) = futures_channel::oneshot::channel();
         encoder.map_buffer_on_submit(&staging, wgpu::MapMode::Read, .., |result| {
             crate::runners::wgpu::complete_readback(sender, result);
@@ -180,13 +195,18 @@ impl WgpuRunner {
         self.wait_for_gpu()?;
         receiver.await??;
         let view = staging.slice(..).get_mapped_range()?;
+        let (pixels, marks) = view.split_at(output_size as usize);
+        completion::check(
+            bytemuck::cast_slice(marks),
+            pipelines.far_occlusion.is_some(),
+        )?;
         let output = Array3::from_shape_vec(
             (
                 height as usize,
                 width as usize,
                 super::GATHER_OUTPUT_CHANNELS,
             ),
-            bytemuck::cast_slice::<u8, f32>(&view).to_vec(),
+            bytemuck::cast_slice::<u8, f32>(pixels).to_vec(),
         )?;
         drop(view);
         staging.unmap();

@@ -2862,9 +2862,46 @@ fn preserve_source_alpha_coverage(result: vec4<f32>, source_value: vec4<f32>) ->
     return result;
 }
 
+// The block gather buffer ends with one completion mark per workgroup for the
+// far occlusion pass and one for the gather. A workgroup sets its mark after
+// every invocation finished, so work the system aborts leaves a mark at zero:
+// Metal reports an aborted command buffer to wgpu as completed.
+const COMPLETION_PASSES: u32 = 2u;
+const COMPLETION_FAR_OCCLUSION: u32 = 0u;
+const COMPLETION_GATHER: u32 = 1u;
+const COMPLETION_GROUP_SIDE: u32 = 8u;
+
+// Workgroups per row and in total of a dispatch over the frame.
+fn completion_groups() -> vec2<u32> {
+    let columns = (settings.frame.x + COMPLETION_GROUP_SIDE - 1u) / COMPLETION_GROUP_SIDE;
+    return vec2<u32>(columns, columns * ((settings.frame.y + COMPLETION_GROUP_SIDE - 1u) / COMPLETION_GROUP_SIDE));
+}
+
+// Length of the output buffer without its completion marks.
+fn output_layout_length() -> u32 {
+    return arrayLength(&output) - COMPLETION_PASSES * completion_groups().y;
+}
+
+// Sets the completion mark of workgroup `group` for `stage` once all its
+// invocations arrive; call it in uniform control flow at the end of an entry point.
+fn mark_completed(group: vec2<u32>, local_index: u32, stage: u32) {
+    workgroupBarrier();
+    if local_index != 0u { return; }
+    let groups = completion_groups();
+    output[output_layout_length() + stage * groups.y + group.y * groups.x + group.x] = 1.0;
+}
+
 @compute @workgroup_size(8, 8, 1)
-fn adaptive_convolution_high(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let position = gid.xy;
+fn adaptive_convolution_high(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(workgroup_id) group: vec3<u32>,
+    @builtin(local_invocation_index) local_index: u32,
+) {
+    exact_gather_pixel(gid.xy);
+    mark_completed(group.xy, local_index, COMPLETION_GATHER);
+}
+
+fn exact_gather_pixel(position: vec2<u32>) {
     if position.x >= settings.frame.x || position.y >= settings.frame.y || !output_requested(position) { return; }
     let color = exact_pixel(position);
     let index = exact_output_index(position);
@@ -2899,14 +2936,14 @@ fn far_hidden_channel_index(position: vec2<u32>) -> u32 {
     // pipelines measured about 4% of the exact gather.
     if PLAIN_CIRCLE { return FAR_HIDDEN_CHANNEL_NONE; }
     let pixels = settings.frame.x * settings.frame.y;
-    if arrayLength(&output) < pixels * (5u + FAR_HIDDEN_CHANNEL_FLOATS) { return FAR_HIDDEN_CHANNEL_NONE; }
+    if output_layout_length() < pixels * (5u + FAR_HIDDEN_CHANNEL_FLOATS) { return FAR_HIDDEN_CHANNEL_NONE; }
     return pixels * 5u + (position.y * settings.frame.x + position.x) * FAR_HIDDEN_CHANNEL_FLOATS;
 }
 
 // Index of the hidden validity of `position` that the far surface hides alone,
 // in the last float per pixel of the buffer of an eclipsed gather.
 fn far_only_index(position: vec2<u32>) -> u32 {
-    return arrayLength(&output) - settings.frame.x * settings.frame.y + position.y * settings.frame.x + position.x;
+    return output_layout_length() - settings.frame.x * settings.frame.y + position.y * settings.frame.x + position.x;
 }
 
 fn read_far_hidden(position: vec2<u32>) -> LensIntegral {
@@ -2942,8 +2979,16 @@ fn far_hidden_at(position: vec2<u32>) -> LensIntegral {
 }
 
 @compute @workgroup_size(8, 8, 1)
-fn adaptive_far_occlusion(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let position = gid.xy;
+fn adaptive_far_occlusion(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(workgroup_id) group: vec3<u32>,
+    @builtin(local_invocation_index) local_index: u32,
+) {
+    far_occlusion_pixel(gid.xy);
+    mark_completed(group.xy, local_index, COMPLETION_FAR_OCCLUSION);
+}
+
+fn far_occlusion_pixel(position: vec2<u32>) {
     if position.x >= settings.frame.x || position.y >= settings.frame.y || !output_requested(position) { return; }
     let hidden = far_hidden_at(position);
     let index = exact_output_index(position);
@@ -3192,8 +3237,16 @@ fn sampled_pixel(position: vec2<u32>) -> SampledColor {
     return SampledColor(mix(smooth_result.color, detailed.color, detail), mix(smooth_result.front_transmittance, detailed.front_transmittance, detail));
 }
 @compute @workgroup_size(8, 8, 1)
-fn adaptive_convolution_sampled(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let position = gid.xy;
+fn adaptive_convolution_sampled(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(workgroup_id) group: vec3<u32>,
+    @builtin(local_invocation_index) local_index: u32,
+) {
+    sampled_gather_pixel(gid.xy);
+    mark_completed(group.xy, local_index, COMPLETION_GATHER);
+}
+
+fn sampled_gather_pixel(position: vec2<u32>) {
     if position.x >= settings.frame.x || position.y >= settings.frame.y || !output_requested(position) { return; }
     let sampled = sampled_pixel(position);
     let index = (position.y * settings.frame.x + position.x) * 5u;
