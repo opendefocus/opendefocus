@@ -4,7 +4,8 @@ name: Crate releases
 # hand (Run workflow) after the release pull request is merged, so nothing is published
 # without a decision. Releases created with the default GITHUB_TOKEN do not start other
 # workflows, so the Python wheels, the OFX installers and the documentation are started here
-# by dispatch.
+# by dispatch. Both jobs put the "Release notes" sections of the merged pull requests above the
+# changelog of the release pull request and the opendefocus release.
 
 on:
   push:
@@ -46,6 +47,18 @@ jobs:
           command: release-pr
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+      - name: Add the release notes to the release pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          number=$(gh pr list --state open --json number,headRefName \
+            --jq '[.[] | select(.headRefName | startswith("release-plz-"))][0].number // empty')
+          if [ -n "$number" ]; then
+            previous=$(git describe --tags --abbrev=0 --match 'v*' HEAD)
+            gh pr view "$number" --json body --jq .body > "$RUNNER_TEMP/body.md"
+            cargo xtask release-notes --from "$previous" --to HEAD --body "$RUNNER_TEMP/body.md"
+            gh pr edit "$number" --body-file "$RUNNER_TEMP/body.md"
+          fi
 
   release:
     needs: [circle-of-confusion-validation, image-ndarray-validation]
@@ -94,6 +107,18 @@ jobs:
           if [ -n "$tag" ]; then
             echo "tag=$tag" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Add the release notes to the opendefocus release
+        if: steps.opendefocus-tag.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.opendefocus-tag.outputs.tag }}
+        run: |
+          git fetch --quiet --tags origin # release-plz created the tag on GitHub
+          previous=$(git describe --tags --abbrev=0 --match 'v*' "$TAG^")
+          gh release view "$TAG" --json body --jq .body > "$RUNNER_TEMP/body.md"
+          cargo xtask release-notes --from "$previous" --to "$TAG" --body "$RUNNER_TEMP/body.md"
+          gh release edit "$TAG" --notes-file "$RUNNER_TEMP/body.md"
 
   opendefocus-installers:
     needs: release

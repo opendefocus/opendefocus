@@ -4,6 +4,12 @@ Closes #
 
 <!-- What changed and why, in a few lines. -->
 
+## Release notes
+
+<!-- For users, in plain words: what a new feature does and how to use it, what got
+faster (with numbers) or what problem is fixed. Copied into the release above the
+changelog. Write "None" for changes users do not notice (CI, refactoring, tests). -->
+
 ## Verification
 
 <!-- For each acceptance criterion in the issue: how it was verified (command,

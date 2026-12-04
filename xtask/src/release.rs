@@ -9,6 +9,7 @@ use duct::cmd;
 use std::path::PathBuf;
 
 mod downloads;
+pub mod notes;
 
 /// Builds the `OpenFX` plugin for the host platform as `OpenDefocus.ofx.bundle` in the target
 /// directory. The bundle layout follows the `OpenFX` packaging rules: the binary sits in
