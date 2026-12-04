@@ -237,6 +237,9 @@ impl WgpuRunner {
         let topology =
             self.integral_topology(width, height, use_integrals, geometry.max_storage)?;
         let plain_circle = aperture.is_none()
+            && lens.is_none_or(|lens| {
+                crate::convolve_settings::is_square_pixel_aspect(lens.pixel_aspect)
+            })
             && !GlobalFlags::from_bits_retain(lens.map_or(0, |lens| lens.flags))
                 .intersects(GlobalFlags::USE_NON_UNIFORM | GlobalFlags::AXIAL_ABERRATION_ENABLE);
         let use_fused_capped_circle = use_integrals

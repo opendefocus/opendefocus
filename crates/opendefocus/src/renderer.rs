@@ -180,12 +180,12 @@ impl OpenDefocusRenderer {
             adaptive_filter_resolution(&settings),
             (width * height) as u32,
         );
-        let active = crate::convolve_settings::GlobalFlags::from_bits_retain(lens.flags)
-            .intersects(
+        let active =
+            crate::convolve_settings::GlobalFlags::from_bits_retain(lens.flags).intersects(
                 crate::convolve_settings::GlobalFlags::USE_NON_UNIFORM
                     | crate::convolve_settings::GlobalFlags::AXIAL_ABERRATION_ENABLE
                     | crate::convolve_settings::GlobalFlags::INVERSE_FOREGROUND_BOKEH_SHAPE,
-            );
+            ) || !crate::convolve_settings::is_square_pixel_aspect(lens.pixel_aspect);
         self.runner
             .gather_adaptive_frame_with_lens(
                 source,

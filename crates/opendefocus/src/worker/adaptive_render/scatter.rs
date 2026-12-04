@@ -28,10 +28,13 @@ const FAR_BEHIND_SCALE: f32 = 1.25;
 /// Multiple of the probe radius up to which a far pixel blocks fully; its blocking fades out at the probe radius (`FAR_BLOCKED_SCALE`).
 const FAR_BLOCKED_SCALE: f32 = 0.8;
 
-/// Returns whether the aperture is a plain disc: a flat disc is all this scatter can draw, so any filter image, non-uniform effect or axial aberration leaves the highlights to the gather.
+/// Returns whether the aperture is a plain disc: a flat disc is all this scatter can draw, so any filter image, pixel aspect other than one, non-uniform effect or axial aberration leaves the highlights to the gather.
 pub(super) fn plain_disc(settings: &Settings) -> bool {
     let lens = &settings.non_uniform;
     settings.render.filter.mode() == FilterMode::Simple
+        && crate::convolve_settings::is_square_pixel_aspect(
+            settings.defocus.circle_of_confusion.pixel_aspect,
+        )
         && !(lens.catseye.enable
             || lens.astigmatism.enable
             || lens.barndoors.enable
