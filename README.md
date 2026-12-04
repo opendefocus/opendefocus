@@ -8,7 +8,6 @@
   <p>Logo thanks to <a href="https://www.instagram.com/welmaakt/">Welmoed Boersma</a>!</p>
 </h6>
 
-
 <h4 align="center">Lens-accurate defocus for images and VFX, rendered on the GPU</h4>
 
 <p align="center">
@@ -29,20 +28,59 @@
 
 OpenDefocus blurs an image the way a camera lens does. Give it an image and, if you have one, a depth pass or the camera's settings. It renders the out-of-focus parts with the bokeh shape and lens character you choose. It runs on the GPU and comes as an OpenFX plugin (for example in Natron and DaVinci Resolve), a command-line tool, a viewer and a Rust library. It is free and open source.
 
+One photo, focused on the bike and on the city:
+
+<table>
+  <tr>
+    <td width="50%"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/fg_focus.jpg" alt="Focus on the bike"></td>
+    <td width="50%"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/bg_focus.jpg" alt="Focus on the city"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Focus on the bike</sub></td>
+    <td align="center"><sub>Focus on the city</sub></td>
+  </tr>
+</table>
+
 ## Features
 
 * **2D or depth based.** Blur the whole image by one amount, or per pixel from a depth pass (1/Z, real depth or a direct blur size).
 * **Camera data.** Set focal length, f-stop and filmback, or connect a camera, to match a real lens.
 * **Bokeh shapes.** Build one from blades, rotation and softness, or use any image.
-* **Lens effects**, each optional:
-  * [Catseye](https://opendefocus.github.io/opendefocus/detailed/non_uniform/catseye.html): bokeh becomes cat-eye shaped towards the edges of the frame.
-  * [Barndoors](https://opendefocus.github.io/opendefocus/detailed/non_uniform/barndoors.html): bokeh is cut off straight, as by the doors of a matte box.
-  * [Astigmatism](https://opendefocus.github.io/opendefocus/detailed/non_uniform/astigmatism.html): bokeh stretches more towards the edges of the frame.
-  * [Axial aberration](https://opendefocus.github.io/opendefocus/detailed/non_uniform/axial_aberration.html): coloured fringes that change between in front of and behind focus.
-  * [Inverse foreground](https://opendefocus.github.io/opendefocus/detailed/non_uniform/inverse_foreground.html): the lens effects are mirrored in front of focus, as they are in a real lens.
-  * [Eclipsed bokeh](https://opendefocus.github.io/opendefocus/detailed/non_uniform/eclipsed_bokeh.html): blurred foreground objects cut into the bokeh behind them.
 * **Two quality modes.** Fast for interactive work, Accurate for final frames.
 * **Made for compositing.** HDR values and premultiplied alpha are kept, and the plugin renders only the region the host asks for.
+
+## Lens effects
+
+No real lens is perfect, and these imperfections make a render feel photographed. Each effect is optional and works with every bokeh shape.
+
+<table>
+  <tr>
+    <td width="50%"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/catseye.jpg" alt="Catseye"></td>
+    <td width="50%"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/astigmatism.jpg" alt="Astigmatism"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Catseye</sub></td>
+    <td align="center"><sub>Astigmatism</sub></td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="50%"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/axial_background.jpg" alt="Axial aberration"></td>
+    <td width="50%"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/inverse_focus.jpg" alt="Inverse foreground, with the background in focus"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Axial aberration</sub></td>
+    <td align="center"><sub>Inverse foreground, with the background in focus</sub></td>
+  </tr>
+</table>
+
+* [Catseye](https://opendefocus.github.io/opendefocus/detailed/non_uniform/catseye.html): bokeh becomes cat-eye shaped towards the edges of the frame.
+* [Barndoors](https://opendefocus.github.io/opendefocus/detailed/non_uniform/barndoors.html): bokeh is cut off straight, as by the doors of a matte box.
+* [Astigmatism](https://opendefocus.github.io/opendefocus/detailed/non_uniform/astigmatism.html): bokeh stretches more towards the edges of the frame.
+* [Axial aberration](https://opendefocus.github.io/opendefocus/detailed/non_uniform/axial_aberration.html): coloured fringes that change between in front of and behind focus.
+* [Inverse foreground](https://opendefocus.github.io/opendefocus/detailed/non_uniform/inverse_foreground.html): the lens effects are mirrored in front of focus, as they are in a real lens.
+* [Eclipsed bokeh](https://opendefocus.github.io/opendefocus/detailed/non_uniform/eclipsed_bokeh.html): blurred foreground objects cut into the bokeh behind them.
 
 ## Install
 
@@ -53,20 +91,6 @@ Download the installer for Linux or Windows from the [download page](https://ope
 Every pixel gets a blur size (its circle of confusion) from the depth pass or the camera. Pixels in front of the focus plane and pixels behind it are kept in separate layers, so a blurred foreground can spread over the sharp area behind it, and the background behind it stays filled in.
 
 The blur itself is a gather: each output pixel adds up the light of every source pixel whose bokeh reaches it, weighted by the bokeh shape and the lens effects at that position. Accurate adds up every source pixel. To do that quickly it keeps the layers in trees of region sums, so a region that lies entirely inside a bokeh is added in one step and only its edges are read pixel by pixel. Fast samples at half resolution, draws bright highlights separately and restores the detail of in-focus pixels. Finally the near layer is laid over the far one.
-
-```mermaid
-flowchart TD
-    image[Image] --> coc
-    depth[Depth pass or camera] --> coc[Blur size per pixel]
-    coc --> layers[Near and far layers]
-    bokeh[Bokeh shape and lens effects] --> gather
-    layers --> gather{{Gather}}
-    gather -->|Accurate| exact[Every source pixel, summed through region trees]
-    gather -->|Fast| fast[Half resolution samples, highlights and focus detail restored]
-    exact --> composite[Near layer over far layer]
-    fast --> composite
-    composite --> result[Result]
-```
 
 [ARCHITECTURE.md](https://github.com/opendefocus/opendefocus/blob/main/ARCHITECTURE.md) describes the renderer in detail.
 
