@@ -1,5 +1,8 @@
 //! Renders a frame through the adaptive pipeline, splitting it into blocks when the frame exceeds the per-operation budget.
 #[cfg(test)]
+/// Hardware tests of non-square apertures.
+mod aperture_aspect_tests;
+#[cfg(test)]
 mod block_tests;
 /// Block-wise executor: cores with halo, rendered one after the other.
 mod blocked;
