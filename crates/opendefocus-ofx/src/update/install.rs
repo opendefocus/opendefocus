@@ -1,0 +1,210 @@
+//! One-click install of a newer release: downloads the release asset for this platform, checks
+//! it against its published SHA-256 and installs it. Runs on the host's UI thread when the user
+//! presses the install button on the node.
+
+use std::fmt::Write as _;
+use std::io::Read;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use sha2::{Digest, Sha256};
+
+use super::{Release, agent, bundle, bundle_path};
+
+/// Address of release assets; `<version>/<asset>` is appended.
+const DOWNLOAD_URL: &str = "https://github.com/opendefocus/opendefocus/releases/download/v";
+/// Limit on each download. Release assets are a few megabytes.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
+/// Largest release asset accepted, in bytes.
+const MAX_ASSET_BYTES: u64 = 256 << 20;
+/// Largest checksum file accepted, in bytes.
+const MAX_CHECKSUM_BYTES: u64 = 4 << 10;
+/// Length of a SHA-256 digest in hexadecimal.
+const SHA256_HEX_LEN: usize = 64;
+/// Platform part of the release asset name for this build, or `None` where releases ship no
+/// installable asset.
+const ASSET_PLATFORM: Option<&str> = if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+    Some("windows-x86_64-setup.exe")
+} else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    Some("linux-x86_64.tar.gz")
+} else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+    Some("linux-aarch64.tar.gz")
+} else {
+    None
+};
+
+/// Why an install failed.
+#[derive(Debug, thiserror::Error)]
+pub enum InstallError {
+    /// Releases ship no asset for this operating system and architecture.
+    #[error("there is no release download for this platform")]
+    Unsupported,
+    /// The host did not report the plugin path, so the bundle to replace is unknown.
+    #[error("the host did not report where the plugin is installed")]
+    UnknownLocation,
+    /// A download failed or answered with an error status or too much data.
+    #[error("downloading {url} failed: {reason}")]
+    Download {
+        /// The address that failed.
+        url: String,
+        /// What went wrong.
+        reason: String,
+    },
+    /// The download does not match its published checksum.
+    #[error("the download does not match its published SHA-256 checksum")]
+    Checksum,
+    /// The release archive has no plugin bundle.
+    #[error("the release archive has no OpenDefocus.ofx.bundle")]
+    MissingBundle,
+    /// Writing, moving or starting a file failed, for example without write access.
+    #[error("{path}: {source}")]
+    Io {
+        /// The file or directory the operation failed on.
+        path: PathBuf,
+        /// The operating system error.
+        #[source]
+        source: std::io::Error,
+    },
+}
+
+/// What a successful install did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Installed {
+    /// The bundle on disk was replaced; the host loads it on its next start.
+    Replaced,
+    /// The release installer was started; it finishes the install.
+    InstallerStarted,
+}
+
+/// Returns whether this build can install a release: releases ship an asset for it and, where
+/// the bundle is replaced in place, the host reported where it is.
+#[must_use]
+pub fn can_install() -> bool {
+    ASSET_PLATFORM.is_some() && (cfg!(windows) || bundle_path().is_some())
+}
+
+/// Downloads, verifies and installs `release`.
+///
+/// # Errors
+///
+/// Returns [`InstallError`] when the platform has no release asset, the download or checksum
+/// fails, or the files cannot be written; the installed plugin is then left as it was.
+pub fn install(release: &Release) -> Result<Installed, InstallError> {
+    let platform = ASSET_PLATFORM.ok_or(InstallError::Unsupported)?;
+    let asset = format!("OpenDefocus-OFX-{}-{platform}", release.version);
+    let url = format!("{DOWNLOAD_URL}{}/{asset}", release.version);
+    let agent = agent(DOWNLOAD_TIMEOUT, true);
+    let data = download(&agent, &url, MAX_ASSET_BYTES)?;
+    let checksum = download(&agent, &format!("{url}.sha256"), MAX_CHECKSUM_BYTES)?;
+    verify(&data, &checksum)?;
+    if cfg!(windows) {
+        start_installer(&asset, &data)
+    } else {
+        let installed = bundle_path().ok_or(InstallError::UnknownLocation)?;
+        bundle::replace(installed, &data)?;
+        Ok(Installed::Replaced)
+    }
+}
+
+/// Downloads `url`, following redirects, and returns at most `limit` bytes.
+///
+/// # Errors
+///
+/// Returns [`InstallError::Download`] on a network failure, an error status or a larger body.
+fn download(agent: &ureq::Agent, url: &str, limit: u64) -> Result<Vec<u8>, InstallError> {
+    let failed = |reason: String| InstallError::Download {
+        url: url.to_owned(),
+        reason,
+    };
+    let mut response = agent
+        .get(url)
+        .call()
+        .map_err(|error| failed(error.to_string()))?;
+    if !response.status().is_success() {
+        return Err(failed(format!("status {}", response.status())));
+    }
+    let mut data = Vec::new();
+    response
+        .body_mut()
+        .as_reader()
+        .take(limit + 1)
+        .read_to_end(&mut data)
+        .map_err(|error| failed(error.to_string()))?;
+    if data.len() as u64 > limit {
+        return Err(failed(format!("larger than {limit} bytes")));
+    }
+    Ok(data)
+}
+
+/// Checks `data` against a `sha256sum` style `checksum` file: the hexadecimal digest first.
+///
+/// # Errors
+///
+/// Returns [`InstallError::Checksum`] when the file has no digest or it does not match.
+fn verify(data: &[u8], checksum: &[u8]) -> Result<(), InstallError> {
+    let expected = std::str::from_utf8(checksum)
+        .ok()
+        .and_then(|text| text.split_whitespace().next())
+        .filter(|digest| digest.len() == SHA256_HEX_LEN)
+        .ok_or(InstallError::Checksum)?;
+    let actual = Sha256::digest(data)
+        .iter()
+        .fold(String::new(), |mut hex, byte| {
+            // Writing to a String cannot fail.
+            write!(hex, "{byte:02x}").ok();
+            hex
+        });
+    if actual.eq_ignore_ascii_case(expected) {
+        Ok(())
+    } else {
+        Err(InstallError::Checksum)
+    }
+}
+
+/// Writes the installer to the temporary directory and starts it. It asks for administrator
+/// rights and to close the host itself, since the host keeps the plugin open.
+///
+/// # Errors
+///
+/// Returns [`InstallError::Io`] when the installer cannot be written or started.
+fn start_installer(asset: &str, data: &[u8]) -> Result<Installed, InstallError> {
+    let path = std::env::temp_dir().join(asset);
+    let io = |source| InstallError::Io {
+        path: path.clone(),
+        source,
+    };
+    std::fs::write(&path, data).map_err(io)?;
+    std::process::Command::new(&path).spawn().map_err(io)?;
+    Ok(Installed::InstallerStarted)
+}
+
+/// Tests for the checksum check.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// SHA-256 of `abc`.
+    const ABC_SHA256: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+    /// Verifies that a matching digest passes, in either case and with a file name after it.
+    #[test]
+    fn test_verify_accepts_matching_digest() {
+        assert!(verify(b"abc", format!("{ABC_SHA256}  asset.tar.gz\n").as_bytes()).is_ok());
+        assert!(verify(b"abc", ABC_SHA256.to_uppercase().as_bytes()).is_ok());
+    }
+
+    /// Verifies that other data, a short digest and an empty file fail.
+    #[test]
+    fn test_verify_rejects_mismatch() {
+        for (data, checksum) in [
+            (&b"abd"[..], ABC_SHA256),
+            (&b"abc"[..], &ABC_SHA256[1..]),
+            (&b"abc"[..], ""),
+        ] {
+            assert!(matches!(
+                verify(data, checksum.as_bytes()),
+                Err(InstallError::Checksum)
+            ));
+        }
+    }
+}

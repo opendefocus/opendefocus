@@ -6,6 +6,10 @@ use core::ffi::CStr;
 pub const OFX_PROP_LABEL: &CStr = c"OfxPropLabel";
 /// kOfxPropType (ofxCore.h:748)
 pub const OFX_PROP_TYPE: &CStr = c"OfxPropType";
+/// kOfxPropName (ofxCore.h:758)
+pub const OFX_PROP_NAME: &CStr = c"OfxPropName";
+/// kOfxPluginPropFilePath (ofxCore.h:722)
+pub const OFX_PLUGIN_PROP_FILE_PATH: &CStr = c"OfxPluginPropFilePath";
 /// kOfxTypeParameter (ofxParam.h:18)
 pub const OFX_TYPE_PARAMETER: &CStr = c"OfxTypeParameter";
 /// kOfxPropPluginDescription (ofxCore.h:794)
@@ -147,6 +151,8 @@ pub const OFX_PARAM_TYPE_BOOLEAN: &CStr = c"OfxParamTypeBoolean";
 pub const OFX_PARAM_TYPE_CHOICE: &CStr = c"OfxParamTypeChoice";
 /// kOfxParamTypeString (ofxParam.h:64)
 pub const OFX_PARAM_TYPE_STRING: &CStr = c"OfxParamTypeString";
+/// kOfxParamTypePushButton (ofxParam.h:74)
+pub const OFX_PARAM_TYPE_PUSH_BUTTON: &CStr = c"OfxParamTypePushButton";
 /// kOfxParamTypeGroup (ofxParam.h:70)
 pub const OFX_PARAM_TYPE_GROUP: &CStr = c"OfxParamTypeGroup";
 /// kOfxParamTypePage (ofxParam.h:72)
@@ -154,3 +160,5 @@ pub const OFX_PARAM_TYPE_PAGE: &CStr = c"OfxParamTypePage";
 
 /// kOfxMessageError (ofxMessage.h:28)
 pub const OFX_MESSAGE_ERROR: &CStr = c"OfxMessageError";
+/// kOfxMessageMessage (ofxMessage.h:40)
+pub const OFX_MESSAGE_MESSAGE: &CStr = c"OfxMessageMessage";

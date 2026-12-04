@@ -21,12 +21,15 @@ use crate::ofx_sys::{
     OFX_IMAGE_EFFECT_PROP_SUPPORTS_MULTIPLE_CLIP_DEPTHS,
     OFX_IMAGE_EFFECT_PROP_SUPPORTS_MULTIPLE_CLIP_PARS, OFX_IMAGE_EFFECT_PROP_SUPPORTS_TILES,
     OFX_IMAGE_EFFECT_PROP_TEMPORAL_CLIP_ACCESS, OFX_IMAGE_EFFECT_RENDER_INSTANCE_SAFE,
-    OFX_IMAGE_PRE_MULTIPLIED, OFX_PROP_LABEL, OFX_PROP_PLUGIN_DESCRIPTION, OFX_PROP_TYPE,
-    OFX_STAT_ERR_BAD_HANDLE, OFX_STAT_FAILED, OFX_STAT_OK, OFX_STAT_REPLY_DEFAULT,
-    OFX_TYPE_PARAMETER, OfxHost, OfxImageEffectHandle, OfxPlugin, OfxPropertySetHandle,
-    OfxPropertySetStruct, OfxStatus,
+    OFX_IMAGE_PRE_MULTIPLIED, OFX_PLUGIN_PROP_FILE_PATH, OFX_PROP_LABEL, OFX_PROP_NAME,
+    OFX_PROP_PLUGIN_DESCRIPTION, OFX_PROP_TYPE, OFX_STAT_ERR_BAD_HANDLE, OFX_STAT_FAILED,
+    OFX_STAT_OK, OFX_STAT_REPLY_DEFAULT, OFX_TYPE_PARAMETER, OfxHost, OfxImageEffectHandle,
+    OfxParamSetHandle, OfxPlugin, OfxPropertySetHandle, OfxPropertySetStruct, OfxStatus,
 };
-use crate::params::{define_notice, define_params, set_page_order, show_notice, sync_enabled};
+use crate::params::{
+    INSTALL_BUTTON, define_notice, define_params, install_pressed, set_page_order, show_notice,
+    sync_enabled,
+};
 use crate::render;
 use crate::suites::{
     HostSuites, Props, Result, check, host_is_background, load_suites, set_host as store_host,
@@ -193,8 +196,8 @@ fn dispatch(
     status(result)
 }
 
-/// `InstanceChanged`: only a changed parameter can flip an Enable toggle, so other changes are
-/// ignored.
+/// `InstanceChanged`: a pressed install button installs the update, and a changed parameter can
+/// flip an Enable toggle. Other changes are ignored.
 fn instance_changed(effect: OfxImageEffectHandle, in_args: OfxPropertySetHandle) -> Result<()> {
     let suites = stored_suites()?;
     let props = Props::new(in_args, suites.property);
@@ -203,9 +206,27 @@ fn instance_changed(effect: OfxImageEffectHandle, in_args: OfxPropertySetHandle)
         Ok(t) if t == OFX_TYPE_PARAMETER.to_string_lossy() => {}
         _ => return Ok(()),
     }
+    if props
+        .get_string(OFX_PROP_NAME, 0)
+        .is_ok_and(|name| name == INSTALL_BUTTON)
+    {
+        // SAFETY: the parameter set was just returned by the host for this effect.
+        return unsafe { install_pressed(effect, instance_param_set(&suites, effect)?) };
+    }
     // Cosmetic: a failure must not make the host see the edit as failed.
     sync_ui(effect).ok();
     Ok(())
+}
+
+/// Returns the parameter set of the effect instance `effect`.
+fn instance_param_set(
+    suites: &HostSuites,
+    effect: OfxImageEffectHandle,
+) -> Result<OfxParamSetHandle> {
+    let mut param_set = core::ptr::null_mut();
+    // SAFETY: `effect` is the handle the host passed to this action; `param_set` is an out pointer.
+    check(unsafe { (suites.image_effect.getParamSet)(effect, &raw mut param_set) })?;
+    Ok(param_set)
 }
 
 /// Greys out the sub-parameters of each Enable toggle to match its value, and shows the update
@@ -213,9 +234,7 @@ fn instance_changed(effect: OfxImageEffectHandle, in_args: OfxPropertySetHandle)
 /// not send `InstanceChanged` when it loads a project.
 fn sync_ui(effect: OfxImageEffectHandle) -> Result<()> {
     let suites = stored_suites()?;
-    let mut param_set = core::ptr::null_mut();
-    // SAFETY: `effect` is the handle the host passed to this action; `param_set` is an out pointer.
-    check(unsafe { (suites.image_effect.getParamSet)(effect, &raw mut param_set) })?;
+    let param_set = instance_param_set(&suites, effect)?;
     // SAFETY: `param_set` was just returned by the host for this effect.
     let enabled = unsafe { sync_enabled(param_set) };
     // SAFETY: as above.
@@ -277,6 +296,10 @@ fn describe(effect: OfxImageEffectHandle) -> Result<()> {
     let suites = crate::suites::stored_suites()?;
     let props = effect_props(&suites, effect)?;
     props.set_string(OFX_PROP_LABEL, 0, PLUGIN_LABEL)?;
+    // Without the path the update can still be shown, only not installed in place.
+    if let Ok(path) = props.get_string(OFX_PLUGIN_PROP_FILE_PATH, 0) {
+        crate::update::set_bundle_path(path.into());
+    }
     props.set_string(
         OFX_IMAGE_EFFECT_PROP_SUPPORTED_CONTEXTS,
         0,

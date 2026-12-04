@@ -414,13 +414,21 @@ pub fn param_get_string(param: OfxParamHandle, time: OfxTime) -> Result<String> 
 
 /// Reports an error message through the message suite, with `text` as the message body.
 ///
-/// Returns `kOfxStatErrMissingHostFeature` if the host does not provide the message suite.
+/// # Errors
+///
+/// See [`post_message`].
+pub fn message_error(effect: OfxImageEffectHandle, text: &CStr) -> Result<()> {
+    post_message(effect, OFX_MESSAGE_ERROR, text)
+}
+
+/// Shows a message of `kind` (`kOfxMessageError`, `kOfxMessageMessage`, ...) through the message
+/// suite, with `text` as the message body.
 ///
 /// # Errors
 ///
-/// Returns [`OfxError`] if the suites were not stored at Load, the message suite is missing, or
-/// the host returns a non-OK status.
-pub fn message_error(effect: OfxImageEffectHandle, text: &CStr) -> Result<()> {
+/// Returns [`OfxError`] if the suites were not stored at Load, the message suite is missing
+/// (`kOfxStatErrMissingHostFeature`), or the host returns a non-OK status.
+pub fn post_message(effect: OfxImageEffectHandle, kind: &CStr, text: &CStr) -> Result<()> {
     let suites = stored_suites()?;
     let message = suites
         .message
@@ -431,7 +439,7 @@ pub fn message_error(effect: OfxImageEffectHandle, text: &CStr) -> Result<()> {
     check(unsafe {
         (message.message)(
             effect.cast(),
-            OFX_MESSAGE_ERROR.as_ptr(),
+            kind.as_ptr(),
             MESSAGE_ID.as_ptr(),
             MESSAGE_FORMAT.as_ptr(),
             text.as_ptr(),
