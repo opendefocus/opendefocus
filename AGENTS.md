@@ -35,7 +35,8 @@ Work is driven by GitHub issues on `opendefocus/opendefocus`.
 4. **Open a pull request against `main`** using the
    [pull request template](.github/pull_request_template.md). Link the issue with
    `Closes #<n>`, show how each acceptance criterion was verified, and list what
-   was not verified.
+   was not verified. Write the Release notes section for users: `cargo xtask
+   release-notes` copies it into the release above the changelog.
 5. **Record what remains as issues.** Gaps, follow-ups and open questions found
    during the work become issues, not notes in the repository.
 

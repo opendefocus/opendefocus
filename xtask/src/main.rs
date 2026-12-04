@@ -130,6 +130,8 @@ enum Command {
     Parity,
     /// Render the parity scenes with a head and a base CLI build and write the pull request comment
     Preview(preview::Args),
+    /// Put the release notes of the pull requests merged since a tag above a release body
+    ReleaseNotes(release::notes::Args),
     /// Build the standalone evaluation viewer in release mode and launch it
     Ui {
         /// Arguments passed to the viewer
@@ -154,6 +156,7 @@ async fn main() -> Result<()> {
         Some(Command::Fixtures(fixtures)) => return fixtures::run(fixtures),
         Some(Command::Parity) => return parity::run_parity(),
         Some(Command::Preview(preview)) => return preview::run(&preview),
+        Some(Command::ReleaseNotes(notes)) => return release::notes::run(&notes),
         Some(Command::Ui { arguments }) => return run_ui(&arguments),
         None => {}
     }
