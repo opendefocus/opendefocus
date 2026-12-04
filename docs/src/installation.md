@@ -6,7 +6,7 @@ Download the installer for your system from the [latest release](https://github.
 | --- | --- | --- |
 | Linux | `OpenDefocus-OFX-<version>-linux-<arch>.tar.gz` | `/usr/OFX/Plugins` |
 | macOS | `OpenDefocus-OFX-<version>-macos-<arch>.pkg` | `/Library/OFX/Plugins` |
-| Windows | `OpenDefocus-OFX-<version>-windows-x86_64-setup.exe` | `%CommonProgramFiles%\OFX\Plugins` |
+| Windows | `OpenDefocus-OFX-<version>-windows-x86_64-setup.exe` | `%LOCALAPPDATA%\Programs\Common\OFX\Plugins` (your user, default) or `%CommonProgramFiles%\OFX\Plugins` (all users) |
 
 `<arch>` is `x86_64` or `aarch64` on Linux, and `arm64` (Apple silicon) or `x86_64` (Intel) on macOS.
 
@@ -25,7 +25,7 @@ sudo rm -rf /Library/OFX/Plugins/OpenDefocus.ofx.bundle
 sudo pkgutil --forget org.opendefocus.OpenDefocus.ofx
 ```
 
-**Windows:** run the setup `.exe`. The installer is not signed yet, so Windows SmartScreen shows "Windows protected your PC". Click **More info**, then **Run anyway**. Uninstall it from **Settings > Apps**.
+**Windows:** run the setup `.exe`. The installer is not signed yet, so Windows SmartScreen shows "Windows protected your PC". Click **More info**, then **Run anyway**. Choose **Install for me only** to install without administrator rights: the plugin goes into your user profile, and the installer adds that folder to your `OFX_PLUGIN_PATH` so hosts find it. Choose **Install for all users** to install into `%CommonProgramFiles%\OFX\Plugins`, which needs administrator rights; use that for a host that does not read `OFX_PLUGIN_PATH`. Uninstall it from **Settings > Apps**.
 
 Each download has a matching `.sha256` file to verify it.
 
@@ -36,6 +36,6 @@ See [Natron and Resolve](./hosts.md) for using the plugin in a host. To build fr
 
 ## Updating
 
-When a newer release is out, the node shows it on the **Defocus** page, with what is new and an **Install update** button. The button downloads the release for your system, checks its SHA-256 checksum and installs it. On Linux it replaces the bundle in place, which needs write access to the plugin folder. On Windows and macOS it opens the installer. Restart the host to load the new version.
+When a newer release is out, the node shows it on the **Defocus** page, with what is new and an **Install update** button. The button downloads the release for your system, checks its SHA-256 checksum and installs it. On Linux it replaces the bundle in place, which needs write access to the plugin folder. On Windows, an install for your user updates silently, without prompts; an install for all users opens the installer. On macOS it opens the installer. Restart the host to load the new version.
 
 The plugin checks GitHub once, in the background, when the host loads it, and never in batch or render-farm mode. To turn the check off, for example on studio machines, set the environment variable `OPENDEFOCUS_NO_UPDATE_CHECK` to any value.

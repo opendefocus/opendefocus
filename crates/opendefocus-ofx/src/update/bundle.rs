@@ -21,7 +21,7 @@ const PREVIOUS_NAME: &str = ".OpenDefocus.ofx.bundle.previous";
 
 /// Returns the bundle directory in a plugin path the host reported: the nearest ancestor (or the
 /// path itself) named [`BUNDLE_NAME`].
-fn installed_bundle(path: &Path) -> Option<&Path> {
+pub(super) fn installed_bundle(path: &Path) -> Option<&Path> {
     path.ancestors()
         .find(|ancestor| ancestor.file_name() == Some(OsStr::new(BUNDLE_NAME)))
 }

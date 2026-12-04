@@ -19,6 +19,20 @@ const PLUGIN_ICON: &str = "org.opendefocus.OpenDefocus.png";
 const MINIMUM_BINARY_BYTES: u64 = 1_000_000;
 /// Folder the macOS package must install into.
 const MACOS_INSTALL_LOCATION: &str = "/Library/OFX/Plugins";
+/// Arguments the plugin's update button passes to the Windows setup for a silent per-user
+/// update, before `/DIR`.
+const SILENT_UPDATE_ARGS: [&str; 6] = [
+    "/VERYSILENT",
+    "/SUPPRESSMSGBOXES",
+    "/NORESTART",
+    "/SP-",
+    "/CURRENTUSER",
+    "/NOCLOSEAPPLICATIONS",
+];
+/// Registry key of the user's environment variables.
+const USER_ENVIRONMENT_KEY: &str = r"HKCU\Environment";
+/// Variable the per-user Windows install adds its folder to, so hosts find the plugin.
+const PLUGIN_PATH_VARIABLE: &str = "OFX_PLUGIN_PATH";
 /// How long the Windows uninstaller may take to remove the bundle; it finishes in the background.
 const UNINSTALL_TIMEOUT: Duration = Duration::from_secs(60);
 /// Pause between checks while waiting for the uninstaller.
@@ -32,6 +46,8 @@ pub struct InstalledPlugin {
     scratch: tempfile::TempDir,
     /// The installed (or, on macOS, expanded) bundle.
     bundle: PathBuf,
+    /// The installer it came from.
+    installer: PathBuf,
 }
 
 impl InstalledPlugin {
@@ -43,7 +59,11 @@ impl InstalledPlugin {
         let installer = package_ofx()?;
         let scratch = tempfile::tempdir().context("Creating the scratch folder")?;
         let bundle = install(&installer, scratch.path())?;
-        Ok(Self { scratch, bundle })
+        Ok(Self {
+            scratch,
+            bundle,
+            installer,
+        })
     }
 
     /// Folder that contains the installed bundle, usable as `OFX_PLUGIN_PATH`.
@@ -75,6 +95,10 @@ pub fn test_installer() -> Result<()> {
     let installed = InstalledPlugin::install()?;
     check_bundle(&installed.bundle)?;
     load_plugin(&installed.bundle)?;
+    if std::env::consts::OS == "windows" {
+        check_user_install(&installed)?;
+        update_over_loaded_library(&installed.installer, &installed.bundle)?;
+    }
     installed.uninstall()?;
     log::info!("Installer test passed");
     Ok(())
@@ -168,6 +192,11 @@ fn uninstall(scratch: &Path, bundle: &Path) -> Result<()> {
             )
             .run()?;
             wait_until_removed(bundle)?;
+            let plugins = scratch.join("Plugins");
+            wait_until(
+                &format!("{PLUGIN_PATH_VARIABLE} to drop {}", plugins.display()),
+                || user_plugin_path().is_ok_and(|paths| !lists_directory(&paths, &plugins)),
+            )?;
         }
         _ => return Ok(()),
     }
@@ -179,18 +208,27 @@ fn uninstall(scratch: &Path, bundle: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Waits until `path` no longer exists, because the Windows uninstaller hands the work to a
-/// copy of itself and returns before the files are gone.
+/// Waits until `path` no longer exists.
 ///
 /// # Errors
 /// Fails when the path still exists after `UNINSTALL_TIMEOUT`.
 fn wait_until_removed(path: &Path) -> Result<()> {
+    wait_until(&format!("{} to be removed", path.display()), || {
+        !path.exists()
+    })
+}
+
+/// Polls `done` until it returns true, because the Windows uninstaller hands the work to a copy
+/// of itself and returns before it has finished. `what` names the wait in the error.
+///
+/// # Errors
+/// Fails when `done` is still false after `UNINSTALL_TIMEOUT`.
+fn wait_until(what: &str, mut done: impl FnMut() -> bool) -> Result<()> {
     let started = Instant::now();
-    while path.exists() {
+    while !done() {
         ensure!(
             started.elapsed() < UNINSTALL_TIMEOUT,
-            "{} was not removed within {} s",
-            path.display(),
+            "Waited {} s for {what}",
             UNINSTALL_TIMEOUT.as_secs()
         );
         std::thread::sleep(POLL_INTERVAL);
@@ -271,6 +309,93 @@ fn load_plugin(bundle: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Checks that the default Windows install is per user and added its folder to the user's
+/// `OFX_PLUGIN_PATH`.
+///
+/// # Errors
+/// Fails when the variable cannot be read or does not list the plugin folder.
+fn check_user_install(installed: &InstalledPlugin) -> Result<()> {
+    let plugins = installed.plugin_directory()?;
+    let paths = user_plugin_path()?;
+    ensure!(
+        lists_directory(&paths, plugins),
+        "{PLUGIN_PATH_VARIABLE} ({paths}) does not list {}",
+        plugins.display()
+    );
+    Ok(())
+}
+
+/// Updates a per-user install the way the plugin's update button does: with the library loaded,
+/// moves it aside and runs the setup silently, then checks the new bundle.
+///
+/// # Errors
+/// Fails when the loaded library cannot be moved, the setup fails, or the new bundle is
+/// incomplete.
+fn update_over_loaded_library(setup: &Path, bundle: &Path) -> Result<()> {
+    let binary = plugin_binary(bundle)?;
+    let plugins = bundle.parent().context("The bundle has no parent folder")?;
+    // SAFETY: as in `load_plugin`, this is the plugin library this workflow just built.
+    let library = unsafe { libloading::Library::new(&binary) }
+        .with_context(|| format!("Loading {}", binary.display()))?;
+    let aside = binary.with_extension("ofx.old");
+    std::fs::rename(&binary, &aside).context("Moving the loaded library aside")?;
+    let mut args: Vec<String> = SILENT_UPDATE_ARGS
+        .iter()
+        .map(|&arg| arg.to_owned())
+        .collect();
+    args.push(format!("/DIR={}", plugins.display()));
+    cmd(setup.as_os_str(), args).run()?;
+    check_bundle(bundle)?;
+    drop(library);
+    std::fs::remove_file(&aside).context("Removing the library that was moved aside")?;
+    Ok(())
+}
+
+/// Returns the user's `OFX_PLUGIN_PATH` from the registry, or an empty string when it is not set.
+///
+/// # Errors
+/// Fails when `reg` cannot be started.
+fn user_plugin_path() -> Result<String> {
+    let output = cmd!(
+        "reg",
+        "query",
+        USER_ENVIRONMENT_KEY,
+        "/v",
+        PLUGIN_PATH_VARIABLE
+    )
+    .stdout_capture()
+    .stderr_null()
+    .unchecked()
+    .run()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    // A value line reads `OFX_PLUGIN_PATH    REG_EXPAND_SZ    <paths>`.
+    let value = text.lines().find_map(|line| {
+        let (_, value) = line
+            .trim()
+            .strip_prefix(PLUGIN_PATH_VARIABLE)?
+            .trim_start()
+            .split_once(char::is_whitespace)?;
+        Some(value.trim().to_owned())
+    });
+    Ok(value.unwrap_or_default())
+}
+
+/// Returns whether the `;`-separated `paths` list `directory`. Compares the last two folder names
+/// without case, because Windows may spell the temporary folder with its short 8.3 name.
+fn lists_directory(paths: &str, directory: &Path) -> bool {
+    let tail = |path: &Path| -> Vec<String> {
+        path.iter()
+            .rev()
+            .take(2)
+            .map(|part| part.to_string_lossy().to_lowercase())
+            .collect()
+    };
+    let wanted = tail(directory);
+    paths
+        .split(';')
+        .any(|entry| tail(Path::new(entry.trim())) == wanted)
+}
+
 /// Tests for the bundle checks.
 #[cfg(test)]
 mod tests {
@@ -322,6 +447,19 @@ mod tests {
             Some(deep.join("target.txt"))
         );
         assert_eq!(find_entry(root.path(), "other.txt"), None);
+    }
+
+    /// Verifies that a folder is found among other entries, whatever its case.
+    #[test]
+    fn test_lists_directory_matches_the_folder() {
+        let folder = Path::new("scratch").join("Plugins");
+        let paths = format!(
+            "other;{};more",
+            Path::new("SCRATCH").join("plugins").display()
+        );
+        assert!(lists_directory(&paths, &folder));
+        assert!(!lists_directory("other;more", &folder));
+        assert!(!lists_directory("", &folder));
     }
 
     /// Verifies that waiting for a path that is already gone returns at once.

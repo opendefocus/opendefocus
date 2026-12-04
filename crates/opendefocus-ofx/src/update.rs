@@ -9,6 +9,7 @@ use std::time::Duration;
 
 mod bundle;
 mod install;
+mod loaded_library;
 mod notes;
 
 pub use install::{InstallError, Installed, can_install, install};
@@ -71,8 +72,14 @@ pub fn newer_release() -> Option<&'static Release> {
 }
 
 /// Records the path of the installed bundle, from `kOfxPluginPropFilePath` at Describe. Only the
-/// first path counts; the host reports the same one for every Describe.
+/// first path counts; the host reports the same one for every Describe. On Windows it also removes
+/// a library that a previous update moved aside, now that no host has it loaded.
 pub fn set_bundle_path(path: PathBuf) {
+    if cfg!(windows)
+        && let Some(bundle) = bundle::installed_bundle(&path)
+    {
+        loaded_library::remove_moved(bundle);
+    }
     // A later Describe reports the same path, so a second value is dropped on purpose.
     BUNDLE_PATH.set(path).ok();
 }
