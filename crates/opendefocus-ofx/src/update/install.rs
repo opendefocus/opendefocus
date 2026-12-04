@@ -4,11 +4,12 @@
 
 use std::fmt::Write as _;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
+use super::loaded_library::MovedLibrary;
 use super::{Release, agent, bundle, bundle_path};
 
 /// Address of release assets; `<version>/<asset>` is appended.
@@ -39,6 +40,16 @@ const ASSET_PLATFORM: Option<&str> = if cfg!(all(target_os = "windows", target_a
 /// Whether this platform installs through the release installer (Windows setup, macOS package)
 /// instead of replacing the bundle in place.
 const RUNS_INSTALLER: bool = cfg!(any(target_os = "windows", target_os = "macos"));
+/// Arguments of a silent per-user update with the Windows setup: no windows or prompts, no restart,
+/// and no attempt to close the host, whose loaded library was moved aside first.
+const SILENT_SETUP_ARGS: [&str; 6] = [
+    "/VERYSILENT",
+    "/SUPPRESSMSGBOXES",
+    "/NORESTART",
+    "/SP-",
+    "/CURRENTUSER",
+    "/NOCLOSEAPPLICATIONS",
+];
 
 /// Why an install failed.
 #[derive(Debug, thiserror::Error)]
@@ -63,6 +74,12 @@ pub enum InstallError {
     /// The release archive has no plugin bundle.
     #[error("the release archive has no OpenDefocus.ofx.bundle")]
     MissingBundle,
+    /// The silent installer reported a failure; the previous library was put back.
+    #[error("the installer failed: {reason}")]
+    InstallerFailed {
+        /// Its exit status or the error starting it.
+        reason: String,
+    },
     /// Writing, moving or starting a file failed, for example without write access.
     #[error("{path}: {source}")]
     Io {
@@ -168,9 +185,10 @@ fn verify(data: &[u8], checksum: &[u8]) -> Result<(), InstallError> {
     }
 }
 
-/// Writes the installer to the temporary directory and starts it: the Windows setup directly, the
-/// macOS package in Installer. Both ask for administrator rights themselves, and the Windows
-/// setup also to close the host, which keeps the plugin open.
+/// Writes the installer to the temporary directory and runs it. A Windows install the user can
+/// write to (per user) is updated silently, see [`silent_update`]. Otherwise the installer opens:
+/// the Windows setup directly, the macOS package in Installer. Both ask for administrator rights
+/// themselves, and the Windows setup also to close the host, which keeps the plugin open.
 ///
 /// # Errors
 ///
@@ -182,6 +200,14 @@ fn start_installer(asset: &str, data: &[u8]) -> Result<Installed, InstallError> 
         source,
     };
     std::fs::write(&path, data).map_err(io)?;
+    if cfg!(windows)
+        && let Some(bundle) = bundle_path().and_then(|path| bundle::installed_bundle(path))
+        && let Some(plugins) = bundle.parent()
+        // Moving the library fails without write access, as for an install for all users.
+        && let Ok(moved) = MovedLibrary::move_aside(bundle)
+    {
+        return silent_update(&path, plugins, moved);
+    }
     let mut command = if cfg!(target_os = "macos") {
         let mut open = std::process::Command::new("open");
         open.arg(&path);
@@ -191,6 +217,35 @@ fn start_installer(asset: &str, data: &[u8]) -> Result<Installed, InstallError> 
     };
     command.spawn().map_err(io)?;
     Ok(Installed::InstallerStarted)
+}
+
+/// Runs the Windows `setup` silently for the current user into `plugins`, after the loaded library
+/// was `moved` aside so the setup can write the new one. Puts the old library back when the setup
+/// fails.
+///
+/// # Errors
+///
+/// Returns [`InstallError::InstallerFailed`] when the setup fails, or [`InstallError::Io`] when
+/// the old library cannot be put back either.
+fn silent_update(
+    setup: &Path,
+    plugins: &Path,
+    moved: MovedLibrary,
+) -> Result<Installed, InstallError> {
+    let status = std::process::Command::new(setup)
+        .args(SILENT_SETUP_ARGS)
+        .arg(format!("/DIR={}", plugins.display()))
+        .status();
+    let reason = match status {
+        Ok(status) if status.success() => return Ok(Installed::Replaced),
+        Ok(status) => status.to_string(),
+        Err(error) => error.to_string(),
+    };
+    moved.restore().map_err(|source| InstallError::Io {
+        path: plugins.to_owned(),
+        source,
+    })?;
+    Err(InstallError::InstallerFailed { reason })
 }
 
 /// Tests for the checksum check.
