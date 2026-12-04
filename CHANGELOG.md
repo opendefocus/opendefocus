@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- *(pixel-aspect)* squeeze the bokeh by the pixel aspect again ([#130](https://github.com/opendefocus/opendefocus/pull/130))
+- *(aperture)* keep the proportions of non-square apertures ([#128](https://github.com/opendefocus/opendefocus/pull/128))
 - return an error when the system aborts the gather on the GPU ([#122](https://github.com/opendefocus/opendefocus/pull/122))
 - *(non-uniform)* test smaller far nodes with one eclipse ray ([#120](https://github.com/opendefocus/opendefocus/pull/120))
 - *(non-uniform)* keep continued highlights hidden behind eclipsing foregrounds ([#118](https://github.com/opendefocus/opendefocus/pull/118))
