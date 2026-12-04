@@ -416,6 +416,20 @@ fn non_uniform(position: vec2<u32>, distance: vec2<f32>, coc: f32) -> NonUniform
     return result;
 }
 
+// Share of the CoC diameter that an image aperture spans along each axis: a
+// non-square aperture keeps its proportions in the ellipse inside the disc, so
+// every search radius stays conservative. One for square apertures.
+fn aperture_extent() -> vec2<f32> {
+    if PLAIN_CIRCLE || (lens_flags() & GLOBAL_SIMPLE_DISC) != 0u { return vec2<f32>(1.0); }
+    return vec2<f32>(min(lens.filter_aspect_ratio, 1.0), min(lens.filter_aspect_ratio_normalizer, 1.0));
+}
+
+// Texels of the aperture per pixel of CoC diameter along its finer axis.
+fn aperture_texel_density() -> f32 {
+    let extent = aperture_extent();
+    return min(f32(lens.filter_resolution.x) / extent.x, f32(lens.filter_resolution.y) / extent.y);
+}
+
 fn aperture_sample(radius: f32, distance: vec2<f32>, footprint: f32) -> vec4<f32> {
     if PLAIN_CIRCLE || (lens_flags() & GLOBAL_SIMPLE_DISC) != 0u {
         var sample_distance = distance;
@@ -431,7 +445,7 @@ fn aperture_sample(radius: f32, distance: vec2<f32>, footprint: f32) -> vec4<f32
         return vec4<f32>(clamp((support_radius - length(sample_distance)) / max(footprint, 1.0) + 0.5, 0.0, 1.0));
     }
     let resolution = vec2<f32>(lens.filter_resolution);
-    let diameter = max(abs(radius) * 2.0, 1.0);
+    let diameter = max(abs(radius) * 2.0, 1.0) * aperture_extent();
     var coordinates = -distance * (resolution / diameter) + resolution * 0.5;
     if radius > 0.0 && (lens_flags() & GLOBAL_INVERSE_FOREGROUND) != 0u {
         coordinates -= vec2<f32>(1.0);
@@ -439,7 +453,7 @@ fn aperture_sample(radius: f32, distance: vec2<f32>, footprint: f32) -> vec4<f32
     let uv = coordinates / resolution;
     let normalized = (uv - vec2<f32>(0.5)) * 2.0;
     if dot(normalized, normalized) >= 1.0 { return vec4<f32>(0.0); }
-    let max_scale = max(diameter / resolution.x, diameter / resolution.y);
+    let max_scale = max(diameter.x / resolution.x, diameter.y / resolution.y);
     let lod = max(log2(1.0 / max_scale), 0.0);
     return textureSampleLevel(aperture, linear_sampler, uv, 0, lod);
 }
@@ -808,8 +822,9 @@ fn aperture_node_class_for(
     if !PLAIN_CIRCLE && (lens_flags() & (GLOBAL_USE_NON_UNIFORM | GLOBAL_AXIAL_ABERRATION)) == 0u {
         let radius = Interval(max(coc_min, 0.5), max(coc_max, 0.5));
         let diameter = Interval(max(radius.lo * 2.0, 1.0), max(radius.hi * 2.0, 1.0));
-        let ux = ratio_interval(source_x, diameter);
-        let uy = ratio_interval(source_y, diameter);
+        let extent = aperture_extent();
+        let ux = ratio_interval(source_x, scale_interval(diameter, extent.x));
+        let uy = ratio_interval(source_y, scale_interval(diameter, extent.y));
         var uv_min = vec2<f32>(0.5 - ux.hi, 0.5 - uy.hi);
         var uv_max = vec2<f32>(0.5 - ux.lo, 0.5 - uy.lo);
         if (lens_flags() & GLOBAL_INVERSE_FOREGROUND) != 0u && sign_value > 0.0 {
@@ -845,8 +860,9 @@ fn aperture_node_class_for(
         if radius.lo <= 0.0 { continue; }
 
         let diameter = Interval(max(radius.lo * 2.0, 1.0), max(radius.hi * 2.0, 1.0));
-        var ux = ratio_interval(source_x, diameter);
-        var uy = ratio_interval(source_y, diameter);
+        let extent = aperture_extent();
+        var ux = ratio_interval(source_x, scale_interval(diameter, extent.x));
+        var uy = ratio_interval(source_y, scale_interval(diameter, extent.y));
         var uv_min = vec2<f32>(0.5 - ux.hi, 0.5 - uy.hi);
         var uv_max = vec2<f32>(0.5 - ux.lo, 0.5 - uy.lo);
         if (lens_flags() & GLOBAL_INVERSE_FOREGROUND) != 0u && sign_value * scale > 0.0 {
@@ -860,8 +876,9 @@ fn aperture_node_class_for(
         uv_max += uv_padding;
         let min_resolution = f32(min(lens.filter_resolution.x, lens.filter_resolution.y));
         if min_resolution <= 0.0 { continue; }
-        let lod_min = max(log2(min_resolution / diameter.hi), 0.0);
-        let lod_max = max(log2(min_resolution / diameter.lo), 0.0);
+        let density = aperture_texel_density();
+        let lod_min = max(log2(density / diameter.hi), 0.0);
+        let lod_max = max(log2(density / diameter.lo), 0.0);
         let range = filter_range(uv_min, uv_max, lod_min, lod_max);
         if !range.valid { continue; }
         let minimum = component(range.min, channel);
@@ -1652,7 +1669,7 @@ fn image_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potentia
     let groups = image_groups(tile, near_tree, potential);
     let share = GROUP_TOLERANCE * PI * groups.mean_weight * select(1.0, potential_radius * potential_radius, potential);
     var shift = vec2<f32>(0.0);
-    if sign_value > 0.0 && (lens_flags() & GLOBAL_INVERSE_FOREGROUND) != 0u { shift = 2.0 / vec2<f32>(lens.filter_resolution); }
+    if sign_value > 0.0 && (lens_flags() & GLOBAL_INVERSE_FOREGROUND) != 0u { shift = 2.0 * aperture_extent() / vec2<f32>(lens.filter_resolution); }
     let count = tree_length();
     var reference = 0u;
     while reference < count {
@@ -3056,19 +3073,22 @@ struct FarSum {
 };
 
 // Far sources sampled with the area-distributed pattern of `count` offsets at
-// `offset_base`, scaled to the disc of `radius` around `destination`, without
-// the offsets inside `inner`, which a denser pass covers. Hidden sources are
-// weighted out with `occlusion`. Each sample stands for the disc area over
+// `offset_base`, scaled to the disc of `radius` around `destination` and
+// squeezed into the aperture footprint (`aperture_extent`), without the offsets
+// inside `inner`, which a denser pass covers. Hidden sources are weighted out
+// with `occlusion`. Each sample stands for the disc area over
 // `count`, so passes with different counts add up.
 fn sampled_far_disc(destination: vec2<u32>, count: u32, offset_base: u32, radius: f32, inner: f32, occlusion: FarOcclusion) -> FarSum {
     let center = vec2<f32>(destination) + vec2<f32>(0.5);
     let axis_count = select(1.0, select(8.0, 16.0, count >= 256u), count >= 64u);
     let sample_area = 1.0 / f32(max(count, 1u));
+    let extent = aperture_extent();
     var result = FarSum(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
     for (var i = 0u; i < count; i++) {
         let offset_index = offset_base + i * 2u;
-        let far_offset = vec2<f32>(sample_offsets[offset_index], sample_offsets[offset_index + 1u]) * radius;
-        if length(far_offset) < inner { continue; }
+        let pattern_offset = vec2<f32>(sample_offsets[offset_index], sample_offsets[offset_index + 1u]) * radius;
+        if length(pattern_offset) < inner { continue; }
+        let far_offset = pattern_offset * extent;
         let sample = sample_layer(center + far_offset, radius, count, false);
         if sample.valid > 0.0 && abs(sample.coc) > GATHER_MIN_COC {
             let weight = sampled_weight(destination, far_offset, sample.coc, radius, max(radius / axis_count, 1.0))
@@ -3125,6 +3145,7 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
     var occupied_area = vec4<f32>(0.0);
     var available_area = vec4<f32>(0.0);
     let axis_count = select(1.0, select(8.0, 16.0, count >= 256u), count >= 64u);
+    let extent = aperture_extent();
     let center_blur = center_blur_weight(center_near, center_far);
     var occlusion = far_unoccluded();
     let probe = far_probe_radius(center_far);
@@ -3138,7 +3159,7 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
         if near_radius > 0.5 {
             let pattern_radius = length(offset);
             let area_weight = 2.0 * pattern_radius * pattern_radius;
-            let near_offset = offset * (near_radius * pattern_radius);
+            let near_offset = offset * (near_radius * pattern_radius) * extent;
             let position = center + near_offset;
             let sample_radius = near_radius * pattern_radius * 1.41421356237;
             let footprint = sample_radius / axis_count;

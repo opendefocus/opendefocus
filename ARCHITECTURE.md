@@ -44,6 +44,12 @@ Focus reconstruction reads prepared pixels from the owning source cores across c
   output buffer at 64 MiB. Bokeh preview does not upload unused source/depth.
   Skip `atan2` at the exact lens center: Metal can return NaN for `(0, 0)`;
   the center angle is the configured angle, matching the aperture generator.
+- A non-square image aperture (generated bokeh with an aspect ratio, or a
+  custom image) of width over height `a` spans the ellipse with semi-axes
+  `min(a, 1) r` and `min(1 / a, 1) r` inside the disc of the CoC `r`
+  (`aperture_extent`), so search radii, tile radii and padding stay
+  conservative. Fast squeezes its sample pattern into that ellipse; without that,
+  many samples of a narrow aperture land outside it. Simple mode has no aspect.
 - GPU normalized UV samples put texel centers at `(n + 0.5) / resolution`.
   Any host-side reference sampler must use `uv * resolution - 0.5` for linear
   sampling.

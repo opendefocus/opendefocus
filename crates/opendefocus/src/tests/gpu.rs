@@ -32,18 +32,20 @@ fn leaf_oracle_value(
     channel: usize,
 ) -> f32 {
     let resolution = glam::Vec2::new(24.0, 12.0);
+    // The wide aperture spans the ellipse inside the disc: its full width and half its height.
+    let extent = glam::Vec2::new(1.0, 0.5);
     let mut weighted_color = 0.0;
     let mut weight_sum = 0.0;
     for (source_y, source_x) in (0..height).flat_map(|y| (0..width).map(move |x| (y, x))) {
         let radius = coc[[source_y, source_x]].abs();
-        let diameter = (radius * 2.0).max(1.0);
+        let diameter = (radius * 2.0).max(1.0) * extent;
         let distance = glam::Vec2::new(source_x as f32 - x as f32, source_y as f32 - y as f32);
         let coordinates = -distance * (resolution / diameter) + resolution * 0.5;
         let uv = coordinates / resolution;
         if ((uv - glam::Vec2::splat(0.5)) * 2.0).length_squared() >= 1.0 {
             continue;
         }
-        let max_scale = (glam::Vec2::splat(diameter) / resolution).max_element();
+        let max_scale = (diameter / resolution).max_element();
         let lod = (1.0 / max_scale).log2().max(0.0);
         let lower_mip = (lod.floor() as usize).min(mip_count - 1);
         let upper_mip = (lod.ceil() as usize).min(mip_count - 1);
