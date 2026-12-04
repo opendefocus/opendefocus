@@ -125,7 +125,7 @@ flowchart LR
 cargo add opendefocus
 ```
 
-```no_run
+```rust no_run
 use anyhow::Result;
 use image::{DynamicImage, Rgba32FImage};
 use image_ndarray::prelude::ImageArray;
