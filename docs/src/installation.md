@@ -5,15 +5,27 @@ Download the installer for your system from the [latest release](https://github.
 | System | Download | Installs to |
 | --- | --- | --- |
 | Linux | `OpenDefocus-OFX-<version>-linux-<arch>.tar.gz` | `/usr/OFX/Plugins` |
+| macOS | `OpenDefocus-OFX-<version>-macos-<arch>.pkg` | `/Library/OFX/Plugins` |
 | Windows | `OpenDefocus-OFX-<version>-windows-x86_64-setup.exe` | `%LOCALAPPDATA%\Programs\Common\OFX\Plugins` (your user, default) or `%CommonProgramFiles%\OFX\Plugins` (all users) |
 
-`<arch>` is `x86_64` or `aarch64` on Linux.
+`<arch>` is `x86_64` or `aarch64` on Linux, and `arm64` (Apple silicon) or `x86_64` (Intel) on macOS.
 
 **Linux:** extract the archive and run `./install.sh` (use `--prefix DIR` for another location). The folder also contains `uninstall.sh`.
 
-**Windows:** run the setup `.exe`. The installer is not signed yet, so Windows SmartScreen shows "Windows protected your PC". Click **More info**, then **Run anyway**. Choose **Install for me only** to install without administrator rights: the plugin goes into your user profile, and the installer adds that folder to your `OFX_PLUGIN_PATH` so hosts find it. Choose **Install for all users** to install into `%CommonProgramFiles%\OFX\Plugins`, which needs administrator rights; use that for a host that does not read `OFX_PLUGIN_PATH`. Uninstall it from **Settings > Apps**.
+**macOS:** open the `.pkg` and follow the installer. The package is not signed, so the first time macOS says it cannot verify the package. Click **Done**, open **System Settings > Privacy & Security**, click **Open Anyway** next to the message about the package and confirm. On macOS 14 and earlier, Control-click the package and choose **Open** instead. You can also install it from Terminal, which skips that step:
 
-Releases are published for Linux and Windows. On macOS, build the plugin from source with the [building guide](./developer/building.md).
+```sh
+sudo installer -pkg OpenDefocus-OFX-<version>-macos-<arch>.pkg -target /
+```
+
+To uninstall, remove the bundle and the package receipt:
+
+```sh
+sudo rm -rf /Library/OFX/Plugins/OpenDefocus.ofx.bundle
+sudo pkgutil --forget org.opendefocus.OpenDefocus.ofx
+```
+
+**Windows:** run the setup `.exe`. The installer is not signed yet, so Windows SmartScreen shows "Windows protected your PC". Click **More info**, then **Run anyway**. Choose **Install for me only** to install without administrator rights: the plugin goes into your user profile, and the installer adds that folder to your `OFX_PLUGIN_PATH` so hosts find it. Choose **Install for all users** to install into `%CommonProgramFiles%\OFX\Plugins`, which needs administrator rights; use that for a host that does not read `OFX_PLUGIN_PATH`. Uninstall it from **Settings > Apps**.
 
 Each download has a matching `.sha256` file to verify it.
 
