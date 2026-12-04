@@ -1,5 +1,10 @@
 //! Formats the pull request comment from the rendered workloads.
-use super::{compare::Difference, render::Render, sweep};
+use super::{
+    compare::Difference,
+    effects::{BaseEffect, EFFECTS},
+    render::Render,
+    sweep,
+};
 /// Width in pixels of each image in the comment table.
 const IMAGE_WIDTH: u32 = 220;
 
@@ -90,11 +95,62 @@ fn sweep_section(sweep: &sweep::Sweep, url: &str) -> String {
     intro + &body
 }
 
+/// Width in pixels of each image of the lens effects section.
+const EFFECT_WIDTH: u32 = 300;
+
+/// Formats the lens effects section: the head render of every effect, and the base render and
+/// difference where the base build rendered it. `base` is empty without a base build.
+fn effects_section(base: &[BaseEffect], url: &str) -> String {
+    let picture = |folder: &str, name: &str| {
+        format!("<img src=\"{url}/{folder}/{name}.png\" width=\"{EFFECT_WIDTH}\">")
+    };
+    let mut text = String::from(
+        "\n### Lens effects\n\nHDR highlights on a far plane behind blurred foreground shapes, Accurate \
+         quality, with each non-uniform effect.\n\n",
+    );
+    if base.is_empty() {
+        text.push_str("| Effect | Head |\n| --- | --- |\n");
+    } else {
+        text.push_str(
+            "| Effect | Pixels | Base | Head | Difference ×16 |\n| --- | --- | --- | --- | --- |\n",
+        );
+    }
+    for (name, label, _) in EFFECTS {
+        let head = picture("head", name);
+        let Some(result) = base.iter().find(|result| result.name == name) else {
+            if base.is_empty() {
+                let line = format!("| {label} | {head} |\n");
+                text.push_str(&line);
+            }
+            continue;
+        };
+        let line = match &result.difference {
+            None => format!("| {label} | not in base | – | {head} | – |\n"),
+            Some(difference) => {
+                let pixels = if difference.max_abs == 0.0 {
+                    "identical".to_owned()
+                } else {
+                    format!("max {:.2e}", difference.max_abs)
+                };
+                format!(
+                    "| {label} | {pixels} | {} | {head} | {} |\n",
+                    picture("base", name),
+                    picture("diff", name)
+                )
+            }
+        };
+        text.push_str(&line);
+    }
+    text
+}
+
 /// Builds the Markdown comment. Image paths are `head/<name>.png`, `base/<name>.png` and
-/// `diff/<name>.png` below `url`; the focal sweep animations are added when `sweep` is given and
-/// a link to the web viewer when `web_url` is.
+/// `diff/<name>.png` below `url`; the lens effects are added when `effects` is given (the base
+/// results, empty without a base build), the focal sweep animations when `sweep` is and a link
+/// to the web viewer when `web_url` is.
 pub fn comment(
     rows: &[Row],
+    effects: Option<&[BaseEffect]>,
     sweep: Option<&sweep::Sweep>,
     url: &str,
     web_url: Option<&str>,
@@ -115,6 +171,9 @@ pub fn comment(
     );
     for row in rows {
         text.push_str(&table_row(row, url));
+    }
+    if let Some(effects) = effects {
+        text.push_str(&effects_section(effects, url));
     }
     if let Some(sweep) = sweep {
         text.push_str(&sweep_section(sweep, url));
@@ -149,7 +208,7 @@ mod tests {
                 rms: 0.0,
             }),
         }];
-        let text = comment(&rows, None, "https://example.test/pr-1/", None);
+        let text = comment(&rows, None, None, "https://example.test/pr-1/", None);
         assert!(text.contains("100.0 → 110.0 ms (+10.0%)"));
         assert!(!text.contains("⚠️"));
         assert!(text.contains("identical"));
@@ -166,8 +225,32 @@ mod tests {
             base: None,
             difference: None,
         }];
-        let text = comment(&rows, None, "u", Some("https://web.test/"));
+        let text = comment(&rows, None, None, "u", Some("https://web.test/"));
         assert!(text.contains("12.3 ms"));
         assert!(text.contains("(https://web.test/)"));
+    }
+
+    /// Verifies that every effect gets a line, that an effect the base could not render is
+    /// marked, and that without a base only head images are shown.
+    #[test]
+    fn test_effects_section_lists_every_effect() {
+        let base: Vec<BaseEffect> = EFFECTS
+            .iter()
+            .map(|(name, _, _)| BaseEffect {
+                name,
+                difference: (*name != "effect_eclipsed_bokeh").then_some(Difference {
+                    max_abs: 0.0,
+                    rms: 0.0,
+                }),
+            })
+            .collect();
+        let text = effects_section(&base, "u");
+        assert_eq!(text.matches("identical").count(), EFFECTS.len() - 1);
+        assert!(text.contains(
+            "| Eclipsed bokeh | not in base | – | <img src=\"u/head/effect_eclipsed_bokeh.png\""
+        ));
+        let head_only = effects_section(&[], "u");
+        assert_eq!(head_only.matches("<img").count(), EFFECTS.len());
+        assert!(!head_only.contains("u/base/"));
     }
 }
