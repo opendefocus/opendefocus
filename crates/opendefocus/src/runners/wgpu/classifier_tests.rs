@@ -12,6 +12,7 @@ fn native_adaptive_shaders_validate() {
         ("classifier", crate::kernel::ADAPTIVE_CLASSIFIER_WGSL),
         ("prepare", crate::kernel::ADAPTIVE_PREPARE_WGSL),
         ("pyramid", crate::kernel::ADAPTIVE_PYRAMID_WGSL),
+        ("integral tree", crate::kernel::ADAPTIVE_INTEGRAL_TREE_WGSL),
         ("convolution", crate::kernel::ADAPTIVE_CONVOLUTION_WGSL),
         ("preview", crate::kernel::ADAPTIVE_PREVIEW_WGSL),
     ] {
@@ -37,6 +38,7 @@ fn native_adaptive_shaders_validate() {
     }
     assert_eq!(std::mem::size_of::<super::GatherParams>(), 64);
     assert_eq!(std::mem::size_of::<super::PreviewParams>(), 80);
+    assert_eq!(std::mem::size_of::<super::integral_trees::TreeParams>(), 32);
     assert_eq!(
         std::mem::size_of::<crate::convolve_settings::ConvolveSettings>(),
         160

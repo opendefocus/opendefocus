@@ -1,6 +1,7 @@
 //! Adaptive renderer types: prepared near and far layers, the source pyramid, CoC polarity and tile-class packing.
 //! The submodules hold the integral, search-radius, subpixel and preview stages.
-/// Deviation of the summed colour in the nodes of the integral trees.
+#[cfg(test)]
+/// Deviation of the summed colour in the nodes of the integral trees, the host reference of the GPU tree build.
 mod deviation;
 /// Integral-tree construction for the exact Accurate gather.
 mod integral;
@@ -16,10 +17,9 @@ mod subpixel;
 /// Tests for the adaptive stage helpers.
 mod tests;
 
-pub(crate) use integral::{
-    EMPTY_TOPOLOGY, build_gather_integral_nodes, build_gather_integral_nodes_with_deviations,
-    gather_integral_topology,
-};
+#[cfg(test)]
+pub(crate) use integral::build_gather_integral_nodes_with_deviations;
+pub(crate) use integral::{EMPTY_TOPOLOGY, build_gather_integral_nodes, gather_integral_topology};
 pub(crate) use near_map::{NEAR_MAP_LEVELS, NearMap, NearMapPart};
 pub use previews::classifier_overlay;
 pub use search_radii::{adaptive_far_search_radii, adaptive_near_search_radii};

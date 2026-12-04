@@ -254,6 +254,22 @@ impl WgpuRunner {
         Self::create_native_layer_pipeline(device, "pack_layers")
     }
 
+    /// Creates the integral tree pipeline (entry point `build_tree_level`).
+    pub(super) fn create_adaptive_integral_tree(device: &wgpu::Device) -> wgpu::ComputePipeline {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Native adaptive integral tree"),
+            source: wgpu::ShaderSource::Wgsl(crate::kernel::ADAPTIVE_INTEGRAL_TREE_WGSL.into()),
+        });
+        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("Adaptive integral tree level"),
+            layout: None,
+            module: &shader,
+            entry_point: Some("build_tree_level"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        })
+    }
+
     /// Creates a compute pipeline from the pyramid shader for the given entry point.
     fn create_native_layer_pipeline(device: &wgpu::Device, entry: &str) -> wgpu::ComputePipeline {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
