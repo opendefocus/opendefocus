@@ -203,7 +203,7 @@ fn installed_message(release: &Release, installed: Installed) -> String {
     match installed {
         Installed::Replaced => installed_text(release),
         Installed::InstallerStarted => format!(
-            "The OpenDefocus {} installer has started. Let it close the application when it asks, then start the application again.",
+            "The OpenDefocus {} installer has started. Follow it, letting it close the application if it asks, then start the application again.",
             release.version
         ),
     }

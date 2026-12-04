@@ -29,9 +29,16 @@ const ASSET_PLATFORM: Option<&str> = if cfg!(all(target_os = "windows", target_a
     Some("linux-x86_64.tar.gz")
 } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
     Some("linux-aarch64.tar.gz")
+} else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+    Some("macos-arm64.pkg")
+} else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+    Some("macos-x86_64.pkg")
 } else {
     None
 };
+/// Whether this platform installs through the release installer (Windows setup, macOS package)
+/// instead of replacing the bundle in place.
+const RUNS_INSTALLER: bool = cfg!(any(target_os = "windows", target_os = "macos"));
 
 /// Why an install failed.
 #[derive(Debug, thiserror::Error)]
@@ -80,7 +87,7 @@ pub enum Installed {
 /// the bundle is replaced in place, the host reported where it is.
 #[must_use]
 pub fn can_install() -> bool {
-    ASSET_PLATFORM.is_some() && (cfg!(windows) || bundle_path().is_some())
+    ASSET_PLATFORM.is_some() && (RUNS_INSTALLER || bundle_path().is_some())
 }
 
 /// Downloads, verifies and installs `release`.
@@ -97,7 +104,7 @@ pub fn install(release: &Release) -> Result<Installed, InstallError> {
     let data = download(&agent, &url, MAX_ASSET_BYTES)?;
     let checksum = download(&agent, &format!("{url}.sha256"), MAX_CHECKSUM_BYTES)?;
     verify(&data, &checksum)?;
-    if cfg!(windows) {
+    if RUNS_INSTALLER {
         start_installer(&asset, &data)
     } else {
         let installed = bundle_path().ok_or(InstallError::UnknownLocation)?;
@@ -161,8 +168,9 @@ fn verify(data: &[u8], checksum: &[u8]) -> Result<(), InstallError> {
     }
 }
 
-/// Writes the installer to the temporary directory and starts it. It asks for administrator
-/// rights and to close the host itself, since the host keeps the plugin open.
+/// Writes the installer to the temporary directory and starts it: the Windows setup directly, the
+/// macOS package in Installer. Both ask for administrator rights themselves, and the Windows
+/// setup also to close the host, which keeps the plugin open.
 ///
 /// # Errors
 ///
@@ -174,7 +182,14 @@ fn start_installer(asset: &str, data: &[u8]) -> Result<Installed, InstallError> 
         source,
     };
     std::fs::write(&path, data).map_err(io)?;
-    std::process::Command::new(&path).spawn().map_err(io)?;
+    let mut command = if cfg!(target_os = "macos") {
+        let mut open = std::process::Command::new("open");
+        open.arg(&path);
+        open
+    } else {
+        std::process::Command::new(&path)
+    };
+    command.spawn().map_err(io)?;
     Ok(Installed::InstallerStarted)
 }
 

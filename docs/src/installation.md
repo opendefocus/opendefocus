@@ -21,3 +21,9 @@ Each download has a matching `.sha256` file to verify it.
 > The plugin renders on the GPU (through WGPU). The machine needs a GPU, or on Linux a software Vulkan driver such as Mesa lavapipe.
 
 See [Natron and Resolve](./hosts.md) for using the plugin in a host. To build from source, including the CLI and viewer, see the [building guide](./developer/building.md).
+
+## Updating
+
+When a newer release is out, the node shows it on the **Defocus** page, with what is new and an **Install update** button. The button downloads the release for your system, checks its SHA-256 checksum and installs it. On Linux it replaces the bundle in place, which needs write access to the plugin folder. On Windows and macOS it opens the installer. Restart the host to load the new version.
+
+The plugin checks GitHub once, in the background, when the host loads it, and never in batch or render-farm mode. To turn the check off, for example on studio machines, set the environment variable `OPENDEFOCUS_NO_UPDATE_CHECK` to any value.
