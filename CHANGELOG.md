@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0](https://github.com/opendefocus/opendefocus/compare/v0.2.3...v0.3.0) - 2026-12-04
+
+### Added
+
+- *(non-uniform)* add eclipsed bokeh ([#109](https://github.com/opendefocus/opendefocus/pull/109))
+
+### Fixed
+
+- return an error when the system aborts the gather on the GPU ([#122](https://github.com/opendefocus/opendefocus/pull/122))
+- *(non-uniform)* test smaller far nodes with one eclipse ray ([#120](https://github.com/opendefocus/opendefocus/pull/120))
+- *(non-uniform)* keep continued highlights hidden behind eclipsing foregrounds ([#118](https://github.com/opendefocus/opendefocus/pull/118))
+
+### Other
+
+- highlight the README library example as Rust ([#124](https://github.com/opendefocus/opendefocus/pull/124))
+- make the README short and user focused ([#115](https://github.com/opendefocus/opendefocus/pull/115))
+- weigh nodes at disc edges in blocks ([#107](https://github.com/opendefocus/opendefocus/pull/107))
+- read 2x2 blocks in disc gathers with lens effects ([#105](https://github.com/opendefocus/opendefocus/pull/105))
+- aggregate image aperture nodes within an error bound ([#104](https://github.com/opendefocus/opendefocus/pull/104))
+
 ## [0.2.3](https://github.com/opendefocus/opendefocus/compare/v0.2.2...v0.2.3) - 2026-12-02
 
 ### Fixed
