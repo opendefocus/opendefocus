@@ -2684,13 +2684,18 @@ fn eclipsed_far_color(color: vec4<f32>, unhidden: vec4<f32>, visible: vec4<f32>,
     return mix(unhidden, color, trust);
 }
 
-// `eclipsed_far_color` of the gathered sums `premul` and `valid`, the part
-// `hidden` of that validity which any surface hides and the part `far` of its
-// alpha which the far surface hides alone, whose colour is `surface`.
-fn eclipsed_gather_color(color: vec4<f32>, premul: vec4<f32>, valid: vec4<f32>, hidden: vec4<f32>, far: f32, surface: vec4<f32>, front: f32) -> vec4<f32> {
+// `eclipsed_far_color` of the gathered sums `premul` and `valid`, of which the
+// sources that no surface hides sum to `remainder`, the part `hidden` of that
+// validity which any surface hides and the part `far` of its alpha which the
+// far surface hides alone, whose colour is `surface`. Where nearly every source
+// is hidden, the colour falls back to the gather without the eclipse rather
+// than to `surface`: behind a near surface the far surface is the continuation,
+// which carries highlights from beside the near surface as sharp streaks.
+fn eclipsed_gather_color(remainder: vec4<f32>, premul: vec4<f32>, valid: vec4<f32>, hidden: vec4<f32>, far: f32, surface: vec4<f32>, front: f32) -> vec4<f32> {
     let whole = premul / max(valid, vec4<f32>(1.0e-6));
     let open = 1.0 - far / max(valid.w, 1.0e-6);
     let unhidden = mix(surface, whole, smoothstep(FAR_HIDDEN_RESIDUE, FAR_HIDDEN_TRUSTED, open));
+    let color = far_visible_color(remainder, valid - hidden, hidden.w, unhidden);
     let visible = (valid - hidden) / max(valid * open, vec4<f32>(1.0e-6));
     return eclipsed_far_color(color, unhidden, visible, front);
 }
@@ -2815,7 +2820,7 @@ fn exact_pixel(position: vec2<u32>) -> vec4<f32> {
     var far_color_value = far_visible_color(far.premul - hidden.premul, far.valid - hidden.valid, hidden.valid.w, center_far.color);
     if ECLIPSED && hidden.valid.w > 0.0 {
         far_color_value = eclipsed_gather_color(
-            far_color_value, far.premul, far.valid, hidden.valid, hidden.presence.x, center_far.color, front_result.w,
+            far.premul - hidden.premul, far.premul, far.valid, hidden.valid, hidden.presence.x, center_far.color, front_result.w,
         );
     }
     var far_background = vec4<f32>(0.0);
@@ -3369,7 +3374,7 @@ fn adaptive_convolution_stream_high(@builtin(global_invocation_id) gid: vec3<u32
             // Channels of one lens hide nearly alike; the alpha validity stands for all of them.
             let hidden = vec4<f32>(hidden_valid);
             far_color_value = eclipsed_gather_color(
-                far_color_value, far_premul + hidden_premul, far_valid + hidden, hidden, output[base + 17u], center_far.color, front_result.w,
+                far_premul, far_premul + hidden_premul, far_valid + hidden, hidden, output[base + 17u], center_far.color, front_result.w,
             );
         }
         var far_background = vec4<f32>(0.0);

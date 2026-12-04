@@ -36,26 +36,56 @@ async fn render(
     eclipsed: bool,
     quality: Quality,
 ) -> Array3<f32> {
-    let (width, height) = SIZE;
-    let near = |x: usize| x >= edge;
     let far = |x: usize, y: usize| {
         let bright = x.abs_diff(HIGHLIGHT.0) <= 1 && y.abs_diff(HIGHLIGHT.1) <= 1;
         if bright { BRIGHT } else { [0.0, 0.0, 0.0, 1.0] }
     };
+    let scene = Scene {
+        near: &|x, _| x >= edge,
+        far: &far,
+        alpha,
+        near_coc: NEAR_COC,
+    };
+    render_scene(&scene, effect, eclipsed, quality).await
+}
+
+/// Layers of a test frame: where the foreground is, the far layer (in the image and continued behind the
+/// foreground), the opacity of the foreground and its `CoC`.
+struct Scene<'a> {
+    /// Whether the foreground covers a pixel.
+    near: &'a dyn Fn(usize, usize) -> bool,
+    /// Far layer colour of a pixel.
+    far: &'a dyn Fn(usize, usize) -> [f32; 4],
+    /// Opacity of the foreground.
+    alpha: f32,
+    /// Near `CoC` of the foreground.
+    near_coc: f32,
+}
+
+/// Renders `scene` with the lens effect `effect`.
+async fn render_scene(
+    scene: &Scene<'_>,
+    effect: usize,
+    eclipsed: bool,
+    quality: Quality,
+) -> Array3<f32> {
+    let (width, height) = SIZE;
+    let near = scene.near;
+    let far = scene.far;
     let prepared = uniform_layers(SIZE, |x, y| AdaptiveLayerPixel {
-        near_rgba: if near(x) {
-            [0.0, 0.0, 0.0, alpha]
+        near_rgba: if near(x, y) {
+            [0.0, 0.0, 0.0, scene.alpha]
         } else {
             [0.0; 4]
         },
         far_rgba: far(x, y),
-        near_coc: if near(x) { NEAR_COC } else { 0.0 },
+        near_coc: if near(x, y) { scene.near_coc } else { 0.0 },
         far_coc: -FAR_COC,
-        near_valid: if near(x) { 1.0 } else { 0.0 },
+        near_valid: if near(x, y) { 1.0 } else { 0.0 },
         far_valid: 1.0,
     });
     let source = Array3::from_shape_fn((height, width, 4), |(y, x, channel)| {
-        if near(x) {
+        if near(x, y) {
             [0.0, 0.0, 0.0, 1.0][channel]
         } else {
             far(x, y)[channel]
@@ -69,7 +99,8 @@ async fn render(
         Quality::Accurate => high(),
         Quality::Fast => AdaptiveSampleBudget::for_quality(Quality::Fast),
     };
-    let features = vec![feature(-FAR_COC, NEAR_COC, 2.0); width.div_ceil(16) * height.div_ceil(16)];
+    let features =
+        vec![feature(-FAR_COC, scene.near_coc, 2.0); width.div_ceil(16) * height.div_ceil(16)];
     runner()
         .await
         .gather_adaptive_frame_with_lens(
@@ -139,6 +170,51 @@ async fn hardware_eclipse_changes_nothing_without_foreground_and_stays_finite() 
             assert!(eclipsed.iter().all(|value| value.is_finite()));
             let plain = render(EDGE, 1.0, effect, false, quality).await;
             assert!(max_abs_diff(&eclipsed, &plain) > 0.1, "effect {effect}");
+        }
+    }
+}
+
+/// Rows of the horizontal bar of `hardware_continued_highlight_stays_hidden`.
+const BAR: std::ops::Range<usize> = 40..64;
+/// Column of the highlight above the bar.
+const STREAK: usize = 48;
+/// Column of the bar without a highlight above it.
+const PLAIN: usize = 80;
+/// Rows of the bar from which the lens sees the highlight neither above nor below the bar.
+const HIDDEN: std::ops::Range<usize> = 44..55;
+/// Largest amount by which the streak column may exceed the gather without the eclipse.
+const SPOT_TOLERANCE: f32 = 0.05;
+
+#[tokio::test]
+#[ignore = "requires an available hardware GPU"]
+/// Behind a foreground bar the far layer is a continuation, which copies a highlight just above the bar into a
+/// streak. Where the bar leaves almost nothing of the lens open the eclipse hides nearly every far source, and the
+/// streak must not show through as a bright spot.
+async fn hardware_continued_highlight_stays_hidden() {
+    let far = |x: usize, y: usize| {
+        let streak = x.abs_diff(STREAK) <= 1 && (37..52).contains(&y);
+        if streak {
+            BRIGHT
+        } else {
+            [0.01, 0.01, 0.01, 1.0]
+        }
+    };
+    for quality in [Quality::Accurate, Quality::Fast] {
+        let scene = Scene {
+            near: &|_, y| BAR.contains(&y),
+            far: &far,
+            alpha: 1.0,
+            near_coc: NEAR_COC,
+        };
+        let eclipsed = render_scene(&scene, usize::MAX, true, quality).await;
+        let plain = render_scene(&scene, usize::MAX, false, quality).await;
+        for y in HIDDEN {
+            let spot = eclipsed[[y, STREAK, 0]] - eclipsed[[y, PLAIN, 0]];
+            let reference = (plain[[y, STREAK, 0]] - plain[[y, PLAIN, 0]]).max(0.0);
+            assert!(
+                spot <= reference + SPOT_TOLERANCE,
+                "{quality:?} row {y}: spot {spot}, without eclipse {reference}"
+            );
         }
     }
 }
