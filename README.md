@@ -55,7 +55,7 @@ Every pixel gets a blur size (its circle of confusion) from the depth pass or th
 The blur itself is a gather: each output pixel adds up the light of every source pixel whose bokeh reaches it, weighted by the bokeh shape and the lens effects at that position. Accurate adds up every source pixel. To do that quickly it keeps the layers in trees of region sums, so a region that lies entirely inside a bokeh is added in one step and only its edges are read pixel by pixel. Fast samples at half resolution, draws bright highlights separately and restores the detail of in-focus pixels. Finally the near layer is laid over the far one.
 
 ```mermaid
-flowchart LR
+flowchart TD
     image[Image] --> coc
     depth[Depth pass or camera] --> coc[Blur size per pixel]
     coc --> layers[Near and far layers]
