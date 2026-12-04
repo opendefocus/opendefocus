@@ -11,3 +11,4 @@ pub mod params;
 pub mod plugin;
 pub mod render;
 pub mod suites;
+pub mod update;

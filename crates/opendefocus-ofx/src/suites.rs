@@ -5,10 +5,11 @@ use core::ptr;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::ofx_sys::{
-    NUKE_OFX_CAMERA_SUITE, NukeOfxCameraSuiteV1, OFX_IMAGE_EFFECT_SUITE, OFX_MEMORY_SUITE,
-    OFX_MESSAGE_ERROR, OFX_MESSAGE_SUITE, OFX_MULTI_THREAD_SUITE, OFX_PARAMETER_SUITE,
-    OFX_PROPERTY_SUITE, OFX_STAT_ERR_MISSING_HOST_FEATURE, OFX_STAT_ERR_VALUE, OFX_STAT_OK,
-    OfxHost, OfxImageEffectHandle, OfxImageEffectSuiteV1, OfxMemorySuiteV1, OfxMessageSuiteV1,
+    NUKE_OFX_CAMERA_SUITE, NukeOfxCameraSuiteV1, OFX_IMAGE_EFFECT_HOST_PROP_IS_BACKGROUND,
+    OFX_IMAGE_EFFECT_SUITE, OFX_MEMORY_SUITE, OFX_MESSAGE_ERROR, OFX_MESSAGE_SUITE,
+    OFX_MULTI_THREAD_SUITE, OFX_PARAMETER_SUITE, OFX_PROPERTY_SUITE,
+    OFX_STAT_ERR_MISSING_HOST_FEATURE, OFX_STAT_ERR_VALUE, OFX_STAT_OK, OfxHost,
+    OfxImageEffectHandle, OfxImageEffectSuiteV1, OfxMemorySuiteV1, OfxMessageSuiteV1,
     OfxMultiThreadSuiteV1, OfxParamHandle, OfxParameterSuiteV1, OfxPropertySetHandle,
     OfxPropertySuiteV1, OfxStatus, OfxTime,
 };
@@ -147,6 +148,22 @@ pub unsafe fn load_suites() -> Result<HostSuites> {
             camera: fetch_optional::<NukeOfxCameraSuiteV1>(host, NUKE_OFX_CAMERA_SUITE),
         })
     }
+}
+
+/// Returns whether the host runs without a user interface, as in batch mode or on a render farm
+/// (`kOfxImageEffectHostPropIsBackground`). A host that does not say counts as background.
+#[must_use]
+pub fn host_is_background(suites: &HostSuites) -> bool {
+    let host_ptr = lock(&HOST_HANDLE)
+        .map(|h| h.0 as *const OfxHost)
+        .unwrap_or(ptr::null());
+    // SAFETY: a non-null pointer was recorded by `set_host`, and the host keeps it valid while
+    // the plugin is loaded.
+    let Some(host) = (unsafe { host_ptr.as_ref() }) else {
+        return true;
+    };
+    Props::new(host.host, suites.property).get_int(OFX_IMAGE_EFFECT_HOST_PROP_IS_BACKGROUND, 0)
+        != Ok(0)
 }
 
 /// Asks the host for version 1 of a suite; a null result is an error.
@@ -397,13 +414,21 @@ pub fn param_get_string(param: OfxParamHandle, time: OfxTime) -> Result<String> 
 
 /// Reports an error message through the message suite, with `text` as the message body.
 ///
-/// Returns `kOfxStatErrMissingHostFeature` if the host does not provide the message suite.
+/// # Errors
+///
+/// See [`post_message`].
+pub fn message_error(effect: OfxImageEffectHandle, text: &CStr) -> Result<()> {
+    post_message(effect, OFX_MESSAGE_ERROR, text)
+}
+
+/// Shows a message of `kind` (`kOfxMessageError`, `kOfxMessageMessage`, ...) through the message
+/// suite, with `text` as the message body.
 ///
 /// # Errors
 ///
-/// Returns [`OfxError`] if the suites were not stored at Load, the message suite is missing, or
-/// the host returns a non-OK status.
-pub fn message_error(effect: OfxImageEffectHandle, text: &CStr) -> Result<()> {
+/// Returns [`OfxError`] if the suites were not stored at Load, the message suite is missing
+/// (`kOfxStatErrMissingHostFeature`), or the host returns a non-OK status.
+pub fn post_message(effect: OfxImageEffectHandle, kind: &CStr, text: &CStr) -> Result<()> {
     let suites = stored_suites()?;
     let message = suites
         .message
@@ -414,7 +439,7 @@ pub fn message_error(effect: OfxImageEffectHandle, text: &CStr) -> Result<()> {
     check(unsafe {
         (message.message)(
             effect.cast(),
-            OFX_MESSAGE_ERROR.as_ptr(),
+            kind.as_ptr(),
             MESSAGE_ID.as_ptr(),
             MESSAGE_FORMAT.as_ptr(),
             text.as_ptr(),

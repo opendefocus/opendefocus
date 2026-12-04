@@ -6,6 +6,10 @@ use core::ffi::CStr;
 pub const OFX_PROP_LABEL: &CStr = c"OfxPropLabel";
 /// kOfxPropType (ofxCore.h:748)
 pub const OFX_PROP_TYPE: &CStr = c"OfxPropType";
+/// kOfxPropName (ofxCore.h:758)
+pub const OFX_PROP_NAME: &CStr = c"OfxPropName";
+/// kOfxPluginPropFilePath (ofxCore.h:722)
+pub const OFX_PLUGIN_PROP_FILE_PATH: &CStr = c"OfxPluginPropFilePath";
 /// kOfxTypeParameter (ofxParam.h:18)
 pub const OFX_TYPE_PARAMETER: &CStr = c"OfxTypeParameter";
 /// kOfxPropPluginDescription (ofxCore.h:794)
@@ -126,6 +130,16 @@ pub const OFX_PARAM_PROP_PAGE_CHILD: &CStr = c"OfxParamPropPageChild";
 pub const OFX_PARAM_PROP_SECRET: &CStr = c"OfxParamPropSecret";
 /// kOfxParamPropEnabled (ofxParam.h:714)
 pub const OFX_PARAM_PROP_ENABLED: &CStr = c"OfxParamPropEnabled";
+/// kOfxParamPropPersistant (ofxParam.h:325)
+pub const OFX_PARAM_PROP_PERSISTANT: &CStr = c"OfxParamPropPersistant";
+/// kOfxParamPropEvaluateOnChange (ofxParam.h:334)
+pub const OFX_PARAM_PROP_EVALUATE_ON_CHANGE: &CStr = c"OfxParamPropEvaluateOnChange";
+/// kOfxParamPropStringMode (ofxParam.h:927)
+pub const OFX_PARAM_PROP_STRING_MODE: &CStr = c"OfxParamPropStringMode";
+/// kOfxParamStringIsLabel (ofxParam.h:956)
+pub const OFX_PARAM_STRING_IS_LABEL: &CStr = c"OfxParamStringIsLabel";
+/// kOfxImageEffectHostPropIsBackground (ofxImageEffect.h:757)
+pub const OFX_IMAGE_EFFECT_HOST_PROP_IS_BACKGROUND: &CStr = c"OfxImageEffectHostPropIsBackground";
 
 /// kOfxParamTypeInteger (ofxParam.h:42)
 pub const OFX_PARAM_TYPE_INTEGER: &CStr = c"OfxParamTypeInteger";
@@ -135,6 +149,10 @@ pub const OFX_PARAM_TYPE_DOUBLE: &CStr = c"OfxParamTypeDouble";
 pub const OFX_PARAM_TYPE_BOOLEAN: &CStr = c"OfxParamTypeBoolean";
 /// kOfxParamTypeChoice (ofxParam.h:48)
 pub const OFX_PARAM_TYPE_CHOICE: &CStr = c"OfxParamTypeChoice";
+/// kOfxParamTypeString (ofxParam.h:64)
+pub const OFX_PARAM_TYPE_STRING: &CStr = c"OfxParamTypeString";
+/// kOfxParamTypePushButton (ofxParam.h:74)
+pub const OFX_PARAM_TYPE_PUSH_BUTTON: &CStr = c"OfxParamTypePushButton";
 /// kOfxParamTypeGroup (ofxParam.h:70)
 pub const OFX_PARAM_TYPE_GROUP: &CStr = c"OfxParamTypeGroup";
 /// kOfxParamTypePage (ofxParam.h:72)
@@ -142,3 +160,5 @@ pub const OFX_PARAM_TYPE_PAGE: &CStr = c"OfxParamTypePage";
 
 /// kOfxMessageError (ofxMessage.h:28)
 pub const OFX_MESSAGE_ERROR: &CStr = c"OfxMessageError";
+/// kOfxMessageMessage (ofxMessage.h:40)
+pub const OFX_MESSAGE_MESSAGE: &CStr = c"OfxMessageMessage";
