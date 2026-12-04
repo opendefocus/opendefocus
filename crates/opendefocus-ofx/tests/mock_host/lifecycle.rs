@@ -31,8 +31,14 @@ fn assert_plugin_descriptor() {
     // Plugin descriptor fields.
     let plugin = plugin();
     assert_eq!(plugin.apiVersion, 1);
-    assert_eq!(plugin.pluginVersionMajor, 0);
-    assert_eq!(plugin.pluginVersionMinor, 2);
+    assert_eq!(
+        plugin.pluginVersionMajor.to_string(),
+        env!("CARGO_PKG_VERSION_MAJOR")
+    );
+    assert_eq!(
+        plugin.pluginVersionMinor.to_string(),
+        env!("CARGO_PKG_VERSION_MINOR")
+    );
     // SAFETY: the descriptor strings are static C literals.
     unsafe {
         assert_eq!(
