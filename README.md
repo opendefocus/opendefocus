@@ -95,7 +95,7 @@ No real lens is perfect, and these imperfections make a render feel photographed
 
 ## Install
 
-Download the installer for Linux or Windows from the [download page](https://opendefocus.github.io/opendefocus/download.html) and restart your host. On macOS, build the plugin from source (see [Build](#build)). The plugin needs a GPU. The [Natron and Resolve guide](https://opendefocus.github.io/opendefocus/hosts.html) shows where to find it and how to connect a depth pass, and the [quickstart](https://opendefocus.github.io/opendefocus/quickstart/index.html) explains the options.
+Download the installer for Linux, macOS or Windows from the [download page](https://opendefocus.github.io/opendefocus/download.html) and restart your host. The plugin needs a GPU. The [Natron and Resolve guide](https://opendefocus.github.io/opendefocus/hosts.html) shows where to find it and how to connect a depth pass, and the [quickstart](https://opendefocus.github.io/opendefocus/quickstart/index.html) explains the options.
 
 ## How it works
 
