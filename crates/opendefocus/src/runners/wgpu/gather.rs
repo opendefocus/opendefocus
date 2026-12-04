@@ -236,9 +236,7 @@ impl WgpuRunner {
         )?;
         let topology =
             self.integral_topology(width, height, use_integrals, geometry.max_storage)?;
-        let plain_circle = aperture.is_none()
-            && !GlobalFlags::from_bits_retain(lens.map_or(0, |lens| lens.flags))
-                .intersects(GlobalFlags::USE_NON_UNIFORM | GlobalFlags::AXIAL_ABERRATION_ENABLE);
+        let plain_circle = is_plain_circle(lens, aperture.is_some());
         let use_fused_capped_circle = use_integrals
             && plain_circle
             && fused_capped_circle
@@ -466,6 +464,17 @@ impl WgpuRunner {
             mapped_at_creation: false,
         }))
     }
+}
+
+/// Returns whether a gather with `lens` is a plain round disc, which selects the plain-circle pipelines: no aperture
+/// image (`has_aperture`), square pixels, and no non-uniform effect or axial aberration.
+fn is_plain_circle(lens: Option<&ConvolveSettings>, has_aperture: bool) -> bool {
+    !has_aperture
+        && lens.is_none_or(|lens| {
+            crate::convolve_settings::is_square_pixel_aspect(lens.pixel_aspect)
+                && !GlobalFlags::from_bits_retain(lens.flags)
+                    .intersects(GlobalFlags::USE_NON_UNIFORM | GlobalFlags::AXIAL_ABERRATION_ENABLE)
+        })
 }
 
 /// Lens, aperture and specialization choice of one gather.

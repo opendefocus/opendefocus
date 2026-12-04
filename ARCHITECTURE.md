@@ -50,6 +50,13 @@ Focus reconstruction reads prepared pixels from the owning source cores across c
   (`aperture_extent`), so search radii, tile radii and padding stay
   conservative. Fast squeezes its sample pattern into that ellipse; without that,
   many samples of a narrow aperture land outside it. Simple mode has no aspect.
+- The CoC is scaled by the pixel aspect `p` on the host, and the gather squeezes
+  the bokeh back along the wide pixel axis (`pixel_aspect_scale`: x by `p` when
+  `p > 1`, y by `1 / p` when `p < 1`), so it looks round on a display with that
+  pixel aspect. The squeeze combines with the aperture ellipse and stays inside
+  the disc of the CoC. The plain-circle pipelines, disc-edge blocks and image
+  grouping assume round support and run at a pixel aspect of one only; the Fast
+  highlight scatter draws the squeezed ellipse.
 - GPU normalized UV samples put texel centers at `(n + 0.5) / resolution`.
   Any host-side reference sampler must use `uv * resolution - 0.5` for linear
   sampling.

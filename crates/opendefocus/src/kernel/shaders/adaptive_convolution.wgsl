@@ -326,15 +326,25 @@ fn signed_pow(value: f32, exponent: f32) -> f32 {
     return sign(value) * pow(abs(value), exponent);
 }
 
+// Scale from pixel offsets to the round lens space of the bokeh. The CoC is
+// scaled by the pixel aspect on the host, and the bokeh squeezed back along
+// the wide axis, so it looks round at that pixel aspect. The footprint stays
+// inside the disc of the CoC, which keeps every search radius conservative.
+// Plain circles have a pixel aspect of one: the host does not select them
+// otherwise.
+fn pixel_aspect_scale() -> vec2<f32> {
+    if PLAIN_CIRCLE { return vec2<f32>(1.0); }
+    return vec2<f32>(
+        select(1.0, lens.pixel_aspect, lens.pixel_aspect > 1.0),
+        select(1.0, lens.pixel_aspect_normalizer, lens.pixel_aspect < 1.0),
+    );
+}
+
 fn non_uniform(position: vec2<u32>, distance: vec2<f32>, coc: f32) -> NonUniformValue {
     var result = NonUniformValue(1.0, vec2<f32>(0.0));
     if PLAIN_CIRCLE || (lens_flags() & GLOBAL_USE_NON_UNIFORM) == 0u { return result; }
     let flags = non_uniform_flags();
-    let aspect_scale = vec2<f32>(
-        select(1.0, lens.pixel_aspect, lens.pixel_aspect > 1.0),
-        select(1.0, lens.pixel_aspect_normalizer, lens.pixel_aspect < 1.0),
-    );
-    let corrected_distance = distance * aspect_scale;
+    let corrected_distance = distance * pixel_aspect_scale();
     let normalizer = vec2<f32>(
         select(lens.center.x, f32(lens.resolution.x) * 0.5, lens.center.x == 0.0),
         select(lens.center.y, f32(lens.resolution.y) * 0.5, lens.center.y == 0.0),
@@ -427,12 +437,19 @@ fn aperture_extent() -> vec2<f32> {
 // Texels of the aperture per pixel of CoC diameter along its finer axis.
 fn aperture_texel_density() -> f32 {
     let extent = aperture_extent();
-    return min(f32(lens.filter_resolution.x) / extent.x, f32(lens.filter_resolution.y) / extent.y);
+    let scale = pixel_aspect_scale();
+    return min(f32(lens.filter_resolution.x) * scale.x / extent.x, f32(lens.filter_resolution.y) * scale.y / extent.y);
+}
+
+// Share of the disc of the CoC that the bokeh spans along each pixel axis: the
+// aperture extent squeezed by the pixel aspect. Fast squeezes its samples into it.
+fn footprint_extent() -> vec2<f32> {
+    return aperture_extent() / pixel_aspect_scale();
 }
 
 fn aperture_sample(radius: f32, distance: vec2<f32>, footprint: f32) -> vec4<f32> {
     if PLAIN_CIRCLE || (lens_flags() & GLOBAL_SIMPLE_DISC) != 0u {
-        var sample_distance = distance;
+        var sample_distance = distance * pixel_aspect_scale();
         let lens_disk = (lens_flags() & (GLOBAL_USE_NON_UNIFORM | GLOBAL_AXIAL_ABERRATION)) != 0u;
         let support_radius = max(abs(radius), 0.5);
         if radius > 0.0 && (lens_flags() & GLOBAL_INVERSE_FOREGROUND) != 0u &&
@@ -446,14 +463,15 @@ fn aperture_sample(radius: f32, distance: vec2<f32>, footprint: f32) -> vec4<f32
     }
     let resolution = vec2<f32>(lens.filter_resolution);
     let diameter = max(abs(radius) * 2.0, 1.0) * aperture_extent();
-    var coordinates = -distance * (resolution / diameter) + resolution * 0.5;
+    let scale = pixel_aspect_scale();
+    var coordinates = -(distance * scale) * (resolution / diameter) + resolution * 0.5;
     if radius > 0.0 && (lens_flags() & GLOBAL_INVERSE_FOREGROUND) != 0u {
         coordinates -= vec2<f32>(1.0);
     }
     let uv = coordinates / resolution;
     let normalized = (uv - vec2<f32>(0.5)) * 2.0;
     if dot(normalized, normalized) >= 1.0 { return vec4<f32>(0.0); }
-    let max_scale = max(diameter.x / resolution.x, diameter.y / resolution.y);
+    let max_scale = max(diameter.x / (resolution.x * scale.x), diameter.y / (resolution.y * scale.y));
     let lod = max(log2(1.0 / max_scale), 0.0);
     return textureSampleLevel(aperture, linear_sampler, uv, 0, lod);
 }
@@ -620,8 +638,7 @@ fn lens_bounds(bounds: vec4<u32>, destination: vec2<u32>, radius_min: f32, radiu
     let raw = widen_box(vec4<f32>(vec2<f32>(bounds.xy) - vec2<f32>(destination), vec2<f32>(bounds.zw - vec2<u32>(1u)) - vec2<f32>(destination)));
     var result = LensBounds(raw, 1u);
     let flags = non_uniform_flags();
-    let aspect = vec2<f32>(select(1.0, lens.pixel_aspect, lens.pixel_aspect > 1.0), select(1.0, lens.pixel_aspect_normalizer, lens.pixel_aspect < 1.0));
-    let corrected = scale_box(raw, aspect);
+    let corrected = scale_box(raw, pixel_aspect_scale());
     let normalizer = vec2<f32>(select(lens.center.x, f32(lens.resolution.x) * 0.5, lens.center.x == 0.0), select(lens.center.y, f32(lens.resolution.y) * 0.5, lens.center.y == 0.0));
     if any(normalizer == vec2<f32>(0.0)) || radius_min <= 0.0 {
         return LensBounds(vec4<f32>(-3.402823e38, -3.402823e38, 3.402823e38, 3.402823e38), 2u);
@@ -778,6 +795,11 @@ fn aperture_node_class_for(
         source_y = Interval(bounded.distance.y, bounded.distance.w);
         opacity = bounded.opacity;
         if opacity == 0u { return NodeClass(CHANNEL_MASK, 0u, vec4<f32>(0.0)); }
+    }
+    if !PLAIN_CIRCLE {
+        let scale = pixel_aspect_scale();
+        source_x = scale_interval(source_x, scale.x);
+        source_y = scale_interval(source_y, scale.y);
     }
     if PLAIN_CIRCLE || (lens_flags() & (GLOBAL_SIMPLE_DISC | GLOBAL_AXIAL_ABERRATION)) == GLOBAL_SIMPLE_DISC {
         let radius = vec2<f32>(max(coc_min, 0.5), max(coc_max, 0.5));
@@ -1043,8 +1065,9 @@ fn quad_lens(quad: LeafQuad, coc: vec4<f32>, sign_value: f32, destination: vec2<
 // disc with the aperture phase `shift` per pixel of radius.
 fn quad_weights(block: QuadLens, radius: vec4<f32>, shift: vec2<f32>) -> vec4<f32> {
     let support = max(radius, vec4<f32>(0.5));
-    let x = block.x + shift.x * support;
-    let y = block.y + shift.y * support;
+    let scale = pixel_aspect_scale();
+    let x = block.x * scale.x + shift.x * support;
+    let y = block.y * scale.y + shift.y * support;
     let kernel = clamp(support - sqrt(x * x + y * y) + 0.5, vec4<f32>(0.0), vec4<f32>(1.0));
     return kernel * block.opacity / (support * support);
 }
@@ -1171,7 +1194,7 @@ fn node_side(node: IntegralNode) -> f32 { return f32(node.bounds.z - node.bounds
 // trees carry deviations. Barndoors stay exact: along a straight edge all blocks
 // are off in the same direction.
 fn is_edge_square(node: IntegralNode, coc: f32, sign_value: f32) -> bool {
-    if STREAMED || arrayLength(&near_nodes) <= tree_length() { return false; }
+    if STREAMED || arrayLength(&near_nodes) <= tree_length() || any(pixel_aspect_scale() != vec2<f32>(1.0)) { return false; }
     var smallest = coc;
     if !PLAIN_CIRCLE {
         if (lens_flags() & GLOBAL_SIMPLE_DISC) == 0u { return false; }
@@ -1581,7 +1604,7 @@ fn image_reference(position: vec2<u32>, near_tree: bool) -> f32 {
 
 fn image_groups(tile: vec2<u32>, near_tree: bool, potential: bool) -> ImageGroups {
     var groups = ImageGroups(false, 0.0, 0.0, 1.0);
-    if textureNumLayers(aperture) <= 2u * GROUP_LEVELS || lens.filter_resolution.x != lens.filter_resolution.y { return groups; }
+    if textureNumLayers(aperture) <= 2u * GROUP_LEVELS || lens.filter_resolution.x != lens.filter_resolution.y || any(pixel_aspect_scale() != vec2<f32>(1.0)) { return groups; }
     let last_level = textureNumLevels(aperture) - 1u;
     let mean = textureLoad(aperture, vec2<i32>(0), 0, i32(last_level));
     groups.mean_weight = max(max(mean.x, mean.y), max(mean.z, mean.w)) * 4.0 / PI;
@@ -1669,7 +1692,7 @@ fn image_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potentia
     let groups = image_groups(tile, near_tree, potential);
     let share = GROUP_TOLERANCE * PI * groups.mean_weight * select(1.0, potential_radius * potential_radius, potential);
     var shift = vec2<f32>(0.0);
-    if sign_value > 0.0 && (lens_flags() & GLOBAL_INVERSE_FOREGROUND) != 0u { shift = 2.0 * aperture_extent() / vec2<f32>(lens.filter_resolution); }
+    if sign_value > 0.0 && (lens_flags() & GLOBAL_INVERSE_FOREGROUND) != 0u { shift = 2.0 * aperture_extent() / (vec2<f32>(lens.filter_resolution) * pixel_aspect_scale()); }
     let count = tree_length();
     var reference = 0u;
     while reference < count {
@@ -3041,7 +3064,7 @@ fn sampled_weight(destination: vec2<u32>, distance: vec2<f32>, coc: f32, search_
     let lens_active = (lens_flags() & (GLOBAL_USE_NON_UNIFORM | GLOBAL_AXIAL_ABERRATION)) != 0u;
     if !lens_active && (lens_flags() & GLOBAL_SIMPLE_DISC) != 0u {
         let radius = abs(coc);
-        let shifted = distance + select(vec2<f32>(0.0), settings.radius.zw * radius, coc > 0.0);
+        let shifted = distance * pixel_aspect_scale() + select(vec2<f32>(0.0), settings.radius.zw * radius, coc > 0.0);
         let coverage = clamp((radius - length(shifted)) / footprint + 0.5, 0.0, 1.0);
         return vec4<f32>(search_radius * search_radius / max(radius * radius, 0.25) * coverage);
     }
@@ -3074,7 +3097,7 @@ struct FarSum {
 
 // Far sources sampled with the area-distributed pattern of `count` offsets at
 // `offset_base`, scaled to the disc of `radius` around `destination` and
-// squeezed into the aperture footprint (`aperture_extent`), without the offsets
+// squeezed into the bokeh footprint (`footprint_extent`), without the offsets
 // inside `inner`, which a denser pass covers. Hidden sources are weighted out
 // with `occlusion`. Each sample stands for the disc area over
 // `count`, so passes with different counts add up.
@@ -3082,7 +3105,7 @@ fn sampled_far_disc(destination: vec2<u32>, count: u32, offset_base: u32, radius
     let center = vec2<f32>(destination) + vec2<f32>(0.5);
     let axis_count = select(1.0, select(8.0, 16.0, count >= 256u), count >= 64u);
     let sample_area = 1.0 / f32(max(count, 1u));
-    let extent = aperture_extent();
+    let extent = footprint_extent();
     var result = FarSum(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
     for (var i = 0u; i < count; i++) {
         let offset_index = offset_base + i * 2u;
@@ -3145,7 +3168,7 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
     var occupied_area = vec4<f32>(0.0);
     var available_area = vec4<f32>(0.0);
     let axis_count = select(1.0, select(8.0, 16.0, count >= 256u), count >= 64u);
-    let extent = aperture_extent();
+    let extent = footprint_extent();
     let center_blur = center_blur_weight(center_near, center_far);
     var occlusion = far_unoccluded();
     let probe = far_probe_radius(center_far);
