@@ -1,7 +1,7 @@
 //! `OpenFX` entry points: the exported plugin symbols, and the dispatch of host actions (Load,
 //! Describe, Render and the rest) to the plugin's handlers.
 
-use core::ffi::{CStr, c_char, c_int, c_void};
+use core::ffi::{CStr, c_char, c_int, c_uint, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::ofx_sys::{
@@ -64,11 +64,30 @@ static PLUGIN: SyncPlugin = SyncPlugin(OfxPlugin {
     pluginApi: OFX_IMAGE_EFFECT_PLUGIN_API.as_ptr(),
     apiVersion: OFX_IMAGE_EFFECT_PLUGIN_API_VERSION,
     pluginIdentifier: PLUGIN_IDENTIFIER.as_ptr(),
-    pluginVersionMajor: 0,
-    pluginVersionMinor: 2,
+    pluginVersionMajor: parse_version_part(env!("CARGO_PKG_VERSION_MAJOR")),
+    pluginVersionMinor: parse_version_part(env!("CARGO_PKG_VERSION_MINOR")),
     setHost: set_host,
     mainEntry: main_entry,
 });
+
+/// Parses one decimal part of the crate version at compile time, so the descriptor reports the
+/// released version.
+///
+/// # Panics
+///
+/// Panics, failing the build, if `part` is not a decimal number.
+const fn parse_version_part(part: &str) -> c_uint {
+    let bytes = part.as_bytes();
+    assert!(!bytes.is_empty(), "empty version part");
+    let mut value: c_uint = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        assert!(bytes[i].is_ascii_digit(), "version part is not a number");
+        value = value * 10 + (bytes[i] - b'0') as c_uint;
+        i += 1;
+    }
+    value
+}
 
 /// Returns the number of plugins in this binary.
 #[allow(
@@ -433,7 +452,8 @@ mod tests {
     use crate::ofx_sys::{OFX_STAT_ERR_MISSING_HOST_FEATURE, OFX_STAT_REPLY_DEFAULT};
     use core::ptr::NonNull;
 
-    /// Checks that the binary exports exactly one plugin with the expected identifier and API version.
+    /// Checks that the binary exports exactly one plugin with the expected identifier, API version and
+    /// crate version.
     #[test]
     fn exports_one_plugin_with_identifier() {
         assert_eq!(OfxGetNumberOfPlugins(), 1);
@@ -444,6 +464,14 @@ mod tests {
         // descriptor, so it is valid for reads for the rest of the program.
         let identifier = unsafe { CStr::from_ptr(plugin.pluginIdentifier) };
         assert_eq!(identifier, c"org.opendefocus.OpenDefocus");
+        assert_eq!(
+            plugin.pluginVersionMajor.to_string(),
+            env!("CARGO_PKG_VERSION_MAJOR")
+        );
+        assert_eq!(
+            plugin.pluginVersionMinor.to_string(),
+            env!("CARGO_PKG_VERSION_MINOR")
+        );
         assert!(OfxGetPlugin(1).is_null());
     }
 

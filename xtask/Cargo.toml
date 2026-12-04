@@ -17,14 +17,12 @@ tokio = { version = "1.53.2", features = ["macros", "rt-multi-thread", "fs", "io
 serde_json = "1.0.151"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "system-proxy", "json", "stream"] }
 url = "2.5.8"
-indicatif = { version = "0.18.6", default-features = false, features = ["unicode-width"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 async-compression = { version = "0.4.50", default-features = false, features = [
     "tokio",
     "gzip",
 ] }
 astral-tokio-tar = { version = "0.7.0", default-features = false }
-zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs", "bzip2"] }
 html-to-markdown-rs = { version = "3.17.2", default-features = false }
 naga = { version = "30.0.1", features = ["wgsl-in", "spv-out"] }
 toml = { version = "1.1.7", default-features = false, features = ["std", "parse", "serde"] }
@@ -33,8 +31,6 @@ exr = { version = "1.74", default-features = false }
 libloading = "0.9"
 png = "0.18"
 sha2 = "0.11.0"
-async-walkdir = "2.2.0"
-find-msvc-tools = "0.1.14"
 serde = { version = "1.0.229", features = ["derive"] }
 chrono = { version = "0.4.45", default-features = false, features = ["std", "serde"] }
 tempfile = { version = "3", default-features = false }
