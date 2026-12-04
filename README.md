@@ -75,6 +75,17 @@ No real lens is perfect, and these imperfections make a render feel photographed
   </tr>
 </table>
 
+<table>
+  <tr>
+    <td width="50%"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/eclipsed_bokeh_off.jpg" alt="Eclipsed bokeh off"></td>
+    <td width="50%"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/eclipsed_bokeh_on.jpg" alt="Eclipsed bokeh on"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>A railing in front of city lights</sub></td>
+    <td align="center"><sub>The same with eclipsed bokeh: the railing cuts into the bokeh</sub></td>
+  </tr>
+</table>
+
 * [Catseye](https://opendefocus.github.io/opendefocus/detailed/non_uniform/catseye.html): bokeh becomes cat-eye shaped towards the edges of the frame.
 * [Barndoors](https://opendefocus.github.io/opendefocus/detailed/non_uniform/barndoors.html): bokeh is cut off straight, as by the doors of a matte box.
 * [Astigmatism](https://opendefocus.github.io/opendefocus/detailed/non_uniform/astigmatism.html): bokeh stretches more towards the edges of the frame.

@@ -3,6 +3,15 @@ The **Eclipsed Bokeh** parameter (Non-Uniform tab) lets blurred foreground objec
 
 ---
 
+## Example image of effect
+City lights behind a blurred railing. Without eclipsed bokeh the railing only darkens the bokeh behind it. With it, the railing cuts into the bokeh: where a rail or post passes in front of a light, its bokeh becomes a half moon, and lights just above or below a rail show on both sides of it.
+
+![Eclipsed bokeh off](../../assets/eclipsed_bokeh_off.jpg)
+![Eclipsed bokeh on](../../assets/eclipsed_bokeh_on.jpg)
+> Eclipsed bokeh off (first image) and on (second image).
+
+---
+
 ## Visual explanation
 Every point of a bokeh is a different light ray through the lens. A foreground object in front of the highlight blocks some of those rays and lets the others pass, so the bokeh loses the blocked part and keeps its full brightness in the rest. Think of a street light behind a fence, or a highlight at the edge of someone's shoulder.
 
