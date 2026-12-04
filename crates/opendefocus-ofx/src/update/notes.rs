@@ -20,9 +20,7 @@ pub(super) const MAX_CHANGES: usize = 8;
 /// Fetches the release notes of `version` and returns their change titles, or an empty list on
 /// any failure.
 pub(super) fn fetch_whats_new(agent: &ureq::Agent, version: &str) -> Vec<String> {
-    release_body(agent, version)
-        .map(|body| whats_new(&body))
-        .unwrap_or_default()
+    release_body(agent, version).map_or_else(Vec::new, |body| whats_new(&body))
 }
 
 /// Returns the release notes body of `version`, or `None` on any network, HTTP or JSON failure.
