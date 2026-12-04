@@ -119,7 +119,8 @@ fn effects_section(base: &[BaseEffect], url: &str) -> String {
         let head = picture("head", name);
         let Some(result) = base.iter().find(|result| result.name == name) else {
             if base.is_empty() {
-                text.push_str(&format!("| {label} | {head} |\n"));
+                let line = format!("| {label} | {head} |\n");
+                text.push_str(&line);
             }
             continue;
         };

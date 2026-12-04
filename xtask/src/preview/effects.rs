@@ -110,12 +110,12 @@ fn scene() -> (Vec<Rgba>, Vec<Rgba>) {
     let mut color: Vec<Rgba> = (0..width * height)
         .map(|index| {
             let (x, y) = position(index);
-            let [r, g, b] = if near_coc(x, y) > 0.0 {
+            let [red, green, blue] = if near_coc(x, y) > 0.0 {
                 NEAR_COLOR
             } else {
                 FAR_COLOR
             };
-            [r, g, b, 1.0]
+            [red, green, blue, 1.0]
         })
         .collect();
     let mut turn = 0;
@@ -125,10 +125,10 @@ fn scene() -> (Vec<Rgba>, Vec<Rgba>) {
             if near_highlight(x, y) {
                 continue;
             }
-            let [r, g, b] = HIGHLIGHT_COLORS[turn % HIGHLIGHT_COLORS.len()];
+            let [red, green, blue] = HIGHLIGHT_COLORS[turn % HIGHLIGHT_COLORS.len()];
             for row in y - HIGHLIGHT_HALF..=(y + HIGHLIGHT_HALF).min(height - 1) {
                 for column in x - HIGHLIGHT_HALF..=(x + HIGHLIGHT_HALF).min(width - 1) {
-                    color[row * width + column] = [r, g, b, 1.0];
+                    color[row * width + column] = [red, green, blue, 1.0];
                 }
             }
         }
