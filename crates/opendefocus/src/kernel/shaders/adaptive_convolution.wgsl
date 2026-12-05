@@ -2082,11 +2082,25 @@ fn integrate_potential(destination: vec2<u32>, radii: vec4<f32>, sign_value: f32
     return result;
 }
 
-// Whether every near pixel that the potential disc of `radius` weighs is fully
-// occupied, so that its occupancy is one whatever the weights. Walks the near
-// tree without lens weights: occupied nodes and nodes outside the disc end
-// their subtree; any other node it would weigh ends the walk.
-fn potential_fully_occupied(destination: vec2<u32>, radius: f32) -> bool {
+// Whether the potential disc of each channel's radius in `radii` weighs only
+// fully occupied near pixels, so that its occupancy is one whatever the
+// weights. With axial aberration the radii differ, and the proof covers every
+// radius from the smallest to the largest; a channel without a radius has no
+// potential disc.
+fn potential_fully_occupied(destination: vec2<u32>, radii: vec4<f32>) -> bool {
+    if (lens_flags() & GLOBAL_AXIAL_ABERRATION) == 0u {
+        return all(radii == vec4<f32>(radii.x)) && occupied_within(destination, radii.x, radii.x);
+    }
+    return all(radii > vec4<f32>(0.5)) && occupied_within(
+        destination, min(min(radii.x, radii.y), min(radii.z, radii.w)), max(max(radii.x, radii.y), max(radii.z, radii.w)),
+    );
+}
+
+// Whether every near pixel that a potential disc with a radius from `smallest`
+// to `largest` weighs is fully occupied. Walks the near tree without lens
+// weights: occupied nodes and nodes outside the disc end their subtree; any
+// other node it would weigh ends the walk.
+fn occupied_within(destination: vec2<u32>, smallest: f32, largest: f32) -> bool {
     let count = tree_length();
     var reference = 0u;
     while reference < count {
@@ -2096,7 +2110,7 @@ fn potential_fully_occupied(destination: vec2<u32>, radius: f32) -> bool {
             reference = node.subtree_end;
             continue;
         }
-        let classification = aperture_node_class(node.bounds, destination, radius, radius, 1.0, 1.0);
+        let classification = aperture_node_class(node.bounds, destination, smallest, largest, 1.0, 1.0);
         if classification.empty_mask == CHANNEL_MASK {
             reference = node.subtree_end;
         } else if classification.accept_mask == CHANNEL_MASK || is_quad(node) || (node.leaves >> 28u) != 0u {
@@ -3098,8 +3112,7 @@ fn exact_pixel(position: vec2<u32>) -> vec4<f32> {
             potential = LensIntegral(
                 vec4<f32>(fused_potential.x), vec4<f32>(fused_potential.y), vec4<f32>(0.0),
             );
-        } else if all(front.presence == vec4<f32>(front.presence.x)) && (lens_flags() & GLOBAL_AXIAL_ABERRATION) == 0u
-            && potential_fully_occupied(position, front.presence.x) {
+        } else if potential_fully_occupied(position, front.presence) {
             // Inside a foreground surface the occupancy is one, which selects the
             // front's own validity as its normaliser; the walk would only confirm it.
             potential = LensIntegral(vec4<f32>(1.0), vec4<f32>(1.0), vec4<f32>(0.0));
