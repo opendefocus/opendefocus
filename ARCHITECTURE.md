@@ -118,8 +118,10 @@ Focus reconstruction reads prepared pixels from the owning source cores across c
   occupancy is one whatever the lens weights, so the block gather skips the
   potential walk. A walk without lens weights proves it: occupied nodes and
   nodes outside the disc end their subtree, any other node it would weigh ends
-  the proof. Inside foreground surfaces that removes most of the potential walk
-  (catseye with astigmatism 18% faster, the generated bokeh image 24%).
+  the proof. With axial aberration the potential radius differs per channel,
+  and the proof covers every radius from the smallest to the largest. Inside
+  foreground surfaces that removes most of the potential walk (catseye with
+  astigmatism 18% faster, the generated bokeh image 24%, axial aberration 14%).
 - The far layer is one normalized gather, so far surfaces need their own
   occlusion: otherwise a strongly blurred far background bleeds through a less
   blurred far surface in front of it, and the hand-over from the sharp source
