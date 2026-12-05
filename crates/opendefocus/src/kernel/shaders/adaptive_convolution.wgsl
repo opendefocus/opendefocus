@@ -322,6 +322,9 @@ fn axial_scale(coc_sign: f32, channel: u32) -> f32 {
     return component(axial_radii(coc_sign), channel) / coc_sign;
 }
 
+// Value of the barndoor edge function at which the cut lies.
+const BARNDOOR_EDGE: f32 = 1.0e-5;
+
 fn signed_pow(value: f32, exponent: f32) -> f32 {
     return sign(value) * pow(abs(value), exponent);
 }
@@ -341,33 +344,129 @@ fn pixel_aspect_scale() -> vec2<f32> {
 }
 
 fn non_uniform(position: vec2<u32>, distance: vec2<f32>, coc: f32) -> NonUniformValue {
+    return non_uniform_parts(position, distance, coc, true);
+}
+
+// Pixels from the lens centre to the edge of the screen per axis.
+fn screen_normalizer() -> vec2<f32> {
+    return vec2<f32>(
+        select(lens.center.x, f32(lens.resolution.x) * 0.5, lens.center.x == 0.0),
+        select(lens.center.y, f32(lens.resolution.y) * 0.5, lens.center.y == 0.0),
+    );
+}
+
+// -1 where the screen position runs against the pixel rows, else 1.
+fn screen_inverse_y() -> f32 {
+    return select(1.0, -1.0, (lens_flags() & GLOBAL_INVERSE_Y) != 0u);
+}
+
+// Screen position of the lens effects of the pixel at the aspect-corrected
+// `distance` from `position`.
+fn lens_screen(position: vec2<u32>, distance: vec2<f32>) -> vec2<f32> {
+    let real_position = vec2<f32>(lens.full_region.xy) + vec2<f32>(position);
+    return (real_position + distance - lens.center) / screen_normalizer() * screen_inverse_y();
+}
+
+// Whether the lens effects include barndoors.
+fn has_barndoors() -> bool {
+    return !PLAIN_CIRCLE && (lens_flags() & GLOBAL_USE_NON_UNIFORM) != 0u && (non_uniform_flags() & NON_UNIFORM_BARNDOORS) != 0u;
+}
+
+// The barndoor cut of the pixel at `distance` from `position` per axis: the
+// pixel is open where both are above `BARNDOOR_EDGE`. Each axis depends on
+// that axis of the distance only. `slope` is its change per pixel of distance.
+struct BarndoorCut {
+    edge: vec2<f32>,
+    slope: vec2<f32>,
+};
+
+fn barndoor_cut(position: vec2<u32>, distance: vec2<f32>, coc: f32) -> BarndoorCut {
+    let flags = non_uniform_flags();
+    let corrected_distance = distance * pixel_aspect_scale();
+    let screen = lens_screen(position, corrected_distance);
+    let kernel = corrected_distance / coc * 2.0;
+    var multiplier = vec2<f32>(lens.barndoors_amount);
+    multiplier *= clamp(abs(coc) * 0.2, 0.0, 1.0);
+    multiplier.x *= select(lens.barndoors_left, lens.barndoors_right, screen.x < 0.0) * 0.02;
+    multiplier.y *= select(lens.barndoors_bottom, lens.barndoors_top, screen.y < 0.0) * 0.02;
+    let screen_gamma = vec2<f32>(
+        signed_pow(screen.x, 1.0 / lens.barndoors_gamma),
+        signed_pow(screen.y, 1.0 / lens.barndoors_gamma),
+    );
+    var inverse = select(-1.0, 1.0, (flags & 0x40u) != 0u);
+    if coc > 0.0 && (flags & 0x80u) != 0u { inverse = -inverse; }
+    let positive = select(vec2<f32>(-1.0), vec2<f32>(1.0), screen >= vec2<f32>(0.0));
+    let offset = inverse * kernel + (multiplier - 0.5) * positive;
+    // The powered screen position changes by the power over the position per pixel.
+    let reciprocal = sign(screen) / max(abs(screen), vec2<f32>(1.0e-20));
+    let screen_slope = screen_gamma * reciprocal * screen_inverse_y() / (lens.barndoors_gamma * screen_normalizer());
+    return BarndoorCut(
+        vec2<f32>(1.0) - offset * screen_gamma,
+        -(inverse * 2.0 / coc) * screen_gamma - offset * screen_slope,
+    );
+}
+
+// Destination that `barndoor_middle` was found for: whether the barndoors leave
+// the middle of its discs open. That is the same for the discs of every edge
+// node, whose CoC is beyond the one at which the barndoors reach their amount.
+var<private> barndoor_middle_position: vec2<u32> = vec2<u32>(0xffffffffu);
+var<private> barndoor_middle: bool;
+
+// Whether the barndoors leave the middle of a disc of `coc` at `position` open.
+fn barndoors_open_middle(position: vec2<u32>, coc: f32) -> bool {
+    if any(position != barndoor_middle_position) {
+        barndoor_middle_position = position;
+        barndoor_middle = all(barndoor_cut(position, vec2<f32>(0.0), coc).edge > vec2<f32>(BARNDOOR_EDGE));
+    }
+    return barndoor_middle;
+}
+
+// Shares of the pixels of the four blocks of `edge_blocks` that the barndoors
+// leave open, as the pixels themselves would be, for a node of `side` pixels
+// whose middle lies at `middle` from `position`. The open pixels of a block are
+// the product of its open columns and rows. They are counted for the whole node
+// where the cut crosses its threshold, and the count is checked at the pixels
+// on either side of the crossing: along a straight cut every node would
+// otherwise miscount alike. Negative where the barndoors close the middle of
+// the disc: what remains open is a sliver along its rim, where the blocks weigh
+// the few open pixels poorly.
+fn barndoor_blocks(position: vec2<u32>, middle: vec2<f32>, coc: f32, side: f32) -> vec4<f32> {
+    if !barndoors_open_middle(position, coc) { return vec4<f32>(-1.0); }
+    let cut = barndoor_cut(position, middle, coc);
+    // Columns and rows are counted from the open side, at `first` pixels from the middle.
+    let toward = select(vec2<f32>(-1.0), vec2<f32>(1.0), cut.slope > vec2<f32>(0.0));
+    let first = 0.5 * (side - 1.0);
+    let reach = first + (cut.edge - vec2<f32>(BARNDOOR_EDGE)) / max(abs(cut.slope), vec2<f32>(1.0e-20));
+    var open = clamp(ceil(reach), vec2<f32>(0.0), vec2<f32>(side));
+    if any((reach > vec2<f32>(-1.0)) & (reach < vec2<f32>(side + 1.0))) {
+        let next = barndoor_cut(position, middle + toward * (first - open), coc).edge;
+        let last = barndoor_cut(position, middle + toward * (first - open + 1.0), coc).edge;
+        open += select(vec2<f32>(0.0), vec2<f32>(1.0), (open < vec2<f32>(side)) & (next > vec2<f32>(BARNDOOR_EDGE)))
+            - select(vec2<f32>(0.0), vec2<f32>(1.0), (open > vec2<f32>(0.0)) & (last <= vec2<f32>(BARNDOOR_EDGE)));
+    }
+    let half = 0.5 * side;
+    let near = min(open, vec2<f32>(half));
+    let far = max(open - half, vec2<f32>(0.0));
+    // The block on the open side of each axis holds the first columns or rows.
+    let upper = select(far, near, toward > vec2<f32>(0.0));
+    let lower = select(near, far, toward > vec2<f32>(0.0));
+    return vec4<f32>(lower.x * upper.y, upper.x * upper.y, upper.x * lower.y, lower.x * lower.y) / (half * half);
+}
+
+// `non_uniform`, with the barndoors only when `barndoors`: blocks weigh them
+// with `barndoor_blocks`.
+fn non_uniform_parts(position: vec2<u32>, distance: vec2<f32>, coc: f32, barndoors: bool) -> NonUniformValue {
     var result = NonUniformValue(1.0, vec2<f32>(0.0));
     if PLAIN_CIRCLE || (lens_flags() & GLOBAL_USE_NON_UNIFORM) == 0u { return result; }
     let flags = non_uniform_flags();
     let corrected_distance = distance * pixel_aspect_scale();
-    let normalizer = vec2<f32>(
-        select(lens.center.x, f32(lens.resolution.x) * 0.5, lens.center.x == 0.0),
-        select(lens.center.y, f32(lens.resolution.y) * 0.5, lens.center.y == 0.0),
-    );
-    let inverse_y = select(1.0, -1.0, (lens_flags() & GLOBAL_INVERSE_Y) != 0u);
     let real_position = vec2<f32>(lens.full_region.xy) + vec2<f32>(position);
-    let screen = (real_position + corrected_distance - lens.center) / normalizer * inverse_y;
+    let screen = lens_screen(position, corrected_distance);
     let kernel = corrected_distance / coc * 2.0;
 
-    if (flags & NON_UNIFORM_BARNDOORS) != 0u {
-        var multiplier = vec2<f32>(lens.barndoors_amount);
-        multiplier *= clamp(abs(coc) * 0.2, 0.0, 1.0);
-        multiplier.x *= select(lens.barndoors_left, lens.barndoors_right, screen.x < 0.0) * 0.02;
-        multiplier.y *= select(lens.barndoors_bottom, lens.barndoors_top, screen.y < 0.0) * 0.02;
-        let screen_gamma = vec2<f32>(
-            signed_pow(screen.x, 1.0 / lens.barndoors_gamma),
-            signed_pow(screen.y, 1.0 / lens.barndoors_gamma),
-        );
-        var inverse = select(-1.0, 1.0, (flags & 0x40u) != 0u);
-        if coc > 0.0 && (flags & 0x80u) != 0u { inverse = -inverse; }
-        let positive = select(vec2<f32>(-1.0), vec2<f32>(1.0), screen >= vec2<f32>(0.0));
-        let edge = vec2<f32>(1.0) - (inverse * kernel + (multiplier - 0.5) * positive) * screen_gamma;
-        result.opacity *= select(0.0, 1.0, edge.x > 1.0e-5 && edge.y > 1.0e-5);
+    if barndoors && (flags & NON_UNIFORM_BARNDOORS) != 0u {
+        let edge = barndoor_cut(position, distance, coc).edge;
+        result.opacity *= select(0.0, 1.0, edge.x > BARNDOOR_EDGE && edge.y > BARNDOOR_EDGE);
     }
 
     if (flags & 0x10u) != 0u {
@@ -1048,12 +1147,17 @@ struct QuadLens {
 };
 
 fn quad_lens(quad: LeafQuad, coc: vec4<f32>, sign_value: f32, destination: vec2<u32>) -> QuadLens {
+    return quad_lens_parts(quad, coc, sign_value, destination, true);
+}
+
+// `quad_lens`, with the barndoors only when `barndoors`, see `non_uniform_parts`.
+fn quad_lens_parts(quad: LeafQuad, coc: vec4<f32>, sign_value: f32, destination: vec2<u32>, barndoors: bool) -> QuadLens {
     var result = QuadLens(quad.dx, quad.dy, vec4<f32>(1.0));
     if !PLAIN_CIRCLE && (lens_flags() & GLOBAL_USE_NON_UNIFORM) != 0u {
-        let v0 = non_uniform(destination, vec2<f32>(quad.dx.x, quad.dy.x), sign_value * coc.x);
-        let v1 = non_uniform(destination, vec2<f32>(quad.dx.y, quad.dy.y), sign_value * coc.y);
-        let v2 = non_uniform(destination, vec2<f32>(quad.dx.z, quad.dy.z), sign_value * coc.z);
-        let v3 = non_uniform(destination, vec2<f32>(quad.dx.w, quad.dy.w), sign_value * coc.w);
+        let v0 = non_uniform_parts(destination, vec2<f32>(quad.dx.x, quad.dy.x), sign_value * coc.x, barndoors);
+        let v1 = non_uniform_parts(destination, vec2<f32>(quad.dx.y, quad.dy.y), sign_value * coc.y, barndoors);
+        let v2 = non_uniform_parts(destination, vec2<f32>(quad.dx.z, quad.dy.z), sign_value * coc.z, barndoors);
+        let v3 = non_uniform_parts(destination, vec2<f32>(quad.dx.w, quad.dy.w), sign_value * coc.w, barndoors);
         result.x += vec4<f32>(v0.offset.x, v1.offset.x, v2.offset.x, v3.offset.x);
         result.y += vec4<f32>(v0.offset.y, v1.offset.y, v2.offset.y, v3.offset.y);
         result.opacity = vec4<f32>(v0.opacity, v1.opacity, v2.opacity, v3.opacity);
@@ -1179,8 +1283,11 @@ const EDGE_MIN_RADIUS: f32 = 32.0;
 // axial channel. With fewer the blocks show as a grid in the error.
 const EDGE_MIN_RADIUS_SIDES: f32 = 8.0;
 const EDGE_MIN_CHANNEL_SIDES: f32 = 6.0;
-// Largest CoC range in pixels of such a node.
+// Largest CoC range in pixels of such a node. With barndoors it is smaller:
+// the block counts their cut at the mean CoC, and along a straight cut the
+// nodes that the range moves it across show as lines in the error.
 const EDGE_MAX_COC_RANGE: f32 = 0.25;
+const EDGE_MAX_BARNDOOR_COC_RANGE: f32 = 0.05;
 // Largest deviation of its colour, relative to the strongest channel.
 const EDGE_MAX_VARIATION: f32 = 0.1;
 // Largest stretch of such a node by astigmatism.
@@ -1191,14 +1298,12 @@ const EDGE_MIN_VALID: f32 = 0.999;
 fn node_side(node: IntegralNode) -> f32 { return f32(node.bounds.z - node.bounds.x); }
 
 // Whether `node` is a square that is small for a disc of `coc`, of a frame whose
-// trees carry deviations. Barndoors stay exact: along a straight edge all blocks
-// are off in the same direction.
+// trees carry deviations.
 fn is_edge_square(node: IntegralNode, coc: f32, sign_value: f32) -> bool {
     if STREAMED || arrayLength(&near_nodes) <= tree_length() || any(pixel_aspect_scale() != vec2<f32>(1.0)) { return false; }
     var smallest = coc;
     if !PLAIN_CIRCLE {
         if (lens_flags() & GLOBAL_SIMPLE_DISC) == 0u { return false; }
-        if (lens_flags() & GLOBAL_USE_NON_UNIFORM) != 0u && (non_uniform_flags() & NON_UNIFORM_BARNDOORS) != 0u { return false; }
         let channels = abs(axial_radii(sign_value));
         smallest *= min(min(channels.x, channels.y), channels.z);
     }
@@ -1212,7 +1317,8 @@ fn is_edge_square(node: IntegralNode, coc: f32, sign_value: f32) -> bool {
 // have nearly one CoC and colour. Black nodes stay exact, as their alpha has no
 // colour to compare with.
 fn is_edge_disk(node: IntegralNode, index: u32, near_tree: bool) -> bool {
-    if node.coc_max - node.coc_min > EDGE_MAX_COC_RANGE || !is_edge_square(node, node.coc_min, select(-1.0, 1.0, near_tree)) { return false; }
+    let range = select(EDGE_MAX_COC_RANGE, EDGE_MAX_BARNDOOR_COC_RANGE, has_barndoors());
+    if node.coc_max - node.coc_min > range || !is_edge_square(node, node.coc_min, select(-1.0, 1.0, near_tree)) { return false; }
     if node.occupied_area < EDGE_MIN_VALID * node_side(node) * node_side(node) { return false; }
     let color = node.weighted_premul.xyz;
     return node_deviation(index, near_tree) < EDGE_MAX_VARIATION * max(max(color.x, color.y), color.z);
@@ -1230,6 +1336,7 @@ fn edge_coc(node: IntegralNode) -> f32 {
 }
 
 // The four blocks of the node, at their centres, through the lens effects.
+// The barndoors weigh the pixels of each block they leave open.
 fn edge_blocks(node: IntegralNode, coc: f32, sign_value: f32, destination: vec2<u32>) -> QuadLens {
     let side = 0.5 * node_side(node);
     let offset = vec2<f32>(node.bounds.xy) - vec2<f32>(destination) + 0.5 * (side - 1.0);
@@ -1237,12 +1344,19 @@ fn edge_blocks(node: IntegralNode, coc: f32, sign_value: f32, destination: vec2<
         offset.x + side * vec4<f32>(0.0, 1.0, 1.0, 0.0), offset.y + side * vec4<f32>(1.0, 1.0, 0.0, 0.0),
         vec4<f32>(1.0), vec4<f32>(coc), vec4<f32>(1.0),
     );
-    return quad_lens(quad, quad.coc, sign_value, destination);
+    var result = quad_lens_parts(quad, quad.coc, sign_value, destination, false);
+    if has_barndoors() {
+        let open = barndoor_blocks(destination, offset + 0.5 * side, sign_value * coc, node_side(node));
+        result.opacity = select(result.opacity * open, open, open < vec4<f32>(0.0));
+    }
+    return result;
 }
 
-// Whether the lens effects keep the blocks of a node of `side` pixels together.
+// Whether the lens effects keep the blocks of a node of `side` pixels together,
+// and the barndoors could count them.
 fn are_compact(blocks: QuadLens, side: f32) -> bool {
     if PLAIN_CIRCLE || (lens_flags() & GLOBAL_USE_NON_UNIFORM) == 0u { return true; }
+    if any(blocks.opacity < vec4<f32>(0.0)) { return false; }
     let a = vec2<f32>(blocks.x.x - blocks.x.z, blocks.y.x - blocks.y.z);
     let b = vec2<f32>(blocks.x.y - blocks.x.w, blocks.y.y - blocks.y.w);
     return max(dot(a, a), dot(b, b)) <= 0.5 * side * side * EDGE_MAX_STRETCH * EDGE_MAX_STRETCH;

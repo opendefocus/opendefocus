@@ -92,27 +92,31 @@ async fn check_blocks(settings: &Settings, radius: f32, case: &str) {
 #[tokio::test]
 #[ignore = "requires an available hardware GPU"]
 async fn hardware_disc_edge_blocks_stay_within_the_error_bound() {
-    for (effect, case) in [
-        (NO_EFFECT, "disc"),
-        (CATSEYE, "catseye"),
-        (ASTIGMATISM, "astigmatism"),
-        (AXIAL, "axial"),
+    // These close the middle of the discs in the corners, which then read every pixel.
+    let mut extreme_barndoors = centred(BARNDOORS);
+    extreme_barndoors.non_uniform.barndoors.amount = 2.0;
+    extreme_barndoors.non_uniform.barndoors.gamma = 1.0;
+    for (settings, case) in [
+        (centred(NO_EFFECT), "disc"),
+        (centred(CATSEYE), "catseye"),
+        (centred(BARNDOORS), "barndoors"),
+        (extreme_barndoors, "extreme barndoors"),
+        (centred(ASTIGMATISM), "astigmatism"),
+        (centred(AXIAL), "axial"),
     ] {
         for radius in [44.0, 64.0] {
-            check_blocks(&centred(effect), radius, case).await;
+            check_blocks(&settings, radius, case).await;
         }
     }
 }
 
-/// Straight barndoor edges, astigmatism that tears blocks apart, discs with a tiny axial channel and small discs read
-/// every pixel.
+/// Astigmatism that tears blocks apart, discs with a tiny axial channel and small discs read every pixel.
 #[tokio::test]
 #[ignore = "requires an available hardware GPU"]
 async fn hardware_disc_edges_without_blocks_stay_exact() {
     let mut tiny_channel = centred(AXIAL);
     tiny_channel.non_uniform.axial_aberration.amount = 4.0;
     for (settings, coc, case) in [
-        (centred(BARNDOORS), 64.0, "barndoors"),
         (
             effect_settings(ASTIGMATISM, SIZE, (0.5, 0.5)),
             64.0,
