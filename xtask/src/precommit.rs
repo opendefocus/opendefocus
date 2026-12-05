@@ -24,11 +24,13 @@ pub async fn precommit(args: Vec<String>) -> Result<()> {
     Ok(())
 }
 
-/// Runs `ty check` for the circle-of-confusion Python project after syncing its dev
-/// dependencies. Fails when either command fails.
+/// Python projects that `ty` checks.
+const PYTHON_PROJECTS: [&str; 2] = ["crates/circle-of-confusion", "crates/opendefocus-python"];
+
+/// Runs `ty check` for each Python project after syncing its dev dependencies. Fails when
+/// either command fails.
 fn run_ty_typechecking() -> Result<()> {
-    {
-        let project = "crates/circle-of-confusion";
+    for project in PYTHON_PROJECTS {
         let dir = crate_root().join(project);
         // ty only resolves test imports such as pytest from the project's own dev environment.
         cmd!("uv", "sync", "--no-install-project", "--group", "dev")
@@ -212,9 +214,11 @@ const BANNER_CHARS: [char; 6] = ['-', '=', '#', '*', '~', '_'];
 /// Extensions of script files that are only allowed under `NON_RUST_CODE_HOMES`.
 const NON_RUST_CODE_EXTENSIONS: [&str; 6] = ["py", "sh", "ps1", "bat", "js", "ts"];
 /// Directories where non-Rust code is allowed, as described in AGENTS.md.
-const NON_RUST_CODE_HOMES: [&str; 4] = [
+const NON_RUST_CODE_HOMES: [&str; 6] = [
     "crates/circle-of-confusion/python/",
     "crates/circle-of-confusion/test/python/",
+    "crates/opendefocus-python/python/",
+    "crates/opendefocus-python/test/python/",
     "test/natron/",
     "packaging/",
 ];

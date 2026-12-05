@@ -2667,6 +2667,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "numpy"
+version = "0.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa0b9111761885449e894981fa8051dcf69e0bd114aecbd4bcdd830b6be4ed92"
+dependencies = [
+ "libc",
+ "ndarray",
+ "num-complex",
+ "num-integer",
+ "num-traits",
+ "pyo3",
+ "pyo3-build-config",
+ "rustc-hash 2.1.3",
+]
+
+[[package]]
 name = "objc-sys"
 version = "0.3.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3001,6 +3017,7 @@ dependencies = [
  "ndarray",
  "rstest",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "tokio-test",
@@ -3039,6 +3056,18 @@ dependencies = [
  "tar",
  "thiserror 2.0.21",
  "ureq",
+]
+
+[[package]]
+name = "opendefocus-python"
+version = "0.3.2"
+dependencies = [
+ "ndarray",
+ "numpy",
+ "opendefocus",
+ "pollster 1.0.3",
+ "pyo3",
+ "serde_json",
 ]
 
 [[package]]

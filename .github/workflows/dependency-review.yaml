@@ -11,6 +11,7 @@ on:
       - 'crates/**/Cargo.toml'
       - 'crates/circle-of-confusion/pyproject.toml'
       - 'crates/circle-of-confusion/uv.lock'
+      - 'crates/opendefocus-python/pyproject.toml'
       - '.github/workflows/**'
 
 permissions:

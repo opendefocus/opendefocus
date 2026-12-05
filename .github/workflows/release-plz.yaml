@@ -142,6 +142,27 @@ jobs:
               inputs: { tag: process.env.RELEASE_TAG },
             });
 
+  opendefocus-python:
+    needs: release
+    if: needs.release.outputs.opendefocus-tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/github-script@v9
+        env:
+          RELEASE_TAG: ${{ needs.release.outputs.opendefocus-tag }}
+        with:
+          script: |
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'release-opendefocus-python.yaml',
+              ref: 'main',
+              inputs: { ref: `refs/tags/${process.env.RELEASE_TAG}` },
+            });
+
   circle-of-confusion-python:
     needs: release
     if: needs.release.outputs.circle-of-confusion-ref != ''

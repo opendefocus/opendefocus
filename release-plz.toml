@@ -35,6 +35,11 @@ release = false
 publish = false
 
 [[package]]
+name = "opendefocus-python"
+release = false
+publish = false
+
+[[package]]
 name = "image-ndarray"
 changelog_path = "crates/image-ndarray/CHANGELOG.md"
 git_tag_enable = true

@@ -1,0 +1,28 @@
+[package]
+name = "opendefocus-python"
+description = "Python bindings for the OpenDefocus renderer"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+publish = false
+
+[lib]
+name = "opendefocus_python"
+crate-type = ["cdylib"]
+# The module only loads inside Python, so it has no Rust tests; its tests are in test/python.
+test = false
+doctest = false
+
+[dependencies]
+ndarray = "0.17.2"
+numpy = "0.30.0"
+opendefocus = { path = "../opendefocus", features = ["serde"] }
+pollster = "1.0.1"
+pyo3 = "0.30.1"
+serde_json = "1.0"
+
+[lints]
+workspace = true

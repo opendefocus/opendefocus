@@ -19,7 +19,7 @@ path = "src/lib.rs"
 crate-type = ["staticlib", "dylib", "rlib"]
 
 [features]
-serde = ["dep:serde", "bokeh-creator/serde", "circle-of-confusion/serde"]
+serde = ["dep:serde", "dep:serde_json", "bokeh-creator/serde", "circle-of-confusion/serde"]
 default = ["wgpu"]
 wgpu = ["dep:wgpu"]
 
@@ -41,6 +41,7 @@ bokeh-creator = { path = "../bokeh-creator", version = "0.2.0", default-features
 
 bitflags = { version = "2.13.2", features = ["bytemuck"] }
 serde = { version = "1.0.229", features = ["derive"], optional = true }
+serde_json = { version = "1.0", optional = true }
 futures-channel = "0.3.34"
 
 

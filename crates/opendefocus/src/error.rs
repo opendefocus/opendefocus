@@ -72,6 +72,19 @@ pub enum Error {
     /// The input channel count is outside the range the renderer supports.
     #[error("Input channel count is outside the supported range")]
     InvalidChannelCount,
+    /// A settings overlay names a field that the settings do not have; the payload is its path.
+    #[cfg(feature = "serde")]
+    #[error("Unknown setting {0}")]
+    UnknownSetting(String),
+    /// A settings overlay gives a non-object where the settings have an object; the payload is
+    /// its path.
+    #[cfg(feature = "serde")]
+    #[error("{0} is not an object")]
+    SettingNotObject(String),
+    /// The merged settings do not deserialize, for example because a value has the wrong type.
+    #[cfg(feature = "serde")]
+    #[error("Invalid settings: {0}")]
+    InvalidSettings(#[from] serde_json::Error),
     /// An I/O error, converted from `std::io::Error`.
     #[error(transparent)]
     #[allow(
