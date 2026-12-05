@@ -259,7 +259,8 @@ fn non_uniform_to_flags(settings: &non_uniform::Settings) -> NonUniformFlags {
 
     if settings.barndoors.enable {
         non_uniform_flags |= NonUniformFlags::BARNDOORS_ENABLED;
-        if settings.barndoors.inverse {
+        // A negative amount works as the inverse switch; see `barndoors_amount`.
+        if settings.barndoors.inverse != (settings.barndoors.amount < 0.0) {
             non_uniform_flags |= NonUniformFlags::BARNDOORS_INVERSE;
         }
         if settings.barndoors.inverse_foreground {
@@ -328,7 +329,7 @@ pub fn settings_to_convolve_settings(
         catseye_softness: settings.non_uniform.catseye.softness,
         astigmatism_amount: settings.non_uniform.astigmatism.amount,
         astigmatism_gamma: settings.non_uniform.astigmatism.gamma,
-        barndoors_amount: settings.non_uniform.barndoors.amount,
+        barndoors_amount: settings.non_uniform.barndoors.amount.abs(),
         barndoors_gamma: settings.non_uniform.barndoors.gamma,
         barndoors_top: settings.non_uniform.barndoors.top,
         barndoors_bottom: settings.non_uniform.barndoors.bottom,
@@ -400,6 +401,26 @@ mod tests {
         settings.non_uniform.barndoors.enable = true;
         let convolve = settings_to_convolve_settings(&settings, &specs, UVec2::ONE, 0);
         assert!(!convolve.get_axial_aberration_settings().enable);
+    }
+
+    /// A negative barndoors amount is its magnitude with the inverse switch flipped.
+    #[test]
+    fn negative_barndoors_amount_flips_the_inverse_switch() {
+        let specs = render::RenderSpecs::from_rects(IVec4::ZERO, IVec4::ZERO);
+        let mut settings = Settings::default();
+        settings.non_uniform.barndoors.enable = true;
+        for inverse in [false, true] {
+            settings.non_uniform.barndoors.inverse = inverse;
+            settings.non_uniform.barndoors.amount = 0.7;
+            let positive = settings_to_convolve_settings(&settings, &specs, UVec2::ONE, 0);
+            settings.non_uniform.barndoors.amount = -0.7;
+            let negative = settings_to_convolve_settings(&settings, &specs, UVec2::ONE, 0);
+            assert_eq!(negative.barndoors_amount, 0.7);
+            assert_eq!(
+                negative.non_uniform_flags,
+                positive.non_uniform_flags ^ NonUniformFlags::BARNDOORS_INVERSE.bits()
+            );
+        }
     }
 
     #[test]
