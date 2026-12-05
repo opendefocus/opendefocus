@@ -455,6 +455,38 @@ fn barndoor_blocks(position: vec2<u32>, middle: vec2<f32>, coc: f32, side: f32) 
 
 // `non_uniform`, with the barndoors only when `barndoors`: blocks weigh them
 // with `barndoor_blocks`.
+// Rotation of the astigmatic offset at the pixel being gathered, which every
+// leaf and node bound of its walks needs. Every entry point sets it once per
+// pixel with `set_astigmatism_rotation`: computed in each leaf and bound, it
+// cost 4% to 8% of a frame with astigmatism and another effect.
+var<private> astigmatism_rotation: vec4<f32>;
+
+// Sets `astigmatism_rotation` for the pixel at `position`.
+fn set_astigmatism_rotation(position: vec2<u32>) {
+    if PLAIN_CIRCLE || (lens_flags() & GLOBAL_USE_NON_UNIFORM) == 0u || (non_uniform_flags() & 0x10u) == 0u { return; }
+    let real_position = vec2<f32>(lens.full_region.xy) + vec2<f32>(position);
+    let delta = lens.center - real_position;
+    var rotation = vec4<f32>(0.0, 1.0, 0.0, 1.0);
+    if dot(delta, delta) > 0.0 {
+        let inv_length = inverseSqrt(dot(delta, delta));
+        if real_position.y < lens.center.y {
+            rotation.x = -delta.x * inv_length;
+            rotation.y = abs(delta.y) * inv_length;
+        } else {
+            rotation.x = delta.x * inv_length;
+            rotation.y = -delta.y * inv_length;
+        }
+        if real_position.x < lens.center.x {
+            rotation.z = delta.y * inv_length;
+            rotation.w = delta.x * inv_length;
+        } else {
+            rotation.z = -delta.y * inv_length;
+            rotation.w = -delta.x * inv_length;
+        }
+    }
+    astigmatism_rotation = rotation;
+}
+
 fn non_uniform_parts(position: vec2<u32>, distance: vec2<f32>, coc: f32, barndoors: bool) -> NonUniformValue {
     var result = NonUniformValue(1.0, vec2<f32>(0.0));
     if PLAIN_CIRCLE || (lens_flags() & GLOBAL_USE_NON_UNIFORM) == 0u { return result; }
@@ -470,25 +502,7 @@ fn non_uniform_parts(position: vec2<u32>, distance: vec2<f32>, coc: f32, barndoo
     }
 
     if (flags & 0x10u) != 0u {
-        let delta = lens.center - real_position;
-        var rotation = vec4<f32>(0.0, 1.0, 0.0, 1.0);
-        if dot(delta, delta) > 0.0 {
-            let inv_length = inverseSqrt(dot(delta, delta));
-            if real_position.y < lens.center.y {
-                rotation.x = -delta.x * inv_length;
-                rotation.y = abs(delta.y) * inv_length;
-            } else {
-                rotation.x = delta.x * inv_length;
-                rotation.y = -delta.y * inv_length;
-            }
-            if real_position.x < lens.center.x {
-                rotation.z = delta.y * inv_length;
-                rotation.w = delta.x * inv_length;
-            } else {
-                rotation.z = -delta.y * inv_length;
-                rotation.w = -delta.x * inv_length;
-            }
-        }
+        let rotation = astigmatism_rotation;
         let rotated = vec2<f32>(
             kernel.x * rotation.y + kernel.y * rotation.x,
             -kernel.x * rotation.z + kernel.y * rotation.w,
@@ -800,15 +814,7 @@ fn lens_bounds(bounds: vec4<u32>, destination: vec2<u32>, radius_min: f32, radiu
         if lens.astigmatism_gamma <= 0.0 {
             result.distance = vec4<f32>(-3.402823e38, -3.402823e38, 3.402823e38, 3.402823e38);
         } else {
-            let delta = lens.center - real_position;
-            var rotation = vec4<f32>(0.0, 1.0, 0.0, 1.0);
-            if dot(delta, delta) > 0.0 {
-                let inv_length = inverseSqrt(dot(delta, delta));
-                if real_position.y < lens.center.y { rotation.x = -delta.x * inv_length; rotation.y = abs(delta.y) * inv_length; }
-                else { rotation.x = delta.x * inv_length; rotation.y = -delta.y * inv_length; }
-                if real_position.x < lens.center.x { rotation.z = delta.y * inv_length; rotation.w = delta.x * inv_length; }
-                else { rotation.z = -delta.y * inv_length; rotation.w = -delta.x * inv_length; }
-            }
+            let rotation = astigmatism_rotation;
             let first = scale_box(vec4<f32>(corrected.xx, corrected.zz), vec2<f32>(rotation.y, -rotation.z));
             let second = scale_box(vec4<f32>(corrected.yy, corrected.ww), vec2<f32>(rotation.x, rotation.w));
             let rotated = scale_box(add_box(first, second), vec2<f32>(0.8 * lens.astigmatism_amount));
@@ -3145,6 +3151,7 @@ fn adaptive_convolution_high(
 
 fn exact_gather_pixel(position: vec2<u32>) {
     if position.x >= settings.frame.x || position.y >= settings.frame.y || !output_requested(position) { return; }
+    set_astigmatism_rotation(position);
     let color = exact_pixel(position);
     let index = exact_output_index(position);
     output[index] = color.x;
@@ -3232,6 +3239,7 @@ fn adaptive_far_occlusion(
 
 fn far_occlusion_pixel(position: vec2<u32>) {
     if position.x >= settings.frame.x || position.y >= settings.frame.y || !output_requested(position) { return; }
+    set_astigmatism_rotation(position);
     let hidden = far_hidden_at(position);
     let index = exact_output_index(position);
     output[index] = hidden.premul.x;
@@ -3494,6 +3502,7 @@ fn adaptive_convolution_sampled(
 
 fn sampled_gather_pixel(position: vec2<u32>) {
     if position.x >= settings.frame.x || position.y >= settings.frame.y || !output_requested(position) { return; }
+    set_astigmatism_rotation(position);
     let sampled = sampled_pixel(position);
     let index = (position.y * settings.frame.x + position.x) * 5u;
     output[index] = sampled.color.x;
@@ -3586,6 +3595,7 @@ fn adaptive_convolution_stream_high(@builtin(global_invocation_id) gid: vec3<u32
     if local.x >= stream.output_extent.x || local.y >= stream.output_extent.y { return; }
     let base = stream_output_index(local);
     let destination = stream.destination_origin + local;
+    set_astigmatism_rotation(destination);
     if stream.phase == 0u {
         let front = integrate_disk(destination, 1.0, 1.0, true, stream.source_origin, stream.source_extent);
         let probe = stream_far_probe_radius(base);
