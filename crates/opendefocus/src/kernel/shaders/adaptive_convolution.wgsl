@@ -817,8 +817,13 @@ fn lens_bounds(bounds: vec4<u32>, destination: vec2<u32>, radius_min: f32, radiu
             let absolute_screen = vec4<f32>(closest.yx, farthest.yx);
             let powered = power_box(absolute_screen, vec2<f32>(1.0 / lens.astigmatism_gamma));
             let offset = multiply_box(rotated, powered);
-            // The leaf may suppress the offset at a zero screen delta.
-            result.distance = add_box(raw, vec4<f32>(min(offset.xy, vec2<f32>(0.0)), max(offset.zw, vec2<f32>(0.0))));
+            // The leaf drops the offset where the destination's pixel position
+            // equals the screen position, which only a node whose screen box
+            // holds that position can reach.
+            let suppressible = all((real_position >= screen.xy) & (real_position <= screen.zw));
+            let lowest = select(offset.xy, min(offset.xy, vec2<f32>(0.0)), suppressible);
+            let highest = select(offset.zw, max(offset.zw, vec2<f32>(0.0)), suppressible);
+            result.distance = add_box(raw, vec4<f32>(lowest, highest));
         }
     }
     return result;
