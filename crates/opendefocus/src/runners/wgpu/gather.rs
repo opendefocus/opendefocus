@@ -320,11 +320,10 @@ impl WgpuRunner {
                 radius: [max_radius_px, max_mip, disc_shift.x, disc_shift.y],
             }),
         );
-        let output = self.create_gather_output(
-            &geometry,
-            use_integrals && !plain_circle,
-            use_integrals && lens.is_some_and(eclipses_bokeh),
-        )?;
+        // Only an eclipsed gather reads the hidden far sources; others take the far
+        // background that the far occlusion pass leaves in the output.
+        let eclipsed = use_integrals && lens.is_some_and(eclipses_bokeh);
+        let output = self.create_gather_output(&geometry, eclipsed && !plain_circle, eclipsed)?;
         let native_lens = native_lens(lens, width, height, max_radius_px, aperture.is_some());
         let lens_buffer =
             self.uniform_buffer("Adaptive lens parameters", bytemuck::bytes_of(&native_lens));
@@ -430,7 +429,7 @@ impl WgpuRunner {
     }
 
     /// Creates the gather output buffer for `geometry`: the gathered layout, followed by the per-channel hidden far
-    /// validity when `per_channel_hidden` (exact gathers through apertures whose channels weigh differently), the
+    /// validity when `per_channel_hidden` (eclipsed exact gathers through apertures whose channels weigh differently), the
     /// validity that the far surface hides alone when `eclipsed`, and the completion marks.
     ///
     /// # Errors

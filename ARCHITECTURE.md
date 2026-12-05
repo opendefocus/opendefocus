@@ -188,6 +188,11 @@ separate pre-pass whose result the gather reads from its output slots it costs
 about 0.2%. Keep work that only a few pixels need out of the exact gather
 pipeline.
 
+The far walk itself runs in that pass too, which leaves the far background in
+the output slots: next to the front walks it cost up to a fifth of a frame more
+(catseye, barndoors and astigmatism 1214 ms against 989 ms) than on its own.
+Eclipsed gathers need the front's coverage for the far colour and keep it.
+
 The exact gather shader serves every aperture and lens effect, and on Metal the
 paths a render never takes still cost it: with the lens feature switches as
 uniforms a 1080p radius-64 Accurate frame took 4.4 s with catseye, 12.1 s with

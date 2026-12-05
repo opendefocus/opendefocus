@@ -2988,6 +2988,40 @@ fn near_reachable(x: u32, y: u32) -> bool {
     return false;
 }
 
+// What the far walk needs to know of the destination's own pixel.
+struct FarCenter {
+    near: LayerSample,
+    far: LayerSample,
+    blur: f32,
+};
+
+// Colour of the far layer behind the destination at `position`, whose far
+// sources `hidden` are hidden; `front_alpha` is the front's coverage, which
+// only an eclipsed gather reads.
+fn far_background_at(position: vec2<u32>, center: FarCenter, hidden: LensIntegral, front_alpha: f32) -> vec4<f32> {
+    let center_near = center.near;
+    let center_far = center.far;
+    var far = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+    if center.blur > 0.0 {
+        far = integrate_disk(position, -1.0, 1.0, false, vec2<u32>(0u), settings.frame.xy);
+    }
+    var far_color_value = far_visible_color(far.premul - hidden.premul, far.valid - hidden.valid, hidden.valid.w, center_far.color);
+    if ECLIPSED && hidden.valid.w > 0.0 {
+        far_color_value = eclipsed_gather_color(
+            far.premul - hidden.premul, far.premul, far.valid, hidden.valid, hidden.presence.x, center_far.color, front_alpha,
+        );
+    }
+    var far_background = vec4<f32>(0.0);
+    for (var channel = 0u; channel < 4u; channel++) {
+        if component(far.presence, channel) > 0.0 {
+            set_component(&far_background, channel, component(far_color_value, channel));
+        } else if center_near.valid > 0.0 && center_far.valid > 0.0 {
+            set_component(&far_background, channel, component(center_far.color, channel));
+        }
+    }
+    return far_background;
+}
+
 fn exact_pixel(position: vec2<u32>) -> vec4<f32> {
     let center = vec2<f32>(position) + vec2<f32>(0.5);
     let uv = texture_uv(center);
@@ -3053,25 +3087,14 @@ fn exact_pixel(position: vec2<u32>) -> vec4<f32> {
     if local_result.w > 1.0 { local_result /= local_result.w; }
     local_result.w = clamp(local_result.w, 0.0, 1.0);
 
-    var far = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
-    var hidden = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
-    if center_blur > 0.0 {
-        far = integrate_disk(position, -1.0, 1.0, false, vec2<u32>(0u), settings.frame.xy);
-        hidden = read_far_hidden(position);
-    }
-    var far_color_value = far_visible_color(far.premul - hidden.premul, far.valid - hidden.valid, hidden.valid.w, center_far.color);
-    if ECLIPSED && hidden.valid.w > 0.0 {
-        far_color_value = eclipsed_gather_color(
-            far.premul - hidden.premul, far.premul, far.valid, hidden.valid, hidden.presence.x, center_far.color, front_result.w,
-        );
-    }
-    var far_background = vec4<f32>(0.0);
-    for (var channel = 0u; channel < 4u; channel++) {
-        if component(far.presence, channel) > 0.0 {
-            set_component(&far_background, channel, component(far_color_value, channel));
-        } else if center_near.valid > 0.0 && center_far.valid > 0.0 {
-            set_component(&far_background, channel, component(center_far.color, channel));
-        }
+    var far_background: vec4<f32>;
+    if ECLIPSED {
+        var hidden = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+        if center_blur > 0.0 { hidden = read_far_hidden(position); }
+        far_background = far_background_at(position, FarCenter(center_near, center_far, center_blur), hidden, front_result.w);
+    } else {
+        let index = exact_output_index(position);
+        far_background = vec4<f32>(output[index], output[index + 1u], output[index + 2u], output[index + 3u]);
     }
     let background = source_value * (1.0 - center_blur) + far_background * center_blur;
     let under = local_result + background * (1.0 - clamp(local_result.w, 0.0, 1.0));
@@ -3158,14 +3181,17 @@ fn exact_output_index(position: vec2<u32>) -> u32 {
     return (position.y * settings.frame.x + position.x) * 5u;
 }
 
-// The far occlusion pass runs before the exact gather and leaves each pixel's
-// hidden far sources in that pixel's five output slots: the premultiplied sum
-// and the alpha-channel validity. Apertures whose channels weigh differently
-// (custom images, axial aberration) get a buffer with three more floats per
-// pixel after the five-float layout for the red, green and blue validity; a
-// plain disc weighs every channel alike and uses the alpha validity. The gather
-// reads them before it overwrites the slots with its colour. Keeping this work
-// out of the gather keeps that pipeline's register budget.
+// The far occlusion pass runs before the exact gather. It also walks the far
+// layer and leaves each pixel's far background in the first four of that
+// pixel's output slots; in the gather, the far walk shared the register budget
+// of the front walks and cost up to a fifth of the frame more. An eclipsed
+// gather needs the front's coverage for its far colour, so there the pass
+// leaves the hidden far sources instead: the premultiplied sum and the
+// alpha-channel validity. Apertures whose channels weigh differently (custom
+// images, axial aberration) then get three more floats per pixel after the
+// five-float layout for the red, green and blue validity; a plain disc weighs
+// every channel alike and uses the alpha validity. The gather reads the slots
+// before it overwrites them with its colour.
 const FAR_HIDDEN_CHANNEL_FLOATS: u32 = 3u;
 // Channel index of a buffer without the per-channel hidden validity.
 const FAR_HIDDEN_CHANNEL_NONE: u32 = 0xffffffffu;
@@ -3234,6 +3260,22 @@ fn far_occlusion_pixel(position: vec2<u32>) {
     if position.x >= settings.frame.x || position.y >= settings.frame.y || !output_requested(position) { return; }
     let hidden = far_hidden_at(position);
     let index = exact_output_index(position);
+    if !ECLIPSED {
+        // The far walk runs here rather than in the gather, whose register
+        // budget it shared with the front walks.
+        var background = vec4<f32>(0.0);
+        if settings.radius.x > 0.0 {
+            let center = vec2<f32>(position) + vec2<f32>(0.5);
+            let center_near = sample_layer(center, 1.0, settings.samples.x, true);
+            let center_far = sample_layer(center, 1.0, 1u, false);
+            background = far_background_at(position, FarCenter(center_near, center_far, center_blur_weight(center_near, center_far)), hidden, 0.0);
+        }
+        output[index] = background.x;
+        output[index + 1u] = background.y;
+        output[index + 2u] = background.z;
+        output[index + 3u] = background.w;
+        return;
+    }
     output[index] = hidden.premul.x;
     output[index + 1u] = hidden.premul.y;
     output[index + 2u] = hidden.premul.z;
