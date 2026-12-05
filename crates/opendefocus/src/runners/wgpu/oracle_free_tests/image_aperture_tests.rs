@@ -52,11 +52,13 @@ fn hexagon(side: usize) -> MipmapBuffer {
     MipmapBuffer::from_vec(create_mipmaps(&image).unwrap()).unwrap()
 }
 
-/// Largest relative error between grouped and exact gathers of layers made by `pixel` with CoC up to `max_radius`.
+/// Largest relative error between grouped and exact gathers of layers made by `pixel` with CoC up to `max_radius`,
+/// with axial aberration of `axial_amount` unless it is `None`.
 async fn largest_error(
     aperture_side: usize,
     max_radius: f32,
     inverse_foreground: bool,
+    axial_amount: Option<f32>,
     pixel: impl Fn(usize, usize) -> AdaptiveLayerPixel,
 ) -> f32 {
     let runner = runner().await;
@@ -68,6 +70,10 @@ async fn largest_error(
     let aperture = hexagon(aperture_side);
     let mut settings = effect_settings(NO_EFFECT, SIZE, (0.5, 0.5));
     settings.non_uniform.inverse_foreground = inverse_foreground;
+    if let Some(amount) = axial_amount {
+        settings.non_uniform.axial_aberration.enable = true;
+        settings.non_uniform.axial_aberration.amount = amount;
+    }
     let mut lens = lens_for(&settings, SIZE, None);
     lens.filter_resolution = glam::UVec2::splat(aperture_side as u32);
     lens.flags &= !GlobalFlags::SIMPLE_DISC.bits();
@@ -135,15 +141,20 @@ pub(super) fn near(x: usize, y: usize, coc: f32) -> AdaptiveLayerPixel {
 async fn hardware_grouped_far_apertures_stay_within_the_error_bound() {
     for aperture_side in [48, 100, 256] {
         for radius in [24.0, 37.0, 64.0] {
-            let error =
-                largest_error(aperture_side, radius, false, |x, y| far(x, y, -radius)).await;
+            let error = largest_error(aperture_side, radius, false, None, |x, y| {
+                far(x, y, -radius)
+            })
+            .await;
             assert!(
                 error <= MAX_RELATIVE_ERROR,
                 "{aperture_side} {radius}: {error}"
             );
         }
     }
-    let error = largest_error(100, 64.0, false, |x, y| far(x, y, -24.0 - 0.19 * x as f32)).await;
+    let error = largest_error(100, 64.0, false, None, |x, y| {
+        far(x, y, -24.0 - 0.19 * x as f32)
+    })
+    .await;
     assert!(error <= MAX_RELATIVE_ERROR, "slope: {error}");
 }
 
@@ -153,7 +164,7 @@ async fn hardware_grouped_far_apertures_stay_within_the_error_bound() {
 async fn hardware_grouped_near_apertures_stay_within_the_error_bound() {
     for aperture_side in [48, 100, 256] {
         for inverse_foreground in [false, true] {
-            let error = largest_error(aperture_side, 48.0, inverse_foreground, |x, y| {
+            let error = largest_error(aperture_side, 48.0, inverse_foreground, None, |x, y| {
                 if x + y < 220 {
                     near(x, y, 30.0 + 0.08 * x as f32)
                 } else {
@@ -166,5 +177,24 @@ async fn hardware_grouped_near_apertures_stay_within_the_error_bound() {
                 "{aperture_side} inverse {inverse_foreground}: {error}"
             );
         }
+    }
+}
+
+/// Axial aberration with both signs: each channel weighs the groups of its own scale of the aperture, far and near.
+#[tokio::test]
+#[ignore = "requires an available hardware GPU"]
+async fn hardware_grouped_axial_apertures_stay_within_the_error_bound() {
+    for amount in [1.0, -1.0] {
+        let error = largest_error(100, 37.0, false, Some(amount), |x, y| far(x, y, -37.0)).await;
+        assert!(error <= MAX_RELATIVE_ERROR, "far {amount}: {error}");
+        let error = largest_error(100, 48.0, true, Some(amount), |x, y| {
+            if x + y < 220 {
+                near(x, y, 30.0 + 0.08 * x as f32)
+            } else {
+                far(x, y, -24.0)
+            }
+        })
+        .await;
+        assert!(error <= MAX_RELATIVE_ERROR, "near {amount}: {error}");
     }
 }

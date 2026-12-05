@@ -1006,6 +1006,11 @@ fn aperture_node_class_for(
         let uv_padding = max(max(abs(uv_min), abs(uv_max)), vec2<f32>(1.0)) * (16.0 * 1.1920929e-7);
         uv_min -= uv_padding;
         uv_max += uv_padding;
+        let outside = max(max(uv_min - vec2<f32>(0.5), vec2<f32>(0.0)), vec2<f32>(0.5) - uv_max);
+        if dot(outside, outside) >= 0.25 + 32.0 * 1.1920929e-7 {
+            result.empty_mask |= bit;
+            continue;
+        }
         let min_resolution = f32(min(lens.filter_resolution.x, lens.filter_resolution.y));
         if min_resolution <= 0.0 { continue; }
         let density = aperture_texel_density();
@@ -1680,6 +1685,41 @@ fn is_image_aperture() -> bool {
     return !PLAIN_CIRCLE && (lens_flags() & (GLOBAL_SIMPLE_DISC | GLOBAL_USE_NON_UNIFORM | GLOBAL_AXIAL_ABERRATION)) == 0u;
 }
 
+// Image apertures whose only lens effect is axial aberration.
+fn is_axial_image_aperture() -> bool {
+    return !PLAIN_CIRCLE && (lens_flags() & (GLOBAL_SIMPLE_DISC | GLOBAL_USE_NON_UNIFORM | GLOBAL_AXIAL_ABERRATION)) == GLOBAL_AXIAL_ABERRATION;
+}
+
+// Scale of each channel's radius to the CoC on the side of `sign_value`.
+fn image_scales(sign_value: f32) -> vec4<f32> {
+    return axial_radii(sign_value) * sign_value;
+}
+
+// Whether `image_channels` integrates the side of `sign_value`. An axial scale
+// below zero turns the aperture over, which the grouped weights do not.
+fn walks_image(sign_value: f32) -> bool {
+    return is_image_aperture() || is_axial_image_aperture() && all(image_scales(sign_value) > vec4<f32>(0.0));
+}
+
+// `image_tree` for the channels of `mask`, one walk per distinct axial scale:
+// each channel is the image aperture at its own scale of the CoC.
+fn image_channels(destination: vec2<u32>, sign_value: f32, near_tree: bool, potential_radius: f32, mask: u32) -> LensIntegral {
+    if !is_axial_image_aperture() { return image_tree(destination, sign_value, near_tree, potential_radius, 1.0, mask); }
+    var result = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+    let scales = image_scales(sign_value);
+    var pending = mask;
+    while pending != 0u {
+        let scale = component(scales, firstTrailingBit(pending));
+        let same = channel_bits(scales == vec4<f32>(scale)) & pending;
+        let walk = image_tree(destination, sign_value, near_tree, potential_radius, scale, same);
+        result.premul += walk.premul;
+        result.valid += walk.valid;
+        result.presence = max(result.presence, walk.presence);
+        pending &= ~same;
+    }
+    return result;
+}
+
 // Pixels of a tile take the same path through the tree, decided for the whole
 // tile: pixels that each take their own path cost a third to a half more on
 // Metal, without any difference in the output.
@@ -1791,16 +1831,16 @@ fn image_weight_deviation(uv: vec2<f32>, side: f32, skew: f32, texels: f32, last
 // in blocks: a small square whose pixels are valid and have nearly one CoC and
 // colour, or for a potential disc of `potential_radius` are all occupied or
 // none.
-fn is_image_edge(node: IntegralNode, index: u32, near_tree: bool, potential_radius: f32) -> bool {
+fn is_image_edge(node: IntegralNode, index: u32, near_tree: bool, potential_radius: f32, scale: f32) -> bool {
     let extent = node.bounds.zw - node.bounds.xy;
     let side = f32(extent.x);
     let area = side * side;
     if extent.x != extent.y || extent.x > EDGE_MAX_SIDE || countOneBits(extent.x) != 1u { return false; }
     if potential_radius > 0.5 {
-        return potential_radius >= EDGE_MIN_RADIUS_SIDES * side
+        return potential_radius * scale >= EDGE_MIN_RADIUS_SIDES * side
             && (node.occupied_area <= 0.0 || node.occupied_area >= EDGE_MIN_VALID * area);
     }
-    if node.coc_max - node.coc_min > EDGE_MAX_COC_RANGE || node.coc_min < EDGE_MIN_RADIUS_SIDES * side { return false; }
+    if (node.coc_max - node.coc_min) * scale > EDGE_MAX_COC_RANGE || node.coc_min * scale < EDGE_MIN_RADIUS_SIDES * side { return false; }
     if node.occupied_area < EDGE_MIN_VALID * area { return false; }
     let color = node.weighted_premul.xyz;
     return node_deviation(index, near_tree) < EDGE_MAX_VARIATION * max(max(color.x, color.y), color.z);
@@ -1824,15 +1864,24 @@ fn image_edge_weight(middle: vec2<f32>, side: u32, radius: f32, texels: f32) -> 
     return sum / f32(side * side);
 }
 
-// Contribution of one pixel to `image_tree`.
-fn image_leaf(position: vec2<u32>, destination: vec2<u32>, sign_value: f32, near_tree: bool, potential_radius: f32) -> LensIntegral {
+// Contribution of one pixel to `image_tree` for the channels of `mask`, whose
+// radius is `scale` times the CoC.
+fn image_leaf(position: vec2<u32>, destination: vec2<u32>, sign_value: f32, near_tree: bool, potential_radius: f32, scale: f32, mask: u32) -> LensIntegral {
     if potential_radius > 0.5 {
-        return potential_leaf(position, vec2<u32>(0u), destination, vec4<f32>(potential_radius), sign_value, true, CHANNEL_MASK);
+        return potential_leaf(position, vec2<u32>(0u), destination, vec4<f32>(potential_radius), sign_value, true, mask);
     }
     var result = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
     let pixel = load_leaf_meta(position, near_tree);
     if pixel.valid > 0.0 && pixel.coc > 0.5 {
-        let weights = aperture_weight(destination, vec2<f32>(position) - vec2<f32>(destination), sign_value * pixel.coc, 1.0) * pixel.valid;
+        let distance = vec2<f32>(position) - vec2<f32>(destination);
+        var weights: vec4<f32>;
+        if is_axial_image_aperture() {
+            // One sample at the radius of these channels, where `aperture_weight` takes one per channel.
+            let radius = sign_value * pixel.coc * scale;
+            weights = aperture_sample(radius, distance, 1.0) / max(radius * radius, 0.25) * channel_mask_vec(mask) * pixel.valid;
+        } else {
+            weights = aperture_weight(destination, distance, sign_value * pixel.coc, 1.0) * pixel.valid;
+        }
         result.premul = load_leaf_color(position, near_tree) * pixel.premul * weights;
         result.valid = weights;
         result.presence = select(vec4<f32>(0.0), vec4<f32>(pixel.coc), weights > vec4<f32>(0.0));
@@ -1844,25 +1893,30 @@ fn image_leaf(position: vec2<u32>, destination: vec2<u32>, sign_value: f32, near
 // apertures. A node is aggregated with its mean aperture weight when the error
 // of that, at most the deviation of its pixels times that of the weights, is
 // below `GROUP_TOLERANCE` of the result, or when it lies across the edge of the
-// disc and `is_image_edge`.
-fn image_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potential_radius: f32) -> LensIntegral {
+// disc and `is_image_edge`. Only the channels of `mask` are integrated, through
+// an aperture of `scale` times the CoC; the node CoCs and `potential_radius`
+// stay unscaled.
+fn image_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potential_radius: f32, scale: f32, mask: u32) -> LensIntegral {
     var result = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
     let potential = potential_radius > 0.5;
+    let channels = channel_mask_vec(mask);
+    // The node weights hold one over the squared CoC; a channel's own radius divides by its square.
+    let inverse_scale = 1.0 / (scale * scale);
     let resolution = f32(min(lens.filter_resolution.x, lens.filter_resolution.y));
     let tile = destination / IMAGE_TILE * IMAGE_TILE;
     let tile_low = vec2<f32>(tile);
     let tile_high = tile_low + f32(IMAGE_TILE - 1u);
     let tile_center = 0.5 * (tile_low + tile_high);
     let groups = image_groups(tile, near_tree, potential);
-    let share = GROUP_TOLERANCE * PI * groups.mean_weight * select(1.0, potential_radius * potential_radius, potential);
+    let share = GROUP_TOLERANCE * PI * groups.mean_weight * select(1.0, potential_radius * potential_radius, potential) * scale * scale;
     var shift = vec2<f32>(0.0);
     if sign_value > 0.0 && (lens_flags() & GLOBAL_INVERSE_FOREGROUND) != 0u { shift = 2.0 * aperture_extent() / (vec2<f32>(lens.filter_resolution) * pixel_aspect_scale()); }
     let count = tree_length();
     var reference = 0u;
     while reference < count {
         let node = load_node(reference, near_tree);
-        let coc_min = select(node.coc_min, potential_radius, potential);
-        let coc_max = select(node.coc_max, potential_radius, potential);
+        let coc_min = select(node.coc_min, potential_radius, potential) * scale;
+        let coc_max = select(node.coc_max, potential_radius, potential) * scale;
         let node_low = vec2<f32>(node.bounds.xy) + shift * coc_min;
         let node_high = vec2<f32>(node.bounds.zw - vec2<u32>(1u)) + shift * coc_max;
         let lo = node_low - tile_high;
@@ -1876,8 +1930,8 @@ fn image_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potentia
         let farthest = max(abs(lo), abs(hi));
         let extent = node.bounds.zw - node.bounds.xy;
         if groups.enabled && coc_min > 0.5 && dot(farthest, farthest) < coc_min * coc_min && extent.x == extent.y && extent.x <= (1u << GROUP_LEVELS) && countOneBits(extent.x) == 1u {
-            var radius = potential_radius;
-            if !potential { radius = clamp(sqrt(node.occupied_area / node.weighted_valid), coc_min, coc_max); }
+            var radius = potential_radius * scale;
+            if !potential { radius = clamp(sqrt(node.occupied_area / node.weighted_valid) * scale, coc_min, coc_max); }
             let texels = resolution / (2.0 * radius);
             let node_center = 0.5 * (node_low + node_high);
             let offset = node_center - tile_center;
@@ -1894,48 +1948,48 @@ fn image_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potentia
                 } else {
                     // Bhatia-Davis bound of the validity weights.
                     let mean = node.weighted_valid / area;
-                    let high = 1.0 / (coc_min * coc_min);
-                    let covered = mean * coc_max * coc_max >= 0.9999;
-                    let low = select(0.0, 1.0 / (coc_max * coc_max), covered);
+                    let high = 1.0 / (node.coc_min * node.coc_min);
+                    let covered = mean * node.coc_max * node.coc_max >= 0.9999;
+                    let low = select(0.0, 1.0 / (node.coc_max * node.coc_max), covered);
                     spread = area * sqrt(max((high - mean) * (mean - low), 0.0)) + node_deviation(reference, near_tree) / groups.reference;
                 }
                 if deviation * spread <= share {
                     let middle = node_center - vec2<f32>(destination);
-                    let weight = image_mean_weight(vec2<f32>(0.5) - middle / (2.0 * radius), extent.x, radius, texels);
+                    let weight = image_mean_weight(vec2<f32>(0.5) - middle / (2.0 * radius), extent.x, radius, texels) * channels;
                     if potential {
-                        let inverse = 1.0 / (potential_radius * potential_radius);
+                        let inverse = 1.0 / (radius * radius);
                         result.premul += node.occupied_area * inverse * weight;
                         result.valid += area * inverse * weight;
                     } else {
-                        result.premul += node.weighted_premul * weight;
-                        result.valid += node.weighted_valid * weight;
-                        result.presence = max(result.presence, select(vec4<f32>(0.0), vec4<f32>(coc_max), weight > vec4<f32>(0.0)));
+                        result.premul += node.weighted_premul * weight * inverse_scale;
+                        result.valid += node.weighted_valid * weight * inverse_scale;
+                        result.presence = max(result.presence, select(vec4<f32>(0.0), vec4<f32>(node.coc_max), weight > vec4<f32>(0.0)));
                     }
                     reference = node.subtree_end;
                     continue;
                 }
             }
         }
-        if groups.enabled && dot(farthest, farthest) >= coc_min * coc_min && is_image_edge(node, reference, near_tree, potential_radius) {
-            var radius = potential_radius;
-            if !potential { radius = clamp(sqrt(node.occupied_area / node.weighted_valid), coc_min, coc_max); }
+        if groups.enabled && dot(farthest, farthest) >= coc_min * coc_min && is_image_edge(node, reference, near_tree, potential_radius, scale) {
+            var radius = potential_radius * scale;
+            if !potential { radius = clamp(sqrt(node.occupied_area / node.weighted_valid) * scale, coc_min, coc_max); }
             let middle = 0.5 * (node_low + node_high) - vec2<f32>(destination);
-            let weight = image_edge_weight(middle, extent.x, radius, resolution / (2.0 * radius));
+            let weight = image_edge_weight(middle, extent.x, radius, resolution / (2.0 * radius)) * channels;
             if potential {
-                let inverse = 1.0 / (potential_radius * potential_radius);
+                let inverse = 1.0 / (radius * radius);
                 result.premul += node.occupied_area * inverse * weight;
                 result.valid += f32(extent.x * extent.y) * inverse * weight;
             } else {
-                result.premul += node.weighted_premul * weight;
-                result.valid += node.weighted_valid * weight;
-                result.presence = max(result.presence, select(vec4<f32>(0.0), vec4<f32>(coc_max), weight > vec4<f32>(0.0)));
+                result.premul += node.weighted_premul * weight * inverse_scale;
+                result.valid += node.weighted_valid * weight * inverse_scale;
+                result.presence = max(result.presence, select(vec4<f32>(0.0), vec4<f32>(node.coc_max), weight > vec4<f32>(0.0)));
             }
             reference = node.subtree_end;
             continue;
         }
         for (var child = 0u; child < 4u; child++) {
             if has_leaf(node, child) {
-                let leaf = image_leaf(leaf_position(node, child), destination, sign_value, near_tree, potential_radius);
+                let leaf = image_leaf(leaf_position(node, child), destination, sign_value, near_tree, potential_radius, scale, mask);
                 result.premul += leaf.premul;
                 result.valid += leaf.valid;
                 result.presence = max(result.presence, leaf.presence);
@@ -1959,7 +2013,7 @@ fn integrate_disk(destination: vec2<u32>, sign_value: f32, search_radius: f32, n
     if frame.x == 1u && frame.y == 1u {
         return disk_leaf(vec2<u32>(0u), origin, destination, sign_value, search_radius, near_tree, CHANNEL_MASK);
     }
-    if !STREAMED && is_image_aperture() { return image_tree(destination, sign_value, near_tree, 0.0); }
+    if !STREAMED && walks_image(sign_value) { return image_channels(destination, sign_value, near_tree, 0.0, CHANNEL_MASK); }
     // Stackless preorder walk: `skip` holds, per channel, the end of the
     // subtree that channel has already settled. A private stack costs every
     // pixel of the gather its register budget.
@@ -2130,9 +2184,9 @@ fn potential_tree(destination: vec2<u32>, radii: vec4<f32>, sign_value: f32, ori
     if frame.x == 1u && frame.y == 1u {
         return potential_leaf(vec2<u32>(0u), origin, destination, radii, sign_value, same_radius, root_mask);
     }
-    if !STREAMED && is_image_aperture() && same_radius {
-        result = image_tree(destination, sign_value, true, radii.x);
-        result.presence = radii;
+    if !STREAMED && walks_image(sign_value) && same_radius {
+        result = image_channels(destination, sign_value, true, radii.x, root_mask);
+        result.presence = radii * channel_mask_vec(root_mask);
         return result;
     }
     // Stackless like `integrate_disk`; channels without a radius are settled

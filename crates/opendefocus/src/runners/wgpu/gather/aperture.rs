@@ -65,8 +65,8 @@ fn validate_aperture_mips(
     Ok(())
 }
 
-/// Whether the exact gather aggregates nodes through `aperture`: square apertures with a mip chain, without lens
-/// effects, which weigh a group differently at every position.
+/// Whether the exact gather aggregates nodes through `aperture`: square apertures with a mip chain, without the lens
+/// effects that weigh a group differently at every position. Axial aberration only scales each channel's aperture.
 pub(super) fn aperture_is_grouped(
     aperture: &MipmapBuffer,
     lens: Option<&ConvolveSettings>,
@@ -76,7 +76,7 @@ pub(super) fn aperture_is_grouped(
     resolution.x == resolution.y
         && resolution.x <= MAX_GROUPED_SIDE
         && aperture.get_images_view().len() > 1
-        && !flags.intersects(GlobalFlags::USE_NON_UNIFORM | GlobalFlags::AXIAL_ABERRATION_ENABLE)
+        && !flags.contains(GlobalFlags::USE_NON_UNIFORM)
 }
 
 /// Reads the RGBA texels of an aperture mip.
