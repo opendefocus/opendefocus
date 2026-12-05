@@ -153,7 +153,7 @@ pub(crate) fn adaptive_source_padding(settings: &datamodel::Settings) -> u32 {
         aperture_padding = (aperture_padding as f64 * scale as f64).ceil() as u32;
     }
     let padding = aperture_padding.saturating_mul(2).saturating_add(16);
-    if settings.non_uniform.astigmatism.enable && settings.non_uniform.astigmatism.amount > 0.0 {
+    if settings.non_uniform.astigmatism.enable && settings.non_uniform.astigmatism.amount != 0.0 {
         padding.max(
             settings
                 .render

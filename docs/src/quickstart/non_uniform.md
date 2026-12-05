@@ -8,6 +8,8 @@ For a detailed technical explanations about these effects, like how they occur p
 
 Each effect has its own group with an **Enable** checkbox. Its other parameters are greyed out until the checkbox is on.
 
+A negative **Amount** reverses an effect: catseye cuts from the other side, astigmatism stretches the other way, the barndoors move outward and cut less, and axial aberration swaps its colours.
+
 The **Inverse Foreground** parameter, at the top of the Non-Uniform tab, is on by default. See [Inverse non uniform in foreground](#inverse-non-uniform-in-foreground).
 
 ---
@@ -15,7 +17,7 @@ The **Inverse Foreground** parameter, at the top of the Non-Uniform tab, is on b
 ## Catseye
 [<i class="fa-solid fa-cat"></i> Catseye](../detailed/non_uniform/catseye.md) is an effect that cuts the bokeh by itself depending on the position. It is not visible in the center, but most visible in the edges.
 
-Its parameters are **Amount** (0 to 2, slider up to 1, default 0.5), **Gamma**, **Softness** and **Inverse**.
+Its parameters are **Amount** (-2 to 2, slider -1 to 1, default 0.5), **Gamma**, **Softness** and **Inverse**.
 
 ![Catseye](../assets/catseye.jpg)
 

@@ -367,7 +367,7 @@ impl Viewer {
         let catseye = &mut non_uniform.catseye;
         changed |= ui.checkbox(&mut catseye.enable, "Enable catseye").changed();
         ui.add_enabled_ui(catseye.enable, |ui| {
-            changed |= slider(ui, &mut catseye.amount, 0.0..=2.0, "catseye amount");
+            changed |= slider(ui, &mut catseye.amount, -2.0..=2.0, "catseye amount");
             changed |= ui
                 .checkbox(&mut catseye.inverse, "Inverse catseye")
                 .changed();
@@ -392,7 +392,7 @@ impl Viewer {
             .checkbox(&mut barndoors.enable, "Enable barndoors")
             .changed();
         ui.add_enabled_ui(barndoors.enable, |ui| {
-            changed |= slider(ui, &mut barndoors.amount, 0.0..=2.0, "barndoors amount");
+            changed |= slider(ui, &mut barndoors.amount, -2.0..=2.0, "barndoors amount");
             changed |= ui
                 .checkbox(&mut barndoors.inverse, "Inverse barndoors")
                 .changed();
@@ -414,7 +414,12 @@ impl Viewer {
             .checkbox(&mut astigmatism.enable, "Enable astigmatism")
             .changed();
         ui.add_enabled_ui(astigmatism.enable, |ui| {
-            changed |= slider(ui, &mut astigmatism.amount, 0.0..=2.0, "astigmatism amount");
+            changed |= slider(
+                ui,
+                &mut astigmatism.amount,
+                -2.0..=2.0,
+                "astigmatism amount",
+            );
             changed |= slider(ui, &mut astigmatism.gamma, 0.2..=4.0, "astigmatism gamma");
         });
         ui.separator();

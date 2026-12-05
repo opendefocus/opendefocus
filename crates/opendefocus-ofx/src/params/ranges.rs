@@ -16,13 +16,11 @@ pub const DISPLAY_RANGES: &[(&str, f64, f64)] = &[
     ("bokehBlades", 3.0, 16.0),
     ("bokehAngle", -180.0, 180.0),
     ("bokehAspectRatio", 0.0, 2.0),
-    ("catseyeAmount", 0.0, 1.0),
+    ("catseyeAmount", -1.0, 1.0),
     ("catseyeGamma", 0.2, 4.0),
     ("catseyeSoftness", 0.01, 1.0),
     ("barndoorsGamma", 0.2, 4.0),
     ("astigmatismGamma", 0.2, 4.0),
-    // Nuke's range starts at -1, but the renderer rejects a negative amount, so the slider
-    // starts at 0. The hard range accepts the renderer's values up to 10.
     ("axialAberrationAmount", -1.0, 1.0),
 ];
 

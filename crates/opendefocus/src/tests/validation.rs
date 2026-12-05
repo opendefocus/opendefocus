@@ -311,66 +311,71 @@ fn lens_center_must_be_finite() {
 
 #[cfg(feature = "wgpu")]
 #[test]
-/// Verifies catseye amount, softness and gamma are checked only when catseye is enabled.
+/// Verifies catseye amount, softness and gamma are checked only when catseye is enabled, and a negative amount is
+/// accepted.
 fn catseye_parameters_are_checked_only_when_enabled() {
     let mut settings = depth_settings();
-    settings.non_uniform.catseye.amount = -0.1;
+    settings.non_uniform.catseye.amount = f32::NAN;
     settings.non_uniform.catseye.gamma = 0.0;
     assert!(validate_adaptive_settings(&settings).is_ok());
 
     settings.non_uniform.catseye.enable = true;
-    assert_eq!(
-        rejection(&settings),
-        "catseye parameters must be finite and nonnegative"
-    );
-    settings.non_uniform.catseye.amount = 0.5;
+    assert_eq!(rejection(&settings), "catseye amount must be finite");
+    settings.non_uniform.catseye.amount = -0.5;
     settings.non_uniform.catseye.softness = -1.0;
     assert_eq!(
         rejection(&settings),
-        "catseye parameters must be finite and nonnegative"
+        "catseye softness must be finite and nonnegative"
     );
     settings.non_uniform.catseye.softness = 0.2;
     assert_eq!(rejection(&settings), "catseye gamma must be positive");
+    settings.non_uniform.catseye.gamma = 1.0;
+    assert!(validate_adaptive_settings(&settings).is_ok());
 }
 
 #[cfg(feature = "wgpu")]
 #[test]
-/// Verifies barndoor edge values and gamma are checked only when barndoors are enabled.
+/// Verifies barndoor amount, sides and gamma are checked only when barndoors are enabled, and a negative amount is
+/// accepted.
 fn barndoor_parameters_are_checked_only_when_enabled() {
     let mut settings = depth_settings();
+    settings.non_uniform.barndoors.amount = f32::INFINITY;
     settings.non_uniform.barndoors.top = -1.0;
     settings.non_uniform.barndoors.gamma = -1.0;
     assert!(validate_adaptive_settings(&settings).is_ok());
 
     settings.non_uniform.barndoors.enable = true;
+    assert_eq!(rejection(&settings), "barndoor amount must be finite");
+    settings.non_uniform.barndoors.amount = -0.5;
     assert_eq!(
         rejection(&settings),
-        "barndoor parameters must be finite and nonnegative"
+        "barndoor sides must be finite and nonnegative"
     );
     settings.non_uniform.barndoors.top = 0.0;
     settings.non_uniform.barndoors.right = f32::NAN;
     assert_eq!(
         rejection(&settings),
-        "barndoor parameters must be finite and nonnegative"
+        "barndoor sides must be finite and nonnegative"
     );
     settings.non_uniform.barndoors.right = 0.0;
     assert_eq!(rejection(&settings), "barndoor gamma must be positive");
+    settings.non_uniform.barndoors.gamma = 1.0;
+    assert!(validate_adaptive_settings(&settings).is_ok());
 }
 
 #[cfg(feature = "wgpu")]
 #[test]
-/// Verifies astigmatism amount and gamma are checked only when astigmatism is enabled.
+/// Verifies astigmatism amount and gamma are checked only when astigmatism is enabled, and a negative amount is
+/// accepted.
 fn astigmatism_parameters_are_checked_only_when_enabled() {
     let mut settings = depth_settings();
-    settings.non_uniform.astigmatism.amount = -1.0;
+    settings.non_uniform.astigmatism.amount = f32::NAN;
     assert!(validate_adaptive_settings(&settings).is_ok());
 
     settings.non_uniform.astigmatism.enable = true;
-    assert_eq!(
-        rejection(&settings),
-        "astigmatism amount must be finite and nonnegative"
-    );
-    settings.non_uniform.astigmatism.amount = 0.5;
+    assert_eq!(rejection(&settings), "astigmatism amount must be finite");
+    settings.non_uniform.astigmatism.amount = -0.5;
+    assert!(validate_adaptive_settings(&settings).is_ok());
     settings.non_uniform.astigmatism.gamma = 0.0;
     assert_eq!(rejection(&settings), "astigmatism gamma must be positive");
 }
@@ -384,13 +389,10 @@ fn axial_aberration_amount_and_color_type_are_checked() {
     settings.non_uniform.axial_aberration.amount = f32::NAN;
     assert_eq!(
         rejection(&settings),
-        "axial aberration amount must be finite and nonnegative"
+        "axial aberration amount must be finite"
     );
     settings.non_uniform.axial_aberration.amount = -0.5;
-    assert_eq!(
-        rejection(&settings),
-        "axial aberration amount must be finite and nonnegative"
-    );
+    assert!(validate_adaptive_settings(&settings).is_ok());
 
     settings.non_uniform.axial_aberration.amount = 0.5;
     for color_type in [3, -1] {

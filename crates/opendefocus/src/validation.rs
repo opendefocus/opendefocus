@@ -146,24 +146,26 @@ fn validate_camera_coc(
     Ok(())
 }
 
-/// Rejects lens effect parameters that are non-finite, negative or otherwise unusable.
+/// Rejects lens effect parameters that are non-finite, negative or otherwise unusable. Amounts may be negative: they
+/// reverse the effect.
 ///
 /// # Errors
 /// Returns [`Error::AdaptiveSettingsUnsupported`] naming the rejected setting.
 fn validate_lens_effects(lens: &datamodel::non_uniform::Settings) -> Result<()> {
-    if lens.catseye.enable
-        && [lens.catseye.amount, lens.catseye.softness]
-            .iter()
-            .any(|value| !value.is_finite() || *value < 0.0)
-    {
-        return reject("catseye parameters must be finite and nonnegative");
+    if lens.catseye.enable && !lens.catseye.amount.is_finite() {
+        return reject("catseye amount must be finite");
+    }
+    if lens.catseye.enable && (!lens.catseye.softness.is_finite() || lens.catseye.softness < 0.0) {
+        return reject("catseye softness must be finite and nonnegative");
     }
     if lens.catseye.enable && (!lens.catseye.gamma.is_finite() || lens.catseye.gamma <= 0.0) {
         return reject("catseye gamma must be positive");
     }
+    if lens.barndoors.enable && !lens.barndoors.amount.is_finite() {
+        return reject("barndoor amount must be finite");
+    }
     if lens.barndoors.enable
         && [
-            lens.barndoors.amount,
             lens.barndoors.top,
             lens.barndoors.bottom,
             lens.barndoors.left,
@@ -172,15 +174,13 @@ fn validate_lens_effects(lens: &datamodel::non_uniform::Settings) -> Result<()> 
         .iter()
         .any(|value| !value.is_finite() || *value < 0.0)
     {
-        return reject("barndoor parameters must be finite and nonnegative");
+        return reject("barndoor sides must be finite and nonnegative");
     }
     if lens.barndoors.enable && (!lens.barndoors.gamma.is_finite() || lens.barndoors.gamma <= 0.0) {
         return reject("barndoor gamma must be positive");
     }
-    if lens.astigmatism.enable
-        && (!lens.astigmatism.amount.is_finite() || lens.astigmatism.amount < 0.0)
-    {
-        return reject("astigmatism amount must be finite and nonnegative");
+    if lens.astigmatism.enable && !lens.astigmatism.amount.is_finite() {
+        return reject("astigmatism amount must be finite");
     }
     if lens.astigmatism.enable
         && (!lens.astigmatism.gamma.is_finite() || lens.astigmatism.gamma <= 0.0)
@@ -188,8 +188,8 @@ fn validate_lens_effects(lens: &datamodel::non_uniform::Settings) -> Result<()> 
         return reject("astigmatism gamma must be positive");
     }
     if lens.axial_aberration.enable {
-        if !lens.axial_aberration.amount.is_finite() || lens.axial_aberration.amount < 0.0 {
-            return reject("axial aberration amount must be finite and nonnegative");
+        if !lens.axial_aberration.amount.is_finite() {
+            return reject("axial aberration amount must be finite");
         }
         if !(0..=2).contains(&lens.axial_aberration.color_type) {
             return reject("unknown axial aberration color type");
