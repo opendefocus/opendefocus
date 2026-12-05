@@ -1775,6 +1775,44 @@ fn image_weight_deviation(uv: vec2<f32>, side: f32, skew: f32, texels: f32, last
     return textureSampleLevel(aperture, linear_sampler, uv, GROUP_LEVELS + level, lod).x;
 }
 
+// Whether `image_tree` may weigh node `index`, which lies across the edge of
+// the disc, with its mean aperture weight, as the plain disc weighs such nodes
+// in blocks: a small square whose pixels are valid and have nearly one CoC and
+// colour, or for a potential disc of `potential_radius` are all occupied or
+// none.
+fn is_image_edge(node: IntegralNode, index: u32, near_tree: bool, potential_radius: f32) -> bool {
+    let extent = node.bounds.zw - node.bounds.xy;
+    let side = f32(extent.x);
+    let area = side * side;
+    if extent.x != extent.y || extent.x > EDGE_MAX_SIDE || countOneBits(extent.x) != 1u { return false; }
+    if potential_radius > 0.5 {
+        return potential_radius >= EDGE_MIN_RADIUS_SIDES * side
+            && (node.occupied_area <= 0.0 || node.occupied_area >= EDGE_MIN_VALID * area);
+    }
+    if node.coc_max - node.coc_min > EDGE_MAX_COC_RANGE || node.coc_min < EDGE_MIN_RADIUS_SIDES * side { return false; }
+    if node.occupied_area < EDGE_MIN_VALID * area { return false; }
+    let color = node.weighted_premul.xyz;
+    return node_deviation(index, near_tree) < EDGE_MAX_VARIATION * max(max(color.x, color.y), color.z);
+}
+
+// Mean aperture weight of the pixels of a square node of `side` pixels whose
+// centre lies at `middle` from the destination, through a disc of `radius`:
+// the samples the exact walk takes, in one loop that every pixel of a tile
+// runs alike.
+fn image_edge_weight(middle: vec2<f32>, side: u32, radius: f32, texels: f32) -> vec4<f32> {
+    var sum = vec4<f32>(0.0);
+    let first = middle - 0.5 * f32(side - 1u);
+    for (var y = 0u; y < side; y++) {
+        for (var x = 0u; x < side; x++) {
+            let uv = vec2<f32>(0.5) - (first + vec2<f32>(f32(x), f32(y))) / (2.0 * radius);
+            let normalized = 2.0 * uv - vec2<f32>(1.0);
+            // The exact walk clips its samples to the disc; the aperture texture is not.
+            if dot(normalized, normalized) < 1.0 { sum += image_square_weight(uv, 1u, texels); }
+        }
+    }
+    return sum / f32(side * side);
+}
+
 // Contribution of one pixel to `image_tree`.
 fn image_leaf(position: vec2<u32>, destination: vec2<u32>, sign_value: f32, near_tree: bool, potential_radius: f32) -> LensIntegral {
     if potential_radius > 0.5 {
@@ -1794,7 +1832,8 @@ fn image_leaf(position: vec2<u32>, destination: vec2<u32>, sign_value: f32, near
 // `integrate_disk`, or with a potential radius `integrate_potential`, for image
 // apertures. A node is aggregated with its mean aperture weight when the error
 // of that, at most the deviation of its pixels times that of the weights, is
-// below `GROUP_TOLERANCE` of the result.
+// below `GROUP_TOLERANCE` of the result, or when it lies across the edge of the
+// disc and `is_image_edge`.
 fn image_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potential_radius: f32) -> LensIntegral {
     var result = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
     let potential = potential_radius > 0.5;
@@ -1865,6 +1904,23 @@ fn image_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potentia
                     continue;
                 }
             }
+        }
+        if groups.enabled && dot(farthest, farthest) >= coc_min * coc_min && is_image_edge(node, reference, near_tree, potential_radius) {
+            var radius = potential_radius;
+            if !potential { radius = clamp(sqrt(node.occupied_area / node.weighted_valid), coc_min, coc_max); }
+            let middle = 0.5 * (node_low + node_high) - vec2<f32>(destination);
+            let weight = image_edge_weight(middle, extent.x, radius, resolution / (2.0 * radius));
+            if potential {
+                let inverse = 1.0 / (potential_radius * potential_radius);
+                result.premul += node.occupied_area * inverse * weight;
+                result.valid += f32(extent.x * extent.y) * inverse * weight;
+            } else {
+                result.premul += node.weighted_premul * weight;
+                result.valid += node.weighted_valid * weight;
+                result.presence = max(result.presence, select(vec4<f32>(0.0), vec4<f32>(coc_max), weight > vec4<f32>(0.0)));
+            }
+            reference = node.subtree_end;
+            continue;
         }
         for (var child = 0u; child < 4u; child++) {
             if has_leaf(node, child) {

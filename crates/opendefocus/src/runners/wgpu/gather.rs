@@ -27,7 +27,7 @@ use dispatch::GatherBindings;
 pub(super) use dispatch::GatherPipelines;
 use ndarray::Array3;
 use resources::{native_lens, source_is_opaque};
-use validation::{capped_pixels_dominate, integral_trees, reaches_edge_groups};
+use validation::{capped_pixels_dominate, reaches_edge_groups};
 
 /// Channels of every gathered pixel: premultiplied RGBA, then the front-layer transmittance of the sampled gather (the
 /// part of everything under the blurred foreground that stays visible). The exact gathers leave alpha there.
@@ -228,12 +228,6 @@ impl WgpuRunner {
         let (width, height) = (geometry.width, geometry.height);
         let groups_aperture =
             use_integrals && aperture.is_some_and(|aperture| aperture_is_grouped(aperture, lens));
-        let (near_nodes, far_nodes) = integral_trees(
-            prepared,
-            use_integrals,
-            groups_aperture || (aperture.is_none() && reaches_edge_groups(features)),
-            geometry.max_storage,
-        )?;
         let topology =
             self.integral_topology(width, height, use_integrals, geometry.max_storage)?;
         let plain_circle = is_plain_circle(lens, aperture.is_some());
@@ -245,6 +239,7 @@ impl WgpuRunner {
         let corrected_source = prepared.decontaminated_source(source);
         let gather_source = corrected_source.as_ref().unwrap_or(source);
         let source_data = gather_source.as_slice().ok_or(Error::NonContiguousArray)?;
+        let layers = self.upload_prepared_layers(prepared)?;
         let adaptive_gpu::GatherTextures {
             textures:
                 [
@@ -254,10 +249,21 @@ impl WgpuRunner {
                     far_metadata_texture,
                 ],
             max_mip,
-        } = if use_integrals {
-            self.resident_adaptive_base_textures(prepared)?
+        } = self.resident_layer_textures(prepared, &layers, use_integrals)?;
+        let [near_nodes_buffer, far_nodes_buffer] = if use_integrals {
+            self.build_gpu_integral_trees(
+                &layers,
+                &topology,
+                (width, height),
+                groups_aperture || (aperture.is_none() && reaches_edge_groups(features)),
+                geometry.max_storage,
+            )?
         } else {
-            self.resident_adaptive_pyramid(prepared)?
+            [
+                "Adaptive near integral hierarchy",
+                "Adaptive far integral hierarchy",
+            ]
+            .map(|label| self.storage_buffer(label, bytemuck::cast_slice(&[[0u32; 8]])))
         };
         let source_texture =
             self.upload_source_texture(width, height, bytemuck::cast_slice(source_data));
@@ -301,14 +307,6 @@ impl WgpuRunner {
         let search_radii_buffer = self.storage_buffer(
             "Adaptive gather packed near/far search radii",
             bytemuck::cast_slice(&search_radii),
-        );
-        let near_nodes_buffer = self.storage_buffer(
-            "Adaptive near integral hierarchy",
-            bytemuck::cast_slice(&near_nodes),
-        );
-        let far_nodes_buffer = self.storage_buffer(
-            "Adaptive far integral hierarchy",
-            bytemuck::cast_slice(&far_nodes),
         );
         let disc_shift = disc_shift(lens);
         let params = self.uniform_buffer(
@@ -400,7 +398,7 @@ impl WgpuRunner {
     ///
     /// # Errors
     /// Returns `SizeLimitExceeded` when the topology does not fit 16-bit bounds or `max_storage` bytes.
-    fn integral_topology(
+    pub(super) fn integral_topology(
         &self,
         width: u32,
         height: u32,

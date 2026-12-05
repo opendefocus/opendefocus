@@ -261,6 +261,11 @@ disc, and axial aberration has three edges. What to keep:
   discs read every pixel. So do blocks that astigmatism stretches.
 - Colour deviation includes alpha, scaled to the colour. Highlights and noise
   stronger than a tenth of the node stay exact.
+- Image apertures weigh such nodes too (`is_image_edge`), with the node's colour
+  and CoC and the aperture sampled at each of its pixels in one fixed loop. The
+  gain is in not reading the pixels: reading each pixel's CoC to make the
+  weights exact cost most of it. Mean weights from the group layers were off by
+  up to 9% in a grid, and loops bounded to each row's chord were slower.
 
 Streamed gathers read every pixel. Regions that start elsewhere have another grid
 of nodes, so they differ from each other by as much as from the exact render.
@@ -274,10 +279,17 @@ all axial channels at once measured 2.2x on catseye and 2.5x on axial aberration
 Fusing the near and potential walks, which helps the plain disc, gained nothing
 there.
 
-Full-frame host loops (CoC conversion, layer readback, tree build, scans) run in
-bands through `src/parallel.rs`, which falls back to the calling thread on the
-web; that took 47 ms off every 1080p Accurate frame. Use it instead of spawning
+Full-frame host loops (CoC conversion, layer readback, scans) run in bands
+through `src/parallel.rs`, which falls back to the calling thread on the web;
+that took 47 ms off every 1080p Accurate frame. Use it instead of spawning
 threads directly.
+
+The block gather builds its trees on the GPU (`adaptive_integral_tree.wgsl`),
+one pass per block size, from the layer buffer that the layer textures are
+packed from. Building them on eight host threads and uploading them took 40 ms
+of a 1080p frame; the passes take about 1 ms. Streamed gathers still build them
+on the host. Keep frame-sized data on the GPU between stages: one upload or
+readback of a 1080p layer buffer costs about 10 ms.
 
 Moving the node bounds and child references out of the 64-byte integral nodes
 measured 14% to 17% of a plain disc frame at radius 16 to 200 and 8% of a bokeh

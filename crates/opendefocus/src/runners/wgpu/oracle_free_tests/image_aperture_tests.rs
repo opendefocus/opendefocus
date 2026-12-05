@@ -11,8 +11,9 @@ use crate::runners::adaptive::AdaptiveLayerPixel;
 pub(super) const SIZE: (usize, usize) = (203, 171);
 /// Index outside `effect_settings`: no lens effect.
 pub(super) const NO_EFFECT: usize = usize::MAX;
-/// Error an Accurate pixel may have, relative to its value.
-const MAX_RELATIVE_ERROR: f32 = 1e-3;
+/// Error an Accurate pixel may have, relative to its value. Nodes across the disc edge take one CoC and colour, as
+/// the blocks of the plain disc do, which moves the pixels on the rim of the disc by up to half their CoC range.
+const MAX_RELATIVE_ERROR: f32 = 5e-3;
 /// Values below this are compared as if they were this large.
 const REFERENCE_FLOOR: f32 = 0.01;
 /// Strength of the highlights in the test frame.

@@ -17,6 +17,7 @@ pub use stages::adaptive_aperture_integral::{
 };
 pub use stages::adaptive_integral::{
     IntegralPixel, MAX_INTEGRAL_SIDE, build_integral_topology, build_integral_trees_packed,
+    integral_node_count, integral_root_size,
 };
 
 /// WGSL source of the convolution (gather) kernel, embedded at compile time.
@@ -27,6 +28,8 @@ pub const ADAPTIVE_PYRAMID_WGSL: &str = include_str!("shaders/adaptive_pyramid.w
 pub const ADAPTIVE_CLASSIFIER_WGSL: &str = include_str!("shaders/adaptive_classifier.wgsl");
 /// WGSL source of the layer preparation kernel, embedded at compile time.
 pub const ADAPTIVE_PREPARE_WGSL: &str = include_str!("shaders/adaptive_prepare.wgsl");
+/// WGSL source of the integral tree builder, embedded at compile time.
+pub const ADAPTIVE_INTEGRAL_TREE_WGSL: &str = include_str!("shaders/adaptive_integral_tree.wgsl");
 /// WGSL source of the focal and bokeh preview kernel, embedded at compile time.
 pub const ADAPTIVE_PREVIEW_WGSL: &str = include_str!("shaders/adaptive_preview.wgsl");
 

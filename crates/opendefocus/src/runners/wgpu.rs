@@ -9,6 +9,8 @@ mod adaptive_streaming;
 mod classify;
 /// Adaptive gather dispatch and integral-tree subtree ends.
 mod gather;
+/// Integral tree construction on the GPU.
+mod integral_trees;
 /// Near map upload.
 mod near_map;
 /// Compute pipeline creation for the adaptive shaders.
@@ -167,6 +169,8 @@ pub struct WgpuRunner {
     adaptive_pyramid: Option<wgpu::ComputePipeline>,
     /// Packing pipeline that writes the gather layout.
     adaptive_pack: Option<wgpu::ComputePipeline>,
+    /// Integral tree pipeline that sums one level of the near and far trees.
+    adaptive_integral_tree: Option<wgpu::ComputePipeline>,
     /// Sampled gather pipelines for Fast without and with eclipsed bokeh, built on first use.
     adaptive_convolution_sampled: [std::sync::OnceLock<GatherPipelines>; 2],
     /// Exact Accurate gather pipelines, one per lens flag combination, built on first use. Clones of the runner
@@ -430,6 +434,7 @@ impl WgpuRunner {
             adaptive_prepare_compose: None,
             adaptive_pyramid: None,
             adaptive_pack: None,
+            adaptive_integral_tree: None,
             adaptive_convolution_sampled: Default::default(),
             adaptive_convolution_high: std::sync::Arc::default(),
             adaptive_convolution_circle: Default::default(),
@@ -444,7 +449,7 @@ impl WgpuRunner {
         })
     }
 
-    /// Creates a runner and builds the classifier, prepare, pyramid, pack and sample offset pipelines.
+    /// Creates a runner and builds the classifier, prepare, pyramid, pack, integral tree and sample offset pipelines.
     /// # Errors
     /// Returns the errors from [`Self::new`].
     pub async fn new_adaptive() -> Result<Self> {
@@ -458,6 +463,7 @@ impl WgpuRunner {
         runner.adaptive_prepare_compose = Some(compose_layers);
         runner.adaptive_pyramid = Some(Self::create_adaptive_pyramid(&runner.device));
         runner.adaptive_pack = Some(Self::create_adaptive_pack(&runner.device));
+        runner.adaptive_integral_tree = Some(Self::create_adaptive_integral_tree(&runner.device));
         runner.adaptive_sample_offsets = Some(Self::create_adaptive_sample_offsets(&runner.device));
         Ok(runner)
     }
