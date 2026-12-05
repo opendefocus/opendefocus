@@ -146,3 +146,138 @@ fn filter_preview_only_needs_preview_and_bokeh_creator_mode() {
         .set_mode(FilterMode::BokehCreator);
     assert!(viewer.filter_preview_only());
 }
+
+/// Builds a viewer with a visible region and pending changes, ready to render automatically.
+fn dirty_viewer() -> (Viewer, Receiver<Job>) {
+    let (mut viewer, input) = viewer();
+    viewer.original = Some(egui::Context::default().load_texture(
+        "source",
+        egui::ColorImage::filled([4, 3], egui::Color32::BLACK),
+        egui::TextureOptions::default(),
+    ));
+    viewer.visible_region = Some(IVector4 {
+        x: 0,
+        y: 0,
+        z: 4,
+        w: 3,
+    });
+    viewer.mark_dirty();
+    (viewer, input)
+}
+
+/// Checks that a fresh typed edit waits for the debounce instead of rendering.
+#[test]
+fn typed_edit_waits_for_debounce() {
+    let (mut viewer, input) = dirty_viewer();
+    let wait = viewer.schedule_auto_render(false);
+    assert!(wait.is_some_and(|wait| wait <= EDIT_DEBOUNCE));
+    assert!(viewer.dirty);
+    assert!(matches!(input.try_recv(), Err(TryRecvError::Empty)));
+}
+
+/// Checks that a drag renders at once, and that the render counts as cancellable.
+#[test]
+fn drag_renders_without_debounce() {
+    let (mut viewer, input) = dirty_viewer();
+    assert_eq!(viewer.schedule_auto_render(true), None);
+    assert!(viewer.busy);
+    assert!(viewer.rendering);
+    assert!(!viewer.dirty);
+    assert!(matches!(input.try_recv(), Ok(Job::Render { .. })));
+}
+
+/// Checks that changes during a drag do not queue a second render or cancel the running one.
+#[test]
+fn drag_while_rendering_sends_nothing_more() {
+    let (mut viewer, input) = dirty_viewer();
+    viewer.schedule_auto_render(true);
+    input.try_recv().ok();
+    viewer.mark_dirty();
+    assert_eq!(viewer.schedule_auto_render(true), None);
+    assert!(viewer.dirty);
+    assert!(matches!(input.try_recv(), Err(TryRecvError::Empty)));
+}
+
+/// Checks that a settled edit renders once the debounce has passed.
+#[test]
+fn settled_edit_renders() {
+    let (mut viewer, input) = dirty_viewer();
+    viewer.changed_at = Instant::now()
+        .checked_sub(EDIT_DEBOUNCE)
+        .expect("clock is past the debounce");
+    assert_eq!(viewer.schedule_auto_render(false), None);
+    assert!(matches!(input.try_recv(), Ok(Job::Render { .. })));
+}
+
+/// Checks that a cancelled render frees the worker without an error, so the latest settings render next.
+#[test]
+fn cancelled_render_is_not_an_error() {
+    let (jobs, input) = mpsc::channel();
+    let (output, results) = mpsc::channel();
+    let mut viewer = Viewer::from_channels(jobs, results);
+    viewer.busy = true;
+    viewer.rendering = true;
+    viewer.dirty = true;
+    output.send(Ok(Output::Cancelled)).ok();
+    viewer.receive(&egui::Context::default());
+    assert!(!viewer.busy);
+    assert!(!viewer.rendering);
+    assert!(viewer.dirty);
+    assert!(viewer.error.is_none());
+    drop(input);
+}
+
+/// Runs one viewer frame with the primary button held at the window centre.
+fn frame_with_button_held(ctx: &egui::Context, viewer: &mut Viewer, events: Vec<egui::Event>) {
+    let mut frame = eframe::Frame::_new_kittest();
+    let mut output = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            events,
+            ..Default::default()
+        },
+        |ui| eframe::App::ui(viewer, ui, &mut frame),
+    );
+    output.textures_delta.clear();
+}
+
+/// Checks through whole viewer frames that changes made while a pointer button is held render
+/// without waiting for release, one render at a time.
+#[test]
+fn held_pointer_renders_each_change_after_the_previous_render() {
+    let ctx = egui::Context::default();
+    let (jobs, input) = mpsc::channel();
+    let (output, results) = mpsc::channel();
+    let mut viewer = Viewer::from_channels(jobs, results);
+    viewer.original = Some(ctx.load_texture(
+        "source",
+        egui::ColorImage::filled([64, 48], egui::Color32::BLACK),
+        egui::TextureOptions::default(),
+    ));
+    let centre = egui::pos2(250.0, 300.0);
+    frame_with_button_held(
+        &ctx,
+        &mut viewer,
+        vec![
+            egui::Event::PointerMoved(centre),
+            egui::Event::PointerButton {
+                pos: centre,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::default(),
+            },
+        ],
+    );
+    assert!(matches!(input.try_recv(), Ok(Job::Render { .. })));
+    viewer.mark_dirty();
+    frame_with_button_held(&ctx, &mut viewer, Vec::new());
+    assert!(matches!(input.try_recv(), Err(TryRecvError::Empty)));
+    output
+        .send(Ok(Output::Cancelled))
+        .expect("viewer receives results");
+    frame_with_button_held(&ctx, &mut viewer, Vec::new());
+    assert!(matches!(input.try_recv(), Ok(Job::Render { .. })));
+}
