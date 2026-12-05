@@ -192,6 +192,12 @@ catseye never executes slowed catseye by 20% before the specialization and not
 at all after it. Specialize a pipeline rather than branching on a uniform for
 whole features. Replacing the per-pixel traversal stacks of the general disk
 and potential walks with per-channel subtree skip points measured 7% to 17%.
+With axial aberration the potential radius differs per channel where the
+channels reach different front sources. Walking the tree once per radius, each
+walk classifying all channels of that radius together and weighing disc edges
+in blocks, took 12% off the frame against classifying every channel of every
+node apart; one radius for all channels was 6% faster still but off by up to
+18% at silhouettes.
 
 The same specialization gained nothing for the sampled (Fast) gather, whose
 frames are mostly host work, and 10% for a streamed astigmatic frame; sharing

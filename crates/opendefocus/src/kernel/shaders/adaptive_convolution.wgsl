@@ -2049,6 +2049,33 @@ fn integrate_potential(destination: vec2<u32>, radii: vec4<f32>, sign_value: f32
         if component(radii, channel) > 0.5 { root_mask |= 1u << channel; }
     }
     if root_mask == 0u { return result; }
+    if same_radius || STREAMED || frame.x == 1u && frame.y == 1u {
+        return potential_tree(destination, radii, sign_value, origin, extent, root_mask);
+    }
+    // One walk per radius classifies all of its channels at once: twice as fast
+    // as classifying each channel of every node apart.
+    var pending = root_mask;
+    while pending != 0u {
+        let radius = component(radii, firstTrailingBit(pending));
+        var mask = 0u;
+        for (var channel = 0u; channel < 4u; channel++) {
+            if component(radii, channel) == radius { mask |= 1u << channel; }
+        }
+        mask &= pending;
+        let walk = potential_tree(destination, vec4<f32>(radius), sign_value, origin, extent, mask);
+        result.premul += walk.premul;
+        result.valid += walk.valid;
+        result.presence = max(result.presence, walk.presence);
+        pending &= ~mask;
+    }
+    return result;
+}
+
+// `integrate_potential` for the channels of `root_mask`.
+fn potential_tree(destination: vec2<u32>, radii: vec4<f32>, sign_value: f32, origin: vec2<u32>, extent: vec2<u32>, root_mask: u32) -> LensIntegral {
+    var result = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+    let frame = extent;
+    let same_radius = all(radii == vec4<f32>(radii.x));
     if frame.x == 1u && frame.y == 1u {
         return potential_leaf(vec2<u32>(0u), origin, destination, radii, sign_value, same_radius, root_mask);
     }
