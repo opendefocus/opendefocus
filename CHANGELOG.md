@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.2](https://github.com/opendefocus/opendefocus/compare/v0.3.1...v0.3.2) - 2026-12-05
+
+### Other
+
+- skip the axial potential walk inside fully occupied foreground ([#164](https://github.com/opendefocus/opendefocus/pull/164))
+- skip the potential walk inside fully occupied foreground ([#161](https://github.com/opendefocus/opendefocus/pull/161))
+- walk the far layer in the far occlusion pass ([#160](https://github.com/opendefocus/opendefocus/pull/160))
+- bound the local walk of clipping lens effects by distance ([#159](https://github.com/opendefocus/opendefocus/pull/159))
+- compute the astigmatic rotation once per pixel ([#158](https://github.com/opendefocus/opendefocus/pull/158))
+- widen astigmatic node bounds only where the leaf drops the offset ([#157](https://github.com/opendefocus/opendefocus/pull/157))
+- walk the axial potential disc once per radius ([#155](https://github.com/opendefocus/opendefocus/pull/155))
+- weigh barndoor-cut disc edge nodes in blocks ([#153](https://github.com/opendefocus/opendefocus/pull/153))
+- build the integral trees on the GPU ([#152](https://github.com/opendefocus/opendefocus/pull/152))
+- weigh image aperture nodes across the disc edge once ([#151](https://github.com/opendefocus/opendefocus/pull/151))
+
 ## [0.3.1](https://github.com/opendefocus/opendefocus/compare/v0.3.0...v0.3.1) - 2026-12-04
 
 ### Added
