@@ -62,8 +62,7 @@ pub enum Job {
 
 /// Result of a [`Job`], ready for the UI to display.
 pub enum Output {
-    /// The user dismissed the browser file picker.
-    #[cfg(target_arch = "wasm32")]
+    /// The user dismissed the browser file picker, or a stale render was aborted.
     Cancelled,
     /// The picked focus point and the depth value found there.
     Focus {
@@ -433,7 +432,8 @@ impl Processor {
         })
     }
 
-    /// Renders `region` of the loaded image with the cached renderer and returns its preview.
+    /// Renders `region` of the loaded image with the cached renderer and returns its preview, or
+    /// [`Output::Cancelled`] when the render stopped because the abort flag was raised.
     ///
     /// # Errors
     ///
@@ -513,7 +513,7 @@ impl Processor {
                 .to_owned()
         });
         let start = Instant::now();
-        renderer
+        let rendered = renderer
             .render_stripe(
                 RenderSpecs {
                     full_region,
@@ -524,8 +524,14 @@ impl Processor {
                 depth,
                 filter.cloned(),
             )
-            .await
-            .map_err(|error| anyhow::anyhow!("{error}"))?;
+            .await;
+        if let Err(error) = rendered {
+            // The viewer raises the abort flag only to drop a stale render, so the failure is not an error.
+            if opendefocus::abort::get_aborted() {
+                return Ok(Output::Cancelled);
+            }
+            anyhow::bail!("{error}");
+        }
         let elapsed = start.elapsed();
         Ok(Output::Render {
             preview: preview(

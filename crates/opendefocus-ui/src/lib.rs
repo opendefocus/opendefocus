@@ -40,6 +40,9 @@ use std::{
 
 use web_time::Instant;
 
+/// Quiet time after a keyboard or typed edit before it renders automatically or cancels a stale render.
+const EDIT_DEBOUNCE: Duration = Duration::from_millis(150);
+
 #[cfg(target_arch = "wasm32")]
 use futures_channel::mpsc::UnboundedSender as Sender;
 #[cfg(not(target_arch = "wasm32"))]
@@ -113,6 +116,8 @@ struct Viewer {
     error: Option<String>,
     /// True while the worker is processing a job.
     busy: bool,
+    /// True while the job being processed is a render, which settings changes may cancel.
+    rendering: bool,
     /// True when settings changed and the result needs rendering.
     dirty: bool,
     /// Time of the last settings change, used to debounce automatic renders.
@@ -255,6 +260,7 @@ impl Viewer {
             status: "Load an image to begin".into(),
             error: None,
             busy: false,
+            rendering: false,
             dirty: false,
             changed_at: Instant::now(),
             auto_render: true,
@@ -310,17 +316,48 @@ impl Viewer {
 
     /// Sends a render of the visible region with the current settings.
     ///
-    /// Does nothing unless a filter preview is active or a visible region is known.
+    /// Clears the abort flag first, so a cancellation meant for the previous render cannot stop
+    /// this one. Does nothing unless a filter preview is active or a visible region is known.
     fn render(&mut self) {
         if !self.filter_preview_only() && self.visible_region.is_none() {
             return;
         }
         self.dirty = false;
         self.viewport_dirty = false;
+        opendefocus::abort::set_aborted(false);
         self.send(Job::Render {
             settings: self.settings.clone(),
             region: self.visible_region,
         });
+        self.rendering = self.busy;
+    }
+
+    /// Starts an automatic render of changed settings, or cancels a render they made stale.
+    ///
+    /// While `dragging`, a render starts as soon as the worker is free and running renders finish,
+    /// so the image follows the drag with the latest settings. Other edits wait for
+    /// [`EDIT_DEBOUNCE`]; once it passes, a stale render still running is aborted so the final
+    /// settings render next.
+    ///
+    /// Returns how long to wait before checking again, or `None` when nothing waits on time.
+    fn schedule_auto_render(&mut self, dragging: bool) -> Option<Duration> {
+        if !(self.auto_render || self.viewport_dirty)
+            || !self.dirty
+            || !self.can_render()
+            || (self.visible_region.is_none() && !self.filter_preview_only())
+        {
+            return None;
+        }
+        let quiet = self.changed_at.elapsed();
+        if !dragging && quiet < EDIT_DEBOUNCE {
+            return Some(EDIT_DEBOUNCE.saturating_sub(quiet));
+        }
+        if !self.busy {
+            self.render();
+        } else if self.rendering && !dragging {
+            opendefocus::abort::set_aborted(true);
+        }
+        None
     }
 
     /// Applies all pending worker results to the viewer state without blocking.
@@ -336,12 +373,14 @@ impl Viewer {
                         })
                     );
                     if !self.busy {
+                        self.rendering = false;
                         self.stripe_boundary = None;
                     }
                     self.apply_result(ctx, result);
                 }
                 Err(TryRecvError::Disconnected) => {
                     self.busy = false;
+                    self.rendering = false;
                     self.stripe_boundary = None;
                     self.error = Some("Rendering worker stopped; restart the application".into());
                     break;
@@ -354,7 +393,6 @@ impl Viewer {
     /// Applies one worker result to the viewer state.
     fn apply_result(&mut self, ctx: &egui::Context, result: Result<Output, String>) {
         match result {
-            #[cfg(target_arch = "wasm32")]
             Ok(Output::Cancelled) => {}
             Ok(Output::Focus { x, y, value }) => {
                 self.settings.defocus.circle_of_confusion.focal_plane = value;
@@ -657,7 +695,8 @@ impl eframe::App for Viewer {
             .default_size(310.0)
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.add_enabled_ui(!self.busy, |ui| {
+                    // Settings stay editable during a render so a drag is not cut off when one starts.
+                    ui.add_enabled_ui(!self.busy || self.rendering, |ui| {
                         self.controls(ui);
                     });
                 });
@@ -721,19 +760,9 @@ impl eframe::App for Viewer {
             self.render_requested = false;
             self.render();
         }
-        if (self.auto_render || self.viewport_dirty)
-            && self.dirty
-            && !self.busy
-            && self.can_render()
-            && (self.visible_region.is_some() || self.filter_preview_only())
-        {
-            if self.changed_at.elapsed() >= Duration::from_millis(150)
-                && !ctx.input(|i| i.pointer.any_down())
-            {
-                self.render();
-            } else {
-                ctx.request_repaint_after(Duration::from_millis(150));
-            }
+        let dragging = ctx.input(|i| i.pointer.any_down());
+        if let Some(wait) = self.schedule_auto_render(dragging) {
+            ctx.request_repaint_after(wait);
         }
     }
 }
