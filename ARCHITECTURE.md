@@ -73,6 +73,11 @@ Focus reconstruction reads prepared pixels from the owning source cores across c
   position lies in the node's screen box. Widening every node that way made
   astigmatic frames a third slower. A bound that keeps the offset's correlation
   with the position, one coefficient interval per axis, was tighter but slower.
+- The local walk gathers a disc of at most 2 px. Catseye and barndoors only clip
+  a simple disc, so its distance test bounds their support too, and the leaves
+  weigh what the clip removes at zero. Classifying every node through the lens
+  bounds instead cost 4% to 10% of a frame. Astigmatism and axial aberration
+  move sources and keep the classification.
 - Axial aberration above amount 8 can reverse and enlarge RGB CoC beyond the
   base radius. Padding includes `max(1, abs(1 - abs(amount) / 4))`; preserve native
   per-channel signs and phase rather than enlarging a scalar radius alone.
