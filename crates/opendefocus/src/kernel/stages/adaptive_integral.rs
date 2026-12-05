@@ -176,11 +176,19 @@ pub fn build_integral_topology(width: u32, height: u32) -> Vec<[u32; 4]> {
     topology
 }
 
+/// Nodes in each tree of a `width` by `height` frame, as [`build_integral_topology`] lays them out.
+///
+/// # Panics
+/// Panics when a side is zero or above [`MAX_INTEGRAL_SIDE`].
+pub fn integral_node_count(width: u32, height: u32) -> usize {
+    dyadic_node_count(width, height, integral_root_size(width, height))
+}
+
 /// Side of the root block of a `width` by `height` frame.
 ///
 /// # Panics
 /// Panics when a side is zero or above [`MAX_INTEGRAL_SIDE`].
-fn integral_root_size(width: u32, height: u32) -> u32 {
+pub fn integral_root_size(width: u32, height: u32) -> u32 {
     assert!(
         (1..=MAX_INTEGRAL_SIDE).contains(&width) && (1..=MAX_INTEGRAL_SIDE).contains(&height),
         "integral tree dimensions must be nonzero and 16-bit"

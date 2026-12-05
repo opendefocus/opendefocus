@@ -1,4 +1,5 @@
 //! Packs prepared near and far layers into the integral-tree samples that the exact Accurate gather walks.
+#[cfg(test)]
 use super::deviation::append_node_deviations;
 use super::{AdaptiveLayerPixel, PreparedLayers};
 use crate::kernel::IntegralPixel;
@@ -29,10 +30,11 @@ pub(crate) fn build_gather_integral_nodes(
 }
 
 /// Builds the packed near and far trees of `prepared` like [`build_gather_integral_nodes`], with the deviation of every
-/// node in records after the nodes.
+/// node in records after the nodes: the host reference of the trees the gather builds on the GPU.
 ///
 /// # Errors
 /// Returns `InvalidDimensions` or `SizeLimitExceeded` when the prepared layer size is invalid for the integral trees.
+#[cfg(test)]
 pub(crate) fn build_gather_integral_nodes_with_deviations(
     prepared: &PreparedLayers,
 ) -> crate::error::Result<(Vec<[u32; 8]>, Vec<[u32; 8]>)> {

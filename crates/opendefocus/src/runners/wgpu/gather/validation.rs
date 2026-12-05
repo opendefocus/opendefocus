@@ -3,10 +3,7 @@ use super::super::{TileFeatures, WgpuRunner};
 use crate::abort::get_aborted;
 use crate::convolve_settings::ConvolveSettings;
 use crate::error::{Error, Result};
-use crate::runners::adaptive::{
-    AdaptiveLayerPixel, PreparedLayers, build_gather_integral_nodes,
-    build_gather_integral_nodes_with_deviations,
-};
+use crate::runners::adaptive::{AdaptiveLayerPixel, PreparedLayers};
 use ndarray::Array3;
 
 /// Edge length in pixels of a gather tile.
@@ -17,8 +14,6 @@ const OUTPUT_FLOATS_PER_PIXEL: u64 = super::GATHER_OUTPUT_CHANNELS as u64;
 const LAYER_FLOATS_PER_PIXEL: u64 = 12;
 /// Bytes per float.
 const FLOAT_BYTES: u64 = 4;
-/// Bytes of one packed integral tree node.
-const INTEGRAL_NODE_BYTES: u64 = 32;
 /// CoC radius in pixels above which the fused capped-circle specialization can pay off.
 const FUSED_MIN_RADIUS_PX: f32 = 2.0;
 /// Smallest CoC radius in pixels of a disc whose edge is weighed in blocks; `EDGE_MIN_RADIUS` in the gather shader.
@@ -135,38 +130,6 @@ impl WgpuRunner {
             output_size,
             max_storage,
         })
-    }
-}
-
-/// Builds the packed near and far integral trees for exact Accurate gathers. Other budgets get a placeholder
-/// root, because the shader still binds both buffers. `with_deviations` adds what aggregating nodes needs.
-///
-/// # Errors
-/// Returns `SizeLimitExceeded` when a tree is empty or larger than one storage binding.
-pub(super) fn integral_trees(
-    prepared: &PreparedLayers,
-    use_integrals: bool,
-    with_deviations: bool,
-    max_storage: u64,
-) -> Result<(Vec<[u32; 8]>, Vec<[u32; 8]>)> {
-    if !use_integrals {
-        return Ok((vec![[0u32; 8]], vec![[0u32; 8]]));
-    }
-    let (near, far) = if with_deviations {
-        build_gather_integral_nodes_with_deviations(prepared)?
-    } else {
-        build_gather_integral_nodes(prepared)?
-    };
-    let fits = |nodes: &[[u32; 8]]| {
-        u64::try_from(nodes.len())
-            .ok()
-            .and_then(|len| len.checked_mul(INTEGRAL_NODE_BYTES))
-            .is_some_and(|size| size != 0 && size <= max_storage)
-    };
-    if fits(&near) && fits(&far) {
-        Ok((near, far))
-    } else {
-        Err(Error::SizeLimitExceeded)
     }
 }
 

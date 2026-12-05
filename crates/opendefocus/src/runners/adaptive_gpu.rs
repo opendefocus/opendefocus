@@ -19,6 +19,7 @@ impl WgpuRunner {
     /// Builds the reduced layer pyramid and keeps it on the GPU for the gather.
     /// # Errors
     /// Returns `AdaptiveCancelled` when an abort is requested while the pyramid is built, or a GPU error when a resource cannot be created.
+    #[cfg(test)]
     pub(super) fn resident_adaptive_pyramid(
         &self,
         prepared: &PreparedLayers,
@@ -46,14 +47,16 @@ impl WgpuRunner {
         prepared: &PreparedLayers,
         base_only: bool,
     ) -> Result<GatherTextures> {
-        let reduce = self
-            .adaptive_pyramid
-            .as_ref()
-            .ok_or(Error::AdaptiveClassifierUnavailable)?;
-        let pack = self
-            .adaptive_pack
-            .as_ref()
-            .ok_or(Error::AdaptiveClassifierUnavailable)?;
+        let layers = self.upload_prepared_layers(prepared)?;
+        self.resident_layer_textures(prepared, &layers, base_only)
+    }
+
+    /// Uploads the pixels of `prepared`, [`LAYER_PIXEL_BYTES`] each, for the layer textures and the integral trees.
+    ///
+    /// # Errors
+    /// Returns `InvalidDimensions` when the layers do not match their size, and `SizeLimitExceeded` when they do not
+    /// fit a texture or one storage binding.
+    pub(super) fn upload_prepared_layers(&self, prepared: &PreparedLayers) -> Result<wgpu::Buffer> {
         let width = u32::try_from(prepared.width).map_err(|_| Error::SizeLimitExceeded)?;
         let height = u32::try_from(prepared.height).map_err(|_| Error::SizeLimitExceeded)?;
         if width == 0
@@ -71,16 +74,40 @@ impl WgpuRunner {
         {
             return Err(Error::SizeLimitExceeded);
         }
+        Ok(self.storage_buffer(
+            "Adaptive resident layer input",
+            bytemuck::cast_slice(&prepared.pixels),
+        ))
+    }
+
+    /// Packs `layers`, the upload of `prepared` by [`Self::upload_prepared_layers`], into the layer textures and their
+    /// reduced mips; with `base_only` into the base level only.
+    ///
+    /// # Errors
+    /// Returns `AdaptiveClassifierUnavailable` without the pyramid pipelines, `AdaptiveCancelled` when an abort is
+    /// requested, or a GPU error when a texture cannot be created.
+    pub(super) fn resident_layer_textures(
+        &self,
+        prepared: &PreparedLayers,
+        layers: &wgpu::Buffer,
+        base_only: bool,
+    ) -> Result<GatherTextures> {
+        let reduce = self
+            .adaptive_pyramid
+            .as_ref()
+            .ok_or(Error::AdaptiveClassifierUnavailable)?;
+        let pack = self
+            .adaptive_pack
+            .as_ref()
+            .ok_or(Error::AdaptiveClassifierUnavailable)?;
+        let (width, height) = (prepared.width as u32, prepared.height as u32);
         let mip_count = if base_only {
             1
         } else {
             width.max(height).ilog2() + 1
         };
         let textures = self.create_layer_textures(width, height, mip_count);
-        let mut source = self.storage_buffer(
-            "Adaptive resident layer input",
-            bytemuck::cast_slice(&prepared.pixels),
-        );
+        let mut source = layers.clone();
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
