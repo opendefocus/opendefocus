@@ -2082,6 +2082,32 @@ fn integrate_potential(destination: vec2<u32>, radii: vec4<f32>, sign_value: f32
     return result;
 }
 
+// Whether every near pixel that the potential disc of `radius` weighs is fully
+// occupied, so that its occupancy is one whatever the weights. Walks the near
+// tree without lens weights: occupied nodes and nodes outside the disc end
+// their subtree; any other node it would weigh ends the walk.
+fn potential_fully_occupied(destination: vec2<u32>, radius: f32) -> bool {
+    let count = tree_length();
+    var reference = 0u;
+    while reference < count {
+        let node = load_node(reference, true);
+        let area = f32((node.bounds.z - node.bounds.x) * (node.bounds.w - node.bounds.y));
+        if node.occupied_area >= area {
+            reference = node.subtree_end;
+            continue;
+        }
+        let classification = aperture_node_class(node.bounds, destination, radius, radius, 1.0, 1.0);
+        if classification.empty_mask == CHANNEL_MASK {
+            reference = node.subtree_end;
+        } else if classification.accept_mask == CHANNEL_MASK || is_quad(node) || (node.leaves >> 28u) != 0u {
+            return false;
+        } else {
+            reference += 1u;
+        }
+    }
+    return true;
+}
+
 // `integrate_potential` for the channels of `root_mask`.
 fn potential_tree(destination: vec2<u32>, radii: vec4<f32>, sign_value: f32, origin: vec2<u32>, extent: vec2<u32>, root_mask: u32) -> LensIntegral {
     var result = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
@@ -3038,6 +3064,11 @@ fn exact_pixel(position: vec2<u32>) -> vec4<f32> {
             potential = LensIntegral(
                 vec4<f32>(fused_potential.x), vec4<f32>(fused_potential.y), vec4<f32>(0.0),
             );
+        } else if all(front.presence == vec4<f32>(front.presence.x)) && (lens_flags() & GLOBAL_AXIAL_ABERRATION) == 0u
+            && potential_fully_occupied(position, front.presence.x) {
+            // Inside a foreground surface the occupancy is one, which selects the
+            // front's own validity as its normaliser; the walk would only confirm it.
+            potential = LensIntegral(vec4<f32>(1.0), vec4<f32>(1.0), vec4<f32>(0.0));
         } else {
             potential = integrate_potential(position, front.presence, 1.0, vec2<u32>(0u), settings.frame.xy);
         }
