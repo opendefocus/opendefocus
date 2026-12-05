@@ -114,6 +114,12 @@ Focus reconstruction reads prepared pixels from the owning source cores across c
   outer quarter of the potential radius; a 0.99 to 1 ramp switched between the
   two normalizers within about a pixel and drew a ring inside the blurred red
   sphere at focal 5.44 and hard edges along the near floor at 18.70.
+  Where every near pixel that the potential disc weighs is fully occupied, the
+  occupancy is one whatever the lens weights, so the block gather skips the
+  potential walk. A walk without lens weights proves it: occupied nodes and
+  nodes outside the disc end their subtree, any other node it would weigh ends
+  the proof. Inside foreground surfaces that removes most of the potential walk
+  (catseye with astigmatism 18% faster, the generated bokeh image 24%).
 - The far layer is one normalized gather, so far surfaces need their own
   occlusion: otherwise a strongly blurred far background bleeds through a less
   blurred far surface in front of it, and the hand-over from the sharp source
