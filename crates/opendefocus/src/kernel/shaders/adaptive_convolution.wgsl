@@ -2199,7 +2199,11 @@ fn integrate_local(destination: vec2<u32>, origin: vec2<u32>, extent: vec2<u32>)
     var result = LocalIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
     let frame = extent;
     if frame.x == 0u || frame.y == 0u { return result; }
-    let full_traversal = (lens_flags() & (GLOBAL_USE_NON_UNIFORM | GLOBAL_AXIAL_ABERRATION)) != 0u;
+    // Effects that only clip a simple disc keep its support, which the distance
+    // test bounds; astigmatism and axial aberration move sources.
+    let clips_only = (lens_flags() & (GLOBAL_SIMPLE_DISC | GLOBAL_AXIAL_ABERRATION)) == GLOBAL_SIMPLE_DISC
+        && (non_uniform_flags() & 0x10u) == 0u;
+    let full_traversal = (lens_flags() & (GLOBAL_USE_NON_UNIFORM | GLOBAL_AXIAL_ABERRATION)) != 0u && !clips_only;
     var local_support_radius = 2.5;
     if PLAIN_CIRCLE || (lens_flags() & GLOBAL_SIMPLE_DISC) != 0u {
         if (lens_flags() & GLOBAL_INVERSE_FOREGROUND) != 0u &&
