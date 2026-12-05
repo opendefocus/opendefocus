@@ -119,7 +119,7 @@ pub(super) struct RenderPlan {
 
 /// Returns true when the settings request a non-zero astigmatic warp.
 pub(super) fn astigmatism_active(settings: &Settings) -> bool {
-    settings.non_uniform.astigmatism.enable && settings.non_uniform.astigmatism.amount > 0.0
+    settings.non_uniform.astigmatism.enable && settings.non_uniform.astigmatism.amount != 0.0
 }
 
 /// Returns the source context in pixels each block needs around its core.

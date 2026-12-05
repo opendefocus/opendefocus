@@ -502,3 +502,72 @@ async fn hardware_singular_lens_settings_and_exact_center_keep_constant_frame() 
         );
     }
 }
+
+/// A negative amount reverses an effect. Catseye and astigmatism offset the aperture by the amount times a term
+/// that is odd in the kernel, so the point spread's shift from the plain disc turns around with the sign. Barndoors
+/// and axial aberration are checked to render finite and to differ from the positive amount.
+#[tokio::test]
+#[ignore = "requires an available hardware GPU"]
+async fn hardware_negative_amounts_reverse_lens_effects() {
+    let runner = runner().await;
+    let (w, h) = (96usize, 80usize);
+    let (px, py) = (70usize, 20usize);
+    let source = Array3::from_shape_fn((h, w, 4), |(y, x, c)| {
+        if (x, y) == (px, py) || c == 3 {
+            1.0
+        } else {
+            0.0
+        }
+    });
+    let features = vec![feature(-12.0, 12.0, 2.0); w.div_ceil(16) * h.div_ceil(16)];
+    let prepared = uniform_layers((w, h), |x, y| {
+        let lit = if (x, y) == (px, py) { 1.0 } else { 0.0 };
+        far_pixel([lit, lit, lit, 1.0], -12.0)
+    });
+    let render = |effect: usize, amount: f32| {
+        let mut settings = effect_settings(effect, (w, h), (48.0, 40.0));
+        let lens = &mut settings.non_uniform;
+        match effect {
+            0 => lens.catseye.amount = amount,
+            1 => lens.barndoors.amount = amount,
+            2 => lens.astigmatism.amount = amount,
+            3 => lens.axial_aberration.amount = amount,
+            _ => {}
+        }
+        crate::validate_adaptive_settings(&settings).unwrap();
+        let lens = lens_for(&settings, (w, h), None);
+        let (source, prepared, features, runner) = (&source, &prepared, &features, &runner);
+        async move {
+            let output = runner
+                .gather_adaptive_frame_with_lens(
+                    source,
+                    prepared,
+                    features,
+                    12.0,
+                    high(),
+                    Some(&lens),
+                )
+                .await
+                .unwrap();
+            assert!(output.iter().all(|v| v.is_finite()));
+            output
+        }
+    };
+    let plain = moments(&render(6, 0.0).await, 0);
+    for effect in [0usize, 2] {
+        let shift = |m: (f64, f64, f64, f64, f64)| (m.1 - plain.1, m.2 - plain.2);
+        let positive = shift(moments(&render(effect, 0.7).await, 0));
+        let negative = shift(moments(&render(effect, -0.7).await, 0));
+        let length = |v: (f64, f64)| v.0.hypot(v.1);
+        let cosine = (positive.0 * negative.0 + positive.1 * negative.1)
+            / (length(positive) * length(negative));
+        assert!(
+            length(negative) > 0.3 && cosine < -0.9,
+            "effect {effect}: shift {positive:?} at +0.7, {negative:?} at -0.7"
+        );
+    }
+    for effect in [1usize, 3] {
+        let (positive, negative) = (render(effect, 0.7).await, render(effect, -0.7).await);
+        assert!(max_abs_diff(&positive, &negative) > 1e-3, "effect {effect}");
+    }
+}

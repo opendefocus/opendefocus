@@ -485,7 +485,7 @@ pub const PARAMS: &[ParamDef] = &[
         label: "Amount",
         hint: "Strength of the catseye effect",
         kind: ParamKind::Double {
-            min: 0.0,
+            min: -2.0,
             max: 2.0,
             default: 0.5,
         },
@@ -569,7 +569,7 @@ pub const PARAMS: &[ParamDef] = &[
         label: "Amount",
         hint: "Strength of the astigmatism",
         kind: ParamKind::Double {
-            min: 0.0,
+            min: -10.0,
             max: 10.0,
             default: 0.5,
         },
@@ -601,7 +601,7 @@ pub const PARAMS: &[ParamDef] = &[
         label: "Amount",
         hint: "Strength of the barndoors",
         kind: ParamKind::Double {
-            min: 0.0,
+            min: -10.0,
             max: 10.0,
             default: 0.5,
         },
