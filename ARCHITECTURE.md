@@ -68,6 +68,11 @@ Focus reconstruction reads prepared pixels from the owning source cores across c
   circular coverage fringe (2.5-pixel support for a 2-pixel disk). Lens cells can
   aggregate only when spatial opacity and aperture weights are constant. Reuse
   equal-scale bounds queries only for equal signed axial scales.
+- The astigmatic bound of a node widens its shifted box back to the unshifted
+  one only where the leaf could drop the offset: where the destination's pixel
+  position lies in the node's screen box. Widening every node that way made
+  astigmatic frames a third slower. A bound that keeps the offset's correlation
+  with the position, one coefficient interval per axis, was tighter but slower.
 - Axial aberration above amount 8 can reverse and enlarge RGB CoC beyond the
   base radius. Padding includes `max(1, abs(1 - abs(amount) / 4))`; preserve native
   per-channel signs and phase rather than enlarging a scalar radius alone.
