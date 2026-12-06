@@ -178,8 +178,8 @@ fn default_settings(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
 }
 
 /// Native part of the `opendefocus` package: the renderer, the default settings and the error.
-#[pymodule]
-fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+#[pymodule(name = "_native")]
+fn native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRenderer>()?;
     m.add_function(wrap_pyfunction!(default_settings, m)?)?;
     m.add("Error", m.py().get_type::<Error>())?;
