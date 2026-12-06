@@ -196,11 +196,11 @@ jobs:
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: 'circle-of-confusion-wheels-*/*'
+      # Trusted publishing: PyPI trusts this workflow file through the OIDC token, so there is no
+      # API token to store.
       - name: Publish to PyPI
         if: startsWith(inputs.ref || github.ref, 'refs/tags/circle-of-confusion-v')
         uses: PyO3/maturin-action@v1
-        env:
-          MATURIN_PYPI_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
         with:
           command: upload
           args: --non-interactive --skip-existing circle-of-confusion-wheels-*/*
