@@ -4,9 +4,9 @@
 use ndarray::{Array, Array2, Array3, Dimension};
 use numpy::{IntoPyArray, PyArray, PyArray2, PyArray3, PyArrayMethods};
 use opendefocus::OpenDefocusRenderer;
-use opendefocus::datamodel::Settings;
 use opendefocus::datamodel::defocus::DefocusMode;
 use opendefocus::datamodel::render::FilterMode;
+use opendefocus::datamodel::{Settings, Vector2};
 use pyo3::create_exception;
 use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
@@ -91,6 +91,14 @@ impl PyRenderer {
             settings.render.filter.set_mode(FilterMode::Image);
         }
         let mut output: Array3<f32> = to_owned(image)?;
+        // Lens effects are centred on the image unless the settings name another centre, as in the CLI.
+        if settings.render.center == Vector2::default() {
+            let (height, width, _) = output.dim();
+            settings.render.center = Vector2 {
+                x: width as f32 * 0.5,
+                y: height as f32 * 0.5,
+            };
+        }
         let depth: Option<Array2<f32>> = depth.map(to_owned).transpose()?;
         let bokeh: Option<Array3<f32>> = bokeh.map(to_owned).transpose()?;
         py.detach(|| {

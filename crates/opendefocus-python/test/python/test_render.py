@@ -75,6 +75,19 @@ def test_render_takes_typed_settings(renderer: opendefocus.Renderer) -> None:
     assert np.array_equal(result, expected)
 
 
+def test_lens_effects_are_centred_on_the_image(renderer: opendefocus.Renderer) -> None:
+    image = np.zeros((SIZE, SIZE, 4), dtype=np.float32)
+    image[SIZE // 2, 8] = 1.0
+    image[SIZE // 2, SIZE - 1 - 8] = 1.0
+    settings = opendefocus.Settings()
+    settings.defocus.circle_of_confusion.size = RADIUS
+    settings.non_uniform.catseye.enable = True
+    settings.non_uniform.catseye.amount = 1.0
+    alpha = renderer.render(image, settings=settings)[..., 3]
+    assert np.max(alpha) < 0.1, "both points must be blurred"
+    assert np.allclose(alpha, alpha[:, ::-1], atol=0.005), "bokeh not mirrored"
+
+
 def test_unknown_setting_is_an_error(renderer: opendefocus.Renderer) -> None:
     with pytest.raises(
         opendefocus.Error,
