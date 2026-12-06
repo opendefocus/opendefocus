@@ -19,14 +19,24 @@ from typing import Any, Optional
 
 
 class FilterType(IntEnum):
-    """Shape of the generated bokeh: round, or a polygon of aperture blades."""
+    """Shape of the generated bokeh.
+
+    Attributes:
+        DISC: Round.
+        BLADE: A polygon of aperture blades.
+    """
 
     DISC = 0
     BLADE = 1
 
 
 class DefocusMode(IntEnum):
-    """Uniform blur over the whole image, or a blur size per pixel from a depth map."""
+    """Where the blur size comes from.
+
+    Attributes:
+        TWO_D: One blur size for the whole image.
+        DEPTH: A blur size per pixel from the depth map.
+    """
 
     TWO_D = 0
     DEPTH = 1
@@ -36,16 +46,27 @@ class Math(IntEnum):
     """How the depth map encodes distance.
 
     See https://opendefocus.github.io/opendefocus/detailed/depth_math.html.
+
+    Attributes:
+        REAL: Distance from the camera.
+        ONE_DIVIDED_BY_Z: 1/Z, as Nuke and RenderMan write depth.
     """
 
     REAL = 0
-    """Distance from the camera."""
     ONE_DIVIDED_BY_Z = 1
-    """1/Z, as Nuke and RenderMan write depth."""
 
 
 class WorldUnit(IntEnum):
-    """Unit of the depth values and the focal plane when the camera is used."""
+    """Unit of the depth values and the focal plane when the camera is used.
+
+    Attributes:
+        MM: Millimetres.
+        CM: Centimetres.
+        DM: Decimetres.
+        M: Metres.
+        IN: Inches.
+        FT: Feet.
+    """
 
     MM = 0
     CM = 1
@@ -56,7 +77,13 @@ class WorldUnit(IntEnum):
 
 
 class AxialAberrationType(IntEnum):
-    """Colour pair of the axial aberration fringes."""
+    """Colour pair of the axial aberration fringes.
+
+    Attributes:
+        RED_BLUE: Red and blue fringes.
+        BLUE_YELLOW: Blue and yellow fringes.
+        GREEN_PURPLE: Green and purple fringes.
+    """
 
     RED_BLUE = 0
     BLUE_YELLOW = 1
@@ -64,35 +91,44 @@ class AxialAberrationType(IntEnum):
 
 
 class ResultMode(IntEnum):
-    """What the render outputs."""
+    """What the render outputs.
+
+    Attributes:
+        RESULT: The defocused image.
+        FOCAL_PLANE_SETUP: An overlay that shows which depths are in focus, in front
+            of and behind it.
+    """
 
     RESULT = 0
-    """The defocused image."""
     FOCAL_PLANE_SETUP = 1
-    """An overlay that shows which depths are in focus, in front of and behind it."""
 
 
 class Quality(IntEnum):
     """Render quality.
 
     See https://opendefocus.github.io/opendefocus/quickstart/quality.html.
+
+    Attributes:
+        FAST: Renders at half resolution and upsamples; in-focus areas stay sharp.
+        ACCURATE: Uses every source pixel; slower.
     """
 
     FAST = 0
-    """Renders at half resolution and upsamples; in-focus areas stay sharp."""
     ACCURATE = 1
-    """Uses every source pixel; slower."""
 
 
 class FilterMode(IntEnum):
-    """Source of the bokeh shape that the image is convolved with."""
+    """Source of the bokeh shape that the image is convolved with.
+
+    Attributes:
+        SIMPLE: The fast built-in disc; the `Bokeh` settings are ignored.
+        BOKEH_CREATOR: A bokeh generated from the `Bokeh` settings.
+        IMAGE: The `bokeh` image passed to `render`, which sets this mode itself.
+    """
 
     SIMPLE = 0
-    """The fast built-in disc; the `Bokeh` settings are ignored."""
     BOKEH_CREATOR = 1
-    """A bokeh generated from the `Bokeh` settings."""
     IMAGE = 3
-    """The `bokeh` image passed to `render`, which sets this mode itself."""
 
 
 @dataclass

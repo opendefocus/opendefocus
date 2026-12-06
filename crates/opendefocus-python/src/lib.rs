@@ -1,5 +1,6 @@
 //! Python bindings for the OpenDefocus renderer: the `opendefocus._native` module that renders
-//! NumPy arrays on the GPU.
+//! `NumPy` arrays on the GPU. Doc comments of items exposed to Python are their Python docstrings,
+//! so they use Google style instead of rustdoc sections.
 
 use ndarray::{Array, Array2, Array3, Dimension};
 use numpy::{IntoPyArray, PyArray, PyArray2, PyArray3, PyArrayMethods};
@@ -13,7 +14,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 create_exception!(
-    _native,
+    opendefocus,
     Error,
     PyException,
     "Raised when the renderer cannot start, the settings are invalid or a render fails."
@@ -24,8 +25,14 @@ fn to_py_err(error: impl std::fmt::Display) -> PyErr {
     Error::new_err(error.to_string())
 }
 
-/// Python wrapper for [`OpenDefocusRenderer`]: one initialized GPU device, reused across renders.
-#[pyclass(name = "Renderer", frozen)]
+/// GPU renderer for image arrays.
+///
+/// Creating it initializes the GPU, which takes longer than a render, so create one and reuse
+/// it. The GIL is released while it initializes.
+///
+/// Raises:
+///     Error: When no GPU adapter or device can be initialized.
+#[pyclass(name = "Renderer", module = "opendefocus", frozen)]
 struct PyRenderer {
     /// The renderer that owns the WGPU device.
     renderer: OpenDefocusRenderer,
@@ -37,9 +44,8 @@ struct PyRenderer {
 impl PyRenderer {
     /// Initializes the GPU device, without holding the GIL.
     ///
-    /// # Errors
-    ///
-    /// Raises [`Error`] when no GPU adapter or device can be initialized.
+    /// Raises:
+    ///     Error: When no GPU adapter or device can be initialized.
     #[new]
     fn new(py: Python<'_>) -> PyResult<Self> {
         py.detach(|| {
@@ -53,24 +59,37 @@ impl PyRenderer {
         })
     }
 
-    /// Name and backend of the GPU adapter the renderer uses.
+    /// Name and backend of the GPU adapter the renderer uses, such as "Apple M1 Max - Metal".
     #[getter]
     fn device(&self) -> &str {
         &self.device
     }
 
-    /// Renders `image` and returns the result as a new array, without holding the GIL.
+    /// Renders `image` and returns the result as a new array.
     ///
-    /// `image` is linear, premultiplied RGBA with shape (height, width, 4). `depth` has shape
-    /// (height, width) and selects depth defocus mode; `bokeh` is an aperture image with shape
-    /// (height, width, channels) and selects the image filter. `settings` is an
-    /// `opendefocus.Settings`, or a dict that overlays the default settings with the layout of
-    /// `default_settings`.
+    /// The input is not changed. The GIL is released while the GPU renders, and the lens effects
+    /// are centred on the image unless `settings` names a centre.
     ///
-    /// # Errors
+    /// Args:
+    ///     image: Linear, premultiplied RGBA, `float32` with shape (height, width, 4).
+    ///     depth: Depth map, `float32` with shape (height, width). Selects depth mode.
+    ///     bokeh: Aperture image, `float32` with shape (height, width, channels). Selects it as
+    ///         the bokeh shape.
+    ///     settings: An `opendefocus.Settings`, or a dict with the settings to change in the
+    ///         layout of `default_settings`.
     ///
-    /// Raises [`Error`] when the settings or inputs are invalid or the render fails.
+    /// Returns:
+    ///     The rendered image, `float32` with the shape of `image`.
+    ///
+    /// Raises:
+    ///     Error: When a setting is unknown or invalid, an input does not match the image, or
+    ///         the render fails.
+    ///     TypeError: When an array is not `float32` or has the wrong number of dimensions.
     #[pyo3(signature = (image, depth=None, bokeh=None, settings=None))]
+    #[expect(
+        clippy::doc_markdown,
+        reason = "the Python docstring names exception types in a Google-style Raises section"
+    )]
     fn render<'py>(
         &self,
         py: Python<'py>,
@@ -144,18 +163,21 @@ fn to_json(settings: &Bound<'_, PyAny>) -> PyResult<serde_json::Value> {
     serde_json::from_str(&text).map_err(to_py_err)
 }
 
-/// Returns the default settings as a nested dict, with the schema that `Renderer.render` takes.
+/// Returns the renderer's default settings.
 ///
-/// # Errors
+/// Returns:
+///     Every setting with its default, as a nested dict in the layout that `Renderer.render` and
+///     `Settings.from_dict` take.
 ///
-/// Raises [`Error`] when the settings cannot be serialized.
+/// Raises:
+///     Error: When the settings cannot be serialized.
 #[pyfunction]
 fn default_settings(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
     let text = serde_json::to_string(&Settings::default()).map_err(to_py_err)?;
     py.import("json")?.call_method1("loads", (text,))
 }
 
-/// The `opendefocus._native` module: the renderer, the default settings and the error type.
+/// Native part of the `opendefocus` package: the renderer, the default settings and the error.
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRenderer>()?;

@@ -12,29 +12,47 @@ RADIUS = 6.0
 
 @pytest.fixture(scope="module")
 def renderer() -> opendefocus.Renderer:
+    """One renderer for the module, as initializing the GPU is slow.
+
+    Returns:
+        The renderer.
+    """
     return opendefocus.Renderer()
 
 
 def _point_image() -> np.ndarray:
+    """Builds a black image with one white pixel in the centre.
+
+    Returns:
+        The image, `float32` RGBA with shape (`SIZE`, `SIZE`, 4).
+    """
     image = np.zeros((SIZE, SIZE, 4), dtype=np.float32)
     image[SIZE // 2, SIZE // 2] = 1.0
     return image
 
 
 def _radius_settings() -> dict:
+    """Builds a settings overlay that only sets the blur radius to `RADIUS`.
+
+    Returns:
+        The overlay dict.
+    """
     return {"defocus": {"circle_of_confusion": {"size": RADIUS}}}
 
 
 def test_device_is_named(renderer: opendefocus.Renderer) -> None:
+    """The renderer reports the GPU adapter it uses."""
     assert renderer.device
 
 
 def test_default_settings_are_nested_dicts() -> None:
+    """`default_settings` returns the settings as nested dicts."""
     settings = opendefocus.default_settings()
     assert isinstance(settings["defocus"]["circle_of_confusion"]["size"], float)
 
 
 def test_render_spreads_a_point_keeping_energy(renderer: opendefocus.Renderer) -> None:
+    """A point spreads over the radius, keeps its energy and leaves the input as is."""
     image = _point_image()
     result = renderer.render(image, settings=_radius_settings())
     assert result.shape == image.shape
@@ -48,6 +66,7 @@ def test_render_spreads_a_point_keeping_energy(renderer: opendefocus.Renderer) -
 
 
 def test_render_takes_depth(renderer: opendefocus.Renderer) -> None:
+    """A depth map selects depth mode and renders finite values."""
     depth = np.full((SIZE, SIZE), 0.5, dtype=np.float32)
     result = renderer.render(_point_image(), depth=depth, settings=_radius_settings())
     assert result.shape == (SIZE, SIZE, 4)
@@ -55,12 +74,14 @@ def test_render_takes_depth(renderer: opendefocus.Renderer) -> None:
 
 
 def test_render_takes_a_bokeh_image(renderer: opendefocus.Renderer) -> None:
+    """A bokeh image selects the image filter and keeps the energy."""
     bokeh = np.ones((16, 16, 4), dtype=np.float32)
     result = renderer.render(_point_image(), bokeh=bokeh, settings=_radius_settings())
     assert np.isclose(result[..., 3].sum(), 1.0, rtol=0.01)
 
 
 def test_render_accepts_non_contiguous_input(renderer: opendefocus.Renderer) -> None:
+    """A Fortran-ordered image renders the same as a C-ordered one."""
     image = np.asfortranarray(_point_image())
     result = renderer.render(image, settings=_radius_settings())
     expected = renderer.render(_point_image(), settings=_radius_settings())
@@ -68,6 +89,7 @@ def test_render_accepts_non_contiguous_input(renderer: opendefocus.Renderer) -> 
 
 
 def test_render_takes_typed_settings(renderer: opendefocus.Renderer) -> None:
+    """`Settings` renders the same as the equivalent dict overlay."""
     settings = opendefocus.Settings()
     settings.defocus.circle_of_confusion.size = RADIUS
     result = renderer.render(_point_image(), settings=settings)
@@ -76,6 +98,7 @@ def test_render_takes_typed_settings(renderer: opendefocus.Renderer) -> None:
 
 
 def test_lens_effects_are_centred_on_the_image(renderer: opendefocus.Renderer) -> None:
+    """Lens effects are centred on the image: mirrored points get mirrored bokeh."""
     image = np.zeros((SIZE, SIZE, 4), dtype=np.float32)
     image[SIZE // 2, 8] = 1.0
     image[SIZE // 2, SIZE - 1 - 8] = 1.0
@@ -89,6 +112,7 @@ def test_lens_effects_are_centred_on_the_image(renderer: opendefocus.Renderer) -
 
 
 def test_unknown_setting_is_an_error(renderer: opendefocus.Renderer) -> None:
+    """An unknown setting raises `Error` naming its path."""
     with pytest.raises(
         opendefocus.Error,
         match=r"Unknown setting settings\.defocus\.radius",
@@ -97,11 +121,13 @@ def test_unknown_setting_is_an_error(renderer: opendefocus.Renderer) -> None:
 
 
 def test_mismatched_depth_is_an_error(renderer: opendefocus.Renderer) -> None:
+    """A depth map of another size raises `Error`."""
     depth = np.zeros((SIZE // 2, SIZE), dtype=np.float32)
     with pytest.raises(opendefocus.Error):
         renderer.render(_point_image(), depth=depth)
 
 
 def test_wrong_dtype_is_a_type_error(renderer: opendefocus.Renderer) -> None:
+    """A `float64` image raises `TypeError`."""
     with pytest.raises(TypeError):
         renderer.render(cast("Any", _point_image().astype(np.float64)))

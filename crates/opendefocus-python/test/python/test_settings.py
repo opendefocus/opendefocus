@@ -8,10 +8,12 @@ from opendefocus.settings import CameraData, Quality, Settings, WorldUnit
 
 
 def test_defaults_match_the_renderer() -> None:
+    """The dataclass defaults equal the renderer's, so the two cannot drift apart."""
     assert Settings().to_dict() == opendefocus.default_settings()
 
 
 def test_json_round_trip_keeps_types() -> None:
+    """Settings survive a JSON round trip with their enums and nested camera intact."""
     settings = Settings()
     settings.render.quality = Quality.ACCURATE
     camera = CameraData(world_unit=WorldUnit.CM)
@@ -22,6 +24,7 @@ def test_json_round_trip_keeps_types() -> None:
 
 
 def test_missing_keys_keep_defaults() -> None:
+    """`from_dict` keeps the defaults for keys the dict leaves out."""
     settings = Settings.from_dict({"defocus": {"circle_of_confusion": {"size": 20.0}}})
     expected = Settings()
     expected.defocus.circle_of_confusion.size = 20.0
@@ -29,5 +32,6 @@ def test_missing_keys_keep_defaults() -> None:
 
 
 def test_unknown_key_is_rejected() -> None:
+    """`from_dict` rejects a key that the settings do not have."""
     with pytest.raises(TypeError, match="radius"):
         Settings.from_dict({"defocus": {"radius": 3}})
