@@ -106,6 +106,8 @@ jobs:
   release:
     name: Release
     runs-on: ubuntu-latest
+    # Uploads wait for approval; the PyPI publisher only accepts this environment.
+    environment: pypi
     if: github.repository == 'opendefocus/opendefocus' && github.event_name == 'workflow_dispatch' && startsWith(inputs.ref, 'refs/tags/v')
     needs: [wheels, test-wheel, sdist]
     permissions:

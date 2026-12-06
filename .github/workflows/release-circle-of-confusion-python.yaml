@@ -162,6 +162,8 @@ jobs:
   release:
     name: Release
     runs-on: ubuntu-latest
+    # Uploads wait for approval; the PyPI publisher only accepts this environment.
+    environment: pypi
     if: github.repository == 'opendefocus/opendefocus' && (startsWith(inputs.ref || github.ref, 'refs/tags/circle-of-confusion-v') || github.event_name == 'workflow_dispatch')
     needs: [linux, musllinux, windows, sdist, test-sdist]
     permissions:
