@@ -10,6 +10,9 @@ pub use circle_of_confusion;
 /// Plain Rust data types for the settings. See that module for the generated layout.
 mod model;
 pub use self::model::*;
+/// Settings built from the defaults and a JSON overlay.
+#[cfg(feature = "serde")]
+mod overlay;
 
 use self::defocus::DefocusMode;
 use self::render::{FilterMode, Quality};

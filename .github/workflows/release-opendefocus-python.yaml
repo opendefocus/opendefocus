@@ -1,0 +1,143 @@
+name: opendefocus Python distributions
+
+# Builds the opendefocus wheels for Linux, macOS and Windows and the source distribution, and
+# publishes them to PyPI for an opendefocus release tag. The crate release workflow starts it
+# by dispatch, because releases created with the default GITHUB_TOKEN do not start workflows.
+# The test-opendefocus-python workflow covers pull requests and main; a pull request that
+# changes this workflow builds the wheels without publishing them.
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/release-opendefocus-python.yaml'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: opendefocus release tag to build, for example refs/tags/v0.3.2
+        required: true
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  wheels:
+    runs-on: ${{ matrix.platform.runner }}
+    strategy:
+      matrix:
+        platform:
+          - { runner: ubuntu-22.04, target: x86_64, manylinux: auto, name: linux-x86_64 }
+          - { runner: ubuntu-22.04, target: aarch64, manylinux: auto, name: linux-aarch64 }
+          - { runner: macos-15, target: aarch64, manylinux: '', name: macos-aarch64 }
+          - { runner: macos-15-intel, target: x86_64, manylinux: '', name: macos-x86_64 }
+          - { runner: windows-2025, target: x64, manylinux: '', name: windows-x64 }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: |
+            3.9
+            3.10
+            3.11
+            3.12
+            3.13
+            3.14
+      - name: Build wheels
+        uses: PyO3/maturin-action@v1
+        with:
+          working-directory: crates/opendefocus-python
+          target: ${{ matrix.platform.target }}
+          args: --release --out dist --find-interpreter
+          manylinux: ${{ matrix.platform.manylinux }}
+      - name: Upload wheels
+        uses: actions/upload-artifact@v7
+        with:
+          name: opendefocus-wheels-${{ matrix.platform.name }}
+          path: crates/opendefocus-python/dist
+
+  test-wheel:
+    needs: wheels
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: opendefocus-wheels-linux-x86_64
+          path: dist
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Install a software Vulkan driver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+      - name: Install and test the wheel
+        run: |
+          python -m pip install numpy pytest
+          python -m pip install --no-index --find-links dist opendefocus
+          python -m pytest crates/opendefocus-python/test/python
+
+  sdist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - name: Build sdist
+        uses: PyO3/maturin-action@v1
+        with:
+          working-directory: crates/opendefocus-python
+          command: sdist
+          args: --out dist
+      - name: Upload sdist
+        uses: actions/upload-artifact@v7
+        with:
+          name: opendefocus-wheels-sdist
+          path: crates/opendefocus-python/dist
+
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    if: github.repository == 'opendefocus/opendefocus' && github.event_name == 'workflow_dispatch' && startsWith(inputs.ref, 'refs/tags/v')
+    needs: [wheels, test-wheel, sdist]
+    permissions:
+      id-token: write
+      contents: read
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check release tag matches the package version
+        env:
+          RELEASE_REF: ${{ inputs.ref }}
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 --locked \
+            | jq -r '.packages[] | select(.name == "opendefocus-python") | .version')
+          if [ "$RELEASE_REF" != "refs/tags/v$version" ]; then
+            echo "Release ref $RELEASE_REF does not match package version v$version" >&2
+            exit 1
+          fi
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: opendefocus-wheels-*
+      - name: Generate artifact attestation
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: 'opendefocus-wheels-*/*'
+      # Trusted publishing: PyPI trusts this workflow file through the OIDC token, so there is no
+      # API token to store.
+      - name: Publish to PyPI
+        uses: PyO3/maturin-action@v1
+        with:
+          command: upload
+          args: --non-interactive --skip-existing opendefocus-wheels-*/*

@@ -5,41 +5,10 @@ use crate::args::{Args, QualityArg, RenderMode};
 use anyhow::{Context, Result, ensure};
 use opendefocus::datamodel::{
     Settings,
-    circle_of_confusion::CameraData,
     defocus::DefocusMode,
     render::{FilterMode, Quality, ResultMode},
 };
 use serde_json::Value;
-
-/// Merges the JSON `patch` into `base`, recursively, and rejects keys that do not exist.
-///
-/// The merge reuses the serialized defaults as the schema instead of a second settings
-/// model. Unknown keys are therefore errors, which also catches misspellings in nested
-/// third-party settings structs. `path` names the current location for error messages.
-///
-/// # Errors
-///
-/// Returns an error if the patch names an unknown key or a non-object is merged into an
-/// object.
-pub fn overlay(base: &mut Value, patch: Value, path: &str) -> Result<()> {
-    if let Value::Object(fields) = patch {
-        if base.is_null() && path == "settings.defocus.circle_of_confusion.camera_data" {
-            *base = serde_json::to_value(CameraData::default())?;
-        }
-        let object = base
-            .as_object_mut()
-            .with_context(|| format!("{path} is not an object"))?;
-        for (key, value) in fields {
-            let child = object
-                .get_mut(&key)
-                .with_context(|| format!("Unknown setting {path}.{key}"))?;
-            overlay(child, value, &format!("{path}.{key}"))?;
-        }
-    } else {
-        *base = patch;
-    }
-    Ok(())
-}
 
 /// Builds the effective settings for a CLI run.
 ///
@@ -52,15 +21,16 @@ pub fn overlay(base: &mut Value, patch: Value, path: &str) -> Result<()> {
 /// Returns an error if the settings file cannot be read or is not a JSON object, the
 /// overlay is invalid, a flag combination is not allowed, or validation fails.
 pub fn settings(args: &Args) -> Result<Settings> {
-    let mut value = serde_json::to_value(Settings::default())?;
-    if let Some(path) = &args.settings {
-        let patch: Value = serde_json::from_slice(
-            &std::fs::read(path).with_context(|| format!("Reading settings {}", path.display()))?,
-        )?;
-        ensure!(patch.is_object(), "Settings must be a JSON object");
-        overlay(&mut value, patch, "settings")?;
-    }
-    let mut settings: Settings = serde_json::from_value(value).context("Invalid settings")?;
+    let mut settings = match &args.settings {
+        Some(path) => {
+            let patch: Value = serde_json::from_slice(
+                &std::fs::read(path)
+                    .with_context(|| format!("Reading settings {}", path.display()))?,
+            )?;
+            Settings::from_overlay(patch)?
+        }
+        None => Settings::default(),
+    };
     // Background evaluation uses farm quality. Explicit quality sets both to avoid ambiguity.
     settings.render.gui = false;
     if let Some(radius) = args.radius {

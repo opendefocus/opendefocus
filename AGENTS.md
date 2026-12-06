@@ -79,8 +79,8 @@ Enforced by `cargo xtask --precommit` and clippy; CI denies warnings.
    `// SAFETY:` and doc comments. Never restate code or narrate steps.
 4. **Everything is Rust, every task is `cargo xtask`.** No Python, shell or other
    scripts, except code that must run in another runtime: the
-   `circle-of-confusion` Python bindings and tests, `test/natron/`, and
-   `packaging/`. New exceptions need maintainer approval.
+   `circle-of-confusion` and `opendefocus-python` Python packages and tests,
+   `test/natron/`, and `packaging/`. New exceptions need maintainer approval.
 5. **Every item has a doc comment**, private ones included: what it does, the
    meaning of non-obvious arguments, the return value, and `# Errors` /
    `# Panics` where they apply.
@@ -135,6 +135,7 @@ Rust 2024 workspace, stable Rust 1.95+. No Protoc, C++ compiler or CMake.
 | `crates/opendefocus` | Public API, settings (`src/datamodel/`, GPU struct in `src/convolve_settings.rs`), WGPU orchestration, WGSL in `src/kernel/shaders/`. f32 RGBA only. Features: `wgpu` (default), `serde`. |
 | `crates/opendefocus-ofx` | OpenFX plugin (`cdylib`). OFX API hand-declared in `src/ofx_sys.rs`; no bindgen. |
 | `crates/opendefocus-cli`, `crates/opendefocus-ui` | Standalone renderer and measurements; viewer. |
+| `crates/opendefocus-python` | The `opendefocus` Python package on PyPI (PyO3, maturin): renders NumPy arrays. Not published to crates.io. |
 | `crates/circle-of-confusion`, `bokeh-creator`, `image-ndarray` | Independently versioned support libraries. |
 | `xtask/` | Build, test, benchmark, bundle and release automation. |
 | `test/` | Image fixtures, parity commands, Natron scripts. |
