@@ -63,8 +63,9 @@ impl PyRenderer {
     ///
     /// `image` is linear, premultiplied RGBA with shape (height, width, 4). `depth` has shape
     /// (height, width) and selects depth defocus mode; `bokeh` is an aperture image with shape
-    /// (height, width, channels) and selects the image filter. `settings` is an overlay on the
-    /// default settings, as returned by `default_settings`.
+    /// (height, width, channels) and selects the image filter. `settings` is an
+    /// `opendefocus.Settings`, or a dict that overlays the default settings with the layout of
+    /// `default_settings`.
     ///
     /// # Errors
     ///
@@ -76,7 +77,7 @@ impl PyRenderer {
         image: &Bound<'py, PyArray3<f32>>,
         depth: Option<&Bound<'py, PyArray2<f32>>>,
         bokeh: Option<&Bound<'py, PyArray3<f32>>>,
-        settings: Option<&Bound<'py, PyDict>>,
+        settings: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyArray3<f32>>> {
         let mut settings = match settings {
             Some(overlay) => Settings::from_overlay(to_json(overlay)?).map_err(to_py_err)?,
@@ -114,12 +115,19 @@ fn to_owned<D: Dimension>(array: &Bound<'_, PyArray<f32, D>>) -> PyResult<Array<
     Ok(array.as_array().as_standard_layout().into_owned())
 }
 
-/// Converts a Python settings dict to JSON through Python's `json` module.
+/// Converts settings to JSON through Python's `json` module: a dict as it is, and any other
+/// object, such as `opendefocus.Settings`, through its `to_dict` method.
 ///
 /// # Errors
 ///
-/// Raises the `json` module's error when the dict holds values JSON cannot represent.
-fn to_json(settings: &Bound<'_, PyDict>) -> PyResult<serde_json::Value> {
+/// Raises the Python error when the object is neither a dict nor has `to_dict`, or when it holds
+/// values JSON cannot represent.
+fn to_json(settings: &Bound<'_, PyAny>) -> PyResult<serde_json::Value> {
+    let settings = if settings.is_instance_of::<PyDict>() {
+        settings.clone()
+    } else {
+        settings.call_method0("to_dict")?
+    };
     let text: String = settings
         .py()
         .import("json")?

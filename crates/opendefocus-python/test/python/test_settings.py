@@ -1,0 +1,33 @@
+"""Tests that the typed settings match the renderer and read back from dicts."""
+
+import json
+
+import opendefocus
+import pytest
+from opendefocus.settings import CameraData, Quality, Settings, WorldUnit
+
+
+def test_defaults_match_the_renderer() -> None:
+    assert Settings().to_dict() == opendefocus.default_settings()
+
+
+def test_json_round_trip_keeps_types() -> None:
+    settings = Settings()
+    settings.render.quality = Quality.ACCURATE
+    camera = CameraData(world_unit=WorldUnit.CM)
+    settings.defocus.circle_of_confusion.camera_data = camera
+    restored = Settings.from_dict(json.loads(json.dumps(settings.to_dict())))
+    assert restored == settings
+    assert restored.render.quality is Quality.ACCURATE
+
+
+def test_missing_keys_keep_defaults() -> None:
+    settings = Settings.from_dict({"defocus": {"circle_of_confusion": {"size": 20.0}}})
+    expected = Settings()
+    expected.defocus.circle_of_confusion.size = 20.0
+    assert settings == expected
+
+
+def test_unknown_key_is_rejected() -> None:
+    with pytest.raises(TypeError, match="radius"):
+        Settings.from_dict({"defocus": {"radius": 3}})

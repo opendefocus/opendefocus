@@ -67,6 +67,14 @@ def test_render_accepts_non_contiguous_input(renderer: opendefocus.Renderer) -> 
     assert np.array_equal(result, expected)
 
 
+def test_render_takes_typed_settings(renderer: opendefocus.Renderer) -> None:
+    settings = opendefocus.Settings()
+    settings.defocus.circle_of_confusion.size = RADIUS
+    result = renderer.render(_point_image(), settings=settings)
+    expected = renderer.render(_point_image(), settings=_radius_settings())
+    assert np.array_equal(result, expected)
+
+
 def test_unknown_setting_is_an_error(renderer: opendefocus.Renderer) -> None:
     with pytest.raises(
         opendefocus.Error,
