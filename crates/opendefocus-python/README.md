@@ -3,7 +3,7 @@
 
 # OpenDefocus for Python
 
-[OpenDefocus](https://opendefocus.github.io/opendefocus) renders depth of field and lens bokeh on the GPU. This package renders NumPy images with it, from any Python script.
+[OpenDefocus](https://opendefocus.github.io/opendefocus) renders depth of field and lens bokeh on the GPU. This package renders NumPy images with it, from any Python script. The [Python guide](https://opendefocus.github.io/opendefocus/python.html) covers it in full, and the [user guide](https://opendefocus.github.io/opendefocus/user_guide.html) explains each effect.
 
 ```bash
 pip install opendefocus
@@ -31,13 +31,15 @@ result = renderer.render(image, settings=settings)
 - `image`: linear, premultiplied RGBA, shape `(height, width, 4)`, `float32`.
 - `depth` (optional): shape `(height, width)`, `float32`. Passing it selects depth defocus mode; by default the depth is read as 1/Z, as from Nuke.
 - `bokeh` (optional): an aperture image, shape `(height, width, channels)`, `float32`. Passing it selects the image filter.
+
+The lens effects are centred on the image.
 - `settings` (optional): an `opendefocus.Settings`, or a nested dict of the settings to change. Keys a dict leaves out keep their defaults.
 
 A key that does not exist, a value of the wrong type or an invalid setting raises `opendefocus.Error`, which names the cause. So does a failed render. Arrays of another dtype raise `TypeError`.
 
 ## Settings
 
-`opendefocus.Settings` holds every setting, typed and with its default, as nested dataclasses. The enums and the nested classes are in `opendefocus.settings`:
+`opendefocus.Settings` holds every setting, typed and with its default, as nested dataclasses. The enums and the nested classes are in `opendefocus.settings`, and each field's docstring gives its meaning, unit and range. Python renders use `render.farm_quality` (default Accurate); `render.quality` applies only in a host's viewer.
 
 ```python
 from opendefocus.settings import Catseye, Quality, Settings
@@ -45,7 +47,7 @@ from opendefocus.settings import Catseye, Quality, Settings
 settings = Settings()
 settings.defocus.circle_of_confusion.focal_plane = 0.5
 settings.non_uniform.catseye = Catseye(enable=True, amount=0.5)
-settings.render.quality = Quality.ACCURATE
+settings.render.farm_quality = Quality.FAST
 result = renderer.render(image, depth=depth, settings=settings)
 ```
 

@@ -8,6 +8,7 @@
 - [Download](./download.md)
 - [Installation](./installation.md)
 - [Natron and Resolve](./hosts.md)
+- [Python](./python.md)
 - [User guide](./user_guide.md)
   - [Quickstart](./quickstart/index.md)
     - [Inputs](./quickstart/inputs.md)
