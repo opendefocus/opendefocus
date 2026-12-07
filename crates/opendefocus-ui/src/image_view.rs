@@ -150,7 +150,7 @@ pub(crate) fn viewer_image_at(
         },
     );
     if let Some(stripe) = stripe {
-        let scale = rect.size() / texture.size_vec2();
+        let scale = rect.size() / texture.resolution_vec2();
         let y = rect.top() + stripe.w as f32 * scale.y;
         ui.painter().line_segment(
             [
@@ -160,9 +160,9 @@ pub(crate) fn viewer_image_at(
             egui::Stroke::new(1.0_f32, egui::Color32::WHITE),
         );
     }
-    let visible = image_region(rect, ui.clip_rect(), texture.size());
+    let visible = image_region(rect, ui.clip_rect(), texture.resolution());
     if let Some([x, y]) = focus_position {
-        let scale = rect.size() / texture.size_vec2();
+        let scale = rect.size() / texture.resolution_vec2();
         let center = rect.min + egui::vec2(x as f32 + 0.5, y as f32 + 0.5) * scale;
         let dot = ui.interact(
             egui::Rect::from_center_size(center, egui::vec2(20.0, 20.0)).intersect(rect),
@@ -194,7 +194,7 @@ pub(crate) fn viewer_image_at(
                 && let Some(position) = dot.interact_pointer_pos()
             {
                 return (
-                    image_pixel(rect, rect.clamp(position), texture.size()),
+                    image_pixel(rect, rect.clamp(position), texture.resolution()),
                     visible,
                 );
             }
@@ -205,7 +205,7 @@ pub(crate) fn viewer_image_at(
         if response.clicked_by(egui::PointerButton::Primary) {
             let picked = response
                 .interact_pointer_pos()
-                .and_then(|position| image_pixel(rect, position, texture.size()));
+                .and_then(|position| image_pixel(rect, position, texture.resolution()));
             return (picked, visible);
         }
     }

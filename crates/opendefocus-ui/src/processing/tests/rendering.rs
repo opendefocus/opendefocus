@@ -74,7 +74,7 @@ fn adaptive_processor_renders_the_full_frame_on_gpu() -> Result<()> {
         let expected = renderer
             .gather_adaptive_frame_with_settings(image, &prepared, &features, &settings)
             .await?;
-        assert_eq!(actual.pixels, preview(&expected)?.pixels);
+        assert_eq!(actual.pixels(), preview(&expected)?.pixels());
         Ok(())
     })
 }
@@ -124,7 +124,7 @@ fn zero_focus_and_filter_preview_are_supported() -> Result<()> {
                 };
                 assert!(
                     preview
-                        .pixels
+                        .pixels()
                         .iter()
                         .all(|pixel| pixel.to_array() == [0, 255, 0, 255])
                 );
@@ -151,7 +151,7 @@ fn zero_focus_and_filter_preview_are_supported() -> Result<()> {
                     preview, complete, ..
                 } => {
                     assert!(complete);
-                    assert_eq!(preview.size, [32, 40]);
+                    assert_eq!(preview.resolution(), [32, 40]);
                     preview
                 }
                 Output::FilterPreview { preview, .. } => {
@@ -160,7 +160,7 @@ fn zero_focus_and_filter_preview_are_supported() -> Result<()> {
                         .filter
                         .calculate_filter_box(settings.bokeh.aspect_ratio);
                     assert_eq!(
-                        preview.size,
+                        preview.resolution(),
                         [
                             (bounds[2] - bounds[0]) as usize,
                             (bounds[3] - bounds[1]) as usize
@@ -171,13 +171,13 @@ fn zero_focus_and_filter_preview_are_supported() -> Result<()> {
                 _ => unreachable!(),
             };
             if mode == opendefocus::datamodel::render::FilterMode::BokehCreator {
-                assert!(preview.pixels.iter().any(|pixel| pixel.r() > 0));
+                assert!(preview.pixels().iter().any(|pixel| pixel.r() > 0));
             } else {
                 // A stale filter-preview flag cannot override focal-plane
                 // setup in Simple or Image mode.
                 assert!(
                     preview
-                        .pixels
+                        .pixels()
                         .iter()
                         .all(|pixel| { pixel.to_array() == [0, 255, 0, 255] })
                 );
@@ -232,13 +232,13 @@ fn generated_preview_uses_host_format_without_source_or_depth() -> Result<()> {
             else {
                 unreachable!()
             };
-            assert_eq!(actual.size, expected_size);
+            assert_eq!(actual.resolution(), expected_size);
             let mut expected = Array3::zeros((expected_size[1], expected_size[0], 4));
             let renderer = &processor.renderer.as_ref().unwrap().1;
             renderer
                 .render(settings.clone(), expected.view_mut(), None, None)
                 .await?;
-            assert_eq!(actual.pixels, preview(&expected)?.pixels);
+            assert_eq!(actual.pixels(), preview(&expected)?.pixels());
         }
         assert!(processor.image.is_none());
         assert!(processor.depth.is_none());
@@ -310,8 +310,8 @@ fn ui_render_uses_one_adaptive_request_and_matches_full_frame() -> Result<()> {
             }
         );
         assert!(complete);
-        assert_eq!(actual.pixels.len(), expected.pixels.len());
-        for (pixel, expected) in actual.pixels.iter().zip(&expected.pixels) {
+        assert_eq!(actual.pixels().len(), expected.pixels().len());
+        for (pixel, expected) in actual.pixels().iter().zip(expected.pixels()) {
             assert!(
                 pixel
                     .to_array()
@@ -509,11 +509,11 @@ fn viewport_stripe_matches_full_frame() -> Result<()> {
                     unreachable!()
                 };
                 assert_eq!(actual, region);
-                assert_eq!(part.size, [8, 8]);
+                assert_eq!(part.resolution(), [8, 8]);
                 for y in 0..8 {
                     for x in 0..8 {
-                        let expected = full.pixels[(y + 12) * 48 + x + 20].to_array();
-                        let actual = part.pixels[y * 8 + x].to_array();
+                        let expected = full.pixels()[(y + 12) * 48 + x + 20].to_array();
+                        let actual = part.pixels()[y * 8 + x].to_array();
                         assert!(
                             expected.iter().zip(actual).all(|(a, b)| a.abs_diff(b) <= 1),
                             "Stripe mismatch at {x},{y}, mode={mode:?}: {actual:?} != {expected:?}"
@@ -550,7 +550,7 @@ fn bundled_samples_load_with_matching_depth() -> Result<()> {
                 unreachable!()
             };
             let image = processor.image.as_ref().unwrap();
-            assert_eq!(preview.size, [image.dim().1, image.dim().0]);
+            assert_eq!(preview.resolution(), [image.dim().1, image.dim().0]);
             assert!(processor.filter.is_none());
             assert_eq!(processor.depth.is_some(), sample.depth.is_some());
             if let Some(depth) = &processor.depth {
@@ -625,8 +625,8 @@ fn evaluates_original_image_and_validates_depth() -> Result<()> {
             .await?;
         match (first, second) {
             (Output::Render { preview: a, .. }, Output::Render { preview: b, .. }) => {
-                assert_eq!(a.size, [8, 8]);
-                assert_eq!(a.pixels, b.pixels);
+                assert_eq!(a.resolution(), [8, 8]);
+                assert_eq!(a.pixels(), b.pixels());
             }
             _ => unreachable!(),
         }
@@ -707,7 +707,7 @@ fn evaluates_original_image_and_validates_depth() -> Result<()> {
             preview, device, ..
         } = gpu_result
         {
-            assert_eq!(preview.size, [8, 8]);
+            assert_eq!(preview.resolution(), [8, 8]);
             println!("WGPU device: {device}");
         } else {
             unreachable!();

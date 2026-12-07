@@ -11,7 +11,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 anyhow = "1.0.104"
-eframe = { version = "0.37.0", default-features = false, features = ["default_fonts", "glow", "x11", "wayland", "accesskit"] }
+eframe = { version = "0.38.0", default-features = false, features = ["default_fonts", "glow", "x11", "wayland", "accesskit"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "tiff", "exr", "hdr"] }
 image-ndarray = { path = "../image-ndarray", version = "0.1.7" }
 ndarray = "0.17.2"
