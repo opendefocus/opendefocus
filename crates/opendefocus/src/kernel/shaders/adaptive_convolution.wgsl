@@ -1698,7 +1698,7 @@ fn image_scales(sign_value: f32) -> vec4<f32> {
 // Whether `image_channels` integrates the side of `sign_value`. An axial scale
 // below zero turns the aperture over, which the grouped weights do not.
 fn walks_image(sign_value: f32) -> bool {
-    return is_image_aperture() || is_axial_image_aperture() && all(image_scales(sign_value) > vec4<f32>(0.0));
+    return is_image_aperture() || (is_axial_image_aperture() && all(image_scales(sign_value) > vec4<f32>(0.0)));
 }
 
 // `image_tree` for the channels of `mask`, one walk per distinct axial scale:
@@ -2114,7 +2114,7 @@ fn integrate_potential(destination: vec2<u32>, radii: vec4<f32>, sign_value: f32
         if component(radii, channel) > 0.5 { root_mask |= 1u << channel; }
     }
     if root_mask == 0u { return result; }
-    if same_radius || STREAMED || frame.x == 1u && frame.y == 1u {
+    if same_radius || STREAMED || (frame.x == 1u && frame.y == 1u) {
         return potential_tree(destination, radii, sign_value, origin, extent, root_mask);
     }
     // One walk per radius classifies all of its channels at once: twice as fast
