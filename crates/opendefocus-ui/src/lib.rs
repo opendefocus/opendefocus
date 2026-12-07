@@ -10,8 +10,16 @@ mod image_view;
 mod processing;
 /// Built-in sample scenes.
 mod samples;
+/// Start screen shown before an image is loaded.
+mod start_screen;
 /// Bottom status panel.
 mod status_bar;
+/// Palette, spacing and text sizes of the viewer.
+mod theme;
+/// Top toolbar with the file buttons, view shortcuts and file chips.
+mod toolbar;
+/// Styled widgets shared by the panels.
+mod widgets;
 
 /// Layout and interaction tests for the viewer.
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -184,7 +192,7 @@ fn choose<T: Copy + PartialEq>(
 impl Viewer {
     /// Creates the viewer and starts the background worker that runs jobs with a [`Processor`].
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        cc.egui_ctx.set_visuals(egui::Visuals::dark());
+        theme::apply(&cc.egui_ctx);
         #[cfg(not(target_arch = "wasm32"))]
         let (jobs, input) = mpsc::channel();
         #[cfg(target_arch = "wasm32")]
@@ -564,75 +572,6 @@ impl Viewer {
         }
     }
 
-    /// Draws the top panel: the file buttons, view shortcuts and the names of the loaded files.
-    fn files_panel(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::top("files").show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.add_enabled_ui(!self.busy, |ui| {
-                    self.file_buttons(ui);
-                });
-                ui.checkbox(&mut self.show_original, "Show original");
-                if ui.button("Fit").clicked() {
-                    self.image_view = ImageView::default();
-                }
-                if ui.button("1:1").clicked() {
-                    self.image_view = ImageView {
-                        zoom: Some(1.0),
-                        ..Default::default()
-                    };
-                }
-            });
-            if !self.image_name.is_empty() {
-                ui.label(&self.image_name);
-            }
-            if let Some(depth) = &self.depth_name {
-                ui.label(format!("Depth (red): {depth}"));
-            }
-            if let Some(filter) = &self.filter_name {
-                ui.label(format!("Filter: {filter}"));
-            }
-        });
-    }
-
-    /// Draws the buttons that load and clear the test images, the image, the depth map and the filter.
-    fn file_buttons(&mut self, ui: &mut egui::Ui) {
-        ui.menu_button("Test images", |ui| {
-            for sample in samples::SAMPLES {
-                if ui.button(sample.name).clicked() {
-                    self.send(Job::Sample(sample));
-                    ui.close();
-                }
-            }
-        });
-        if ui.button("Load image…").clicked() {
-            self.pick_file(Job::Image);
-        }
-        if ui
-            .add_enabled(self.original.is_some(), egui::Button::new("Load depth…"))
-            .clicked()
-        {
-            self.pick_file(Job::Depth);
-        }
-        if ui
-            .add_enabled(self.depth_name.is_some(), egui::Button::new("Clear depth"))
-            .clicked()
-        {
-            self.send(Job::ClearDepth);
-        }
-        if ui.button("Load filter…").clicked() {
-            self.pick_file(Job::Filter);
-        }
-        if ui
-            .add_enabled(
-                self.filter_name.is_some(),
-                egui::Button::new("Clear filter"),
-            )
-            .clicked()
-        {
-            self.send(Job::ClearFilter);
-        }
-    }
-
     /// Shows `preview` as the new source image.
     ///
     /// Resets the view, render output, focus and depth link, and sets the evaluation defaults.
@@ -691,8 +630,11 @@ impl eframe::App for Viewer {
             self.busy,
             self.error.as_deref(),
         );
+        let controls_frame = egui::Frame::side_top_panel(ui.style())
+            .inner_margin(egui::Margin::same(theme::PANEL_MARGIN));
         egui::Panel::right("controls")
-            .default_size(310.0)
+            .frame(controls_frame)
+            .default_size(344.0)
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     // Settings stay editable during a render so a drag is not cut off when one starts.
@@ -719,7 +661,8 @@ impl eframe::App for Viewer {
         };
         let mut picked = None;
         let mut visible = None;
-        egui::CentralPanel::default().show(ui, |ui| {
+        let canvas = egui::Frame::central_panel(ui.style()).fill(theme::CANVAS);
+        egui::CentralPanel::default().frame(canvas).show(ui, |ui| {
             let texture = if self.show_original {
                 self.original.as_ref()
             } else if self.filter_preview_only() {
@@ -732,9 +675,7 @@ impl eframe::App for Viewer {
                 (picked, visible) =
                     viewer_image_at(ui, texture, rect, picking, stripe, focus_position);
             } else {
-                ui.centered_and_justified(|ui| {
-                    ui.label("Load an image and optionally a matching depth map");
-                });
+                self.start_screen(ui);
             }
         });
         if visible != self.visible_region {

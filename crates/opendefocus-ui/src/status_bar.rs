@@ -4,10 +4,19 @@ use std::sync::Arc;
 
 use eframe::egui;
 
+use crate::{
+    theme::{ACCENT, ERROR, MUTED, OK},
+    widgets::status_dot,
+};
+
+/// Horizontal and vertical inner margin of the status bar, in points.
+const STATUS_MARGIN: (i8, i8) = (12, 6);
+
 /// Draws the bottom status panel.
 ///
-/// The first line shows `status` with its full text on hover. The second line shows the
-/// error in red if there is one, otherwise a busy or dirty-state message, otherwise blank.
+/// The first line shows a dot for the state (red error, amber busy, grey changed, green up to
+/// date) and `status` with its full text on hover. The second line shows the error in red if
+/// there is one, otherwise a busy or dirty-state message, otherwise blank.
 pub(crate) fn status_bar(
     ui: &mut egui::Ui,
     status: &str,
@@ -17,7 +26,8 @@ pub(crate) fn status_bar(
 ) {
     let ctx = ui.ctx().clone();
     let style = Arc::clone(ui.style());
-    let frame = egui::Frame::side_top_panel(&style);
+    let frame = egui::Frame::side_top_panel(&style)
+        .inner_margin(egui::Margin::symmetric(STATUS_MARGIN.0, STATUS_MARGIN.1));
     let row_height =
         ctx.fonts_mut(|fonts| fonts.row_height(&egui::TextStyle::Body.resolve(&style)));
     let height = row_height * 2.0 + style.spacing.item_spacing.y + frame.total_margin().sum().y;
@@ -25,8 +35,24 @@ pub(crate) fn status_bar(
         .exact_size(height)
         .frame(frame)
         .show(ui, |ui| {
-            ui.add(egui::Label::new(status).truncate())
-                .on_hover_text(status);
+            let state = if error.is_some() {
+                ERROR
+            } else if busy {
+                ACCENT
+            } else if dirty {
+                MUTED
+            } else {
+                OK
+            };
+            // A plain `horizontal` row is at least `interact_size.y` tall, more than the height
+            // reserved for this line, so the row is sized to the text.
+            let line = egui::vec2(ui.available_width(), row_height);
+            let layout = egui::Layout::left_to_right(egui::Align::Center);
+            ui.allocate_ui_with_layout(line, layout, |ui| {
+                status_dot(ui, state);
+                ui.add(egui::Label::new(status).truncate())
+                    .on_hover_text(status);
+            });
             let detail = error.unwrap_or(if busy {
                 "Processing…"
             } else if dirty {
@@ -34,11 +60,7 @@ pub(crate) fn status_bar(
             } else {
                 " "
             });
-            let color = if error.is_some() {
-                egui::Color32::LIGHT_RED
-            } else {
-                ui.visuals().text_color()
-            };
+            let color = if error.is_some() { ERROR } else { MUTED };
             ui.add(egui::Label::new(egui::RichText::new(detail).color(color)).truncate())
                 .on_hover_text(detail);
         });

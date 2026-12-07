@@ -1,10 +1,17 @@
 //! Side-panel controls of the viewer: the defocus, bokeh and non-uniform settings tabs.
 
 use super::{DefocusMode, FilterMode, FilterType, Quality, ResultMode, Viewer, choose, egui};
+use crate::{
+    theme::{MUTED, TEXT},
+    widgets::{logo, primary_button, section, tabs},
+};
 use opendefocus::datamodel::{
     circle_of_confusion::{CameraData, WorldUnit},
     non_uniform::AxialAberrationType,
 };
+
+/// Size of the logo in the panel header, in points.
+const HEADER_LOGO: f32 = 26.0;
 
 /// Draws a slider clamped to `range` with `label`, returning true if the value changed.
 fn slider(
@@ -41,30 +48,36 @@ impl Viewer {
     /// Settings changes mark the result as dirty, and the render button requests a render.
     pub(super) fn controls(&mut self, ui: &mut egui::Ui) {
         let mut changed = false;
-        ui.heading("OpenDefocus");
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.tab, 0, "Defocus");
-            ui.selectable_value(&mut self.tab, 1, "Bokeh");
-            ui.selectable_value(&mut self.tab, 2, "Non-uniform");
+            logo(ui, HEADER_LOGO);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.label(
+                    egui::RichText::new("OpenDefocus")
+                        .heading()
+                        .strong()
+                        .color(TEXT),
+                );
+                ui.label(
+                    egui::RichText::new("Adaptive GPU renderer")
+                        .small()
+                        .color(MUTED),
+                );
+            });
         });
-        ui.separator();
+        ui.add_space(10.0);
+        tabs(ui, &mut self.tab, &["Defocus", "Bokeh", "Non-uniform"]);
         changed |= match self.tab {
             1 => self.bokeh_controls(ui),
             2 => self.non_uniform_controls(ui),
             _ => self.defocus_controls(ui),
         };
-        ui.separator();
+        section(ui, "Render");
         ui.checkbox(&mut self.auto_render, "Auto render");
         if changed {
             self.mark_dirty();
         }
-        if ui
-            .add_enabled(
-                self.can_render(),
-                egui::Button::new("Render / measure again"),
-            )
-            .clicked()
-        {
+        if primary_button(ui, self.can_render(), "Render / measure again").clicked() {
             self.render_requested = true;
         }
         ui.small("Render time for the requested region; excludes loading, renderer initialization and viewer conversion.");
@@ -75,8 +88,7 @@ impl Viewer {
     /// Returns true if any setting changed.
     fn defocus_controls(&mut self, ui: &mut egui::Ui) -> bool {
         let mut changed = false;
-        ui.label("Renderer: Adaptive GPU");
-        ui.separator();
+        section(ui, "Mode");
         let mut mode = self.settings.defocus.defocus_mode();
         let modes = if self.depth_name.is_some() {
             vec![(DefocusMode::Twod, "2D"), (DefocusMode::Depth, "Depth")]
@@ -89,6 +101,7 @@ impl Viewer {
         changed |= self.quality_controls(ui);
         changed |= self.coc_controls(ui, mode);
         changed |= self.camera_controls(ui, mode);
+        section(ui, "Scale");
         let defocus = &mut self.settings.defocus;
         changed |= slider(
             ui,
@@ -172,7 +185,7 @@ impl Viewer {
     /// Returns true if any setting changed.
     fn quality_controls(&mut self, ui: &mut egui::Ui) -> bool {
         let mut changed = false;
-        ui.separator();
+        section(ui, "Quality");
         let mut quality = self.settings.render.quality();
         changed |= choose(
             ui,
@@ -190,7 +203,7 @@ impl Viewer {
     fn coc_controls(&mut self, ui: &mut egui::Ui, mode: DefocusMode) -> bool {
         let mut changed = false;
         let defocus = &mut self.settings.defocus;
-        ui.separator();
+        section(ui, "Circle of confusion");
         if mode == DefocusMode::Depth {
             let direct = defocus.use_direct_math;
             ui.add_enabled_ui(!direct, |ui| {
@@ -243,6 +256,7 @@ impl Viewer {
         let mut changed = false;
         let defocus = &mut self.settings.defocus;
         if mode == DefocusMode::Depth {
+            section(ui, "Camera");
             ui.add_enabled_ui(!defocus.use_direct_math, |ui| {
                 let mut camera = defocus.circle_of_confusion.camera_data.is_some();
                 if ui.checkbox(&mut camera, "Physical camera").changed() {
@@ -287,7 +301,7 @@ impl Viewer {
         changed |= ui
             .checkbox(&mut self.settings.render.filter.preview, "Preview filter")
             .changed();
-        ui.separator();
+        section(ui, "Filter");
         let mode = self.settings.render.filter.mode();
         let mut filter = (
             mode,
@@ -325,7 +339,7 @@ impl Viewer {
                         .prefix("resolution "),
                 )
                 .changed();
-            ui.separator();
+            section(ui, "Shape");
             changed |= slider(ui, &mut bokeh.ring_color, 0.0..=1.0, "ring color");
             changed |= slider(ui, &mut bokeh.inner_color, 0.001..=1.0, "inner color");
             for (value, label) in [
@@ -342,7 +356,7 @@ impl Viewer {
                 changed |= slider_unclamped(ui, &mut bokeh.angle, -180.0..=180.0, "angle");
                 changed |= slider_unclamped(ui, &mut bokeh.curvature, 0.0..=1.0, "curvature");
             });
-            ui.separator();
+            section(ui, "Noise");
             changed |= slider_unclamped(ui, &mut bokeh.noise.size, 0.0..=1.0, "noise size");
             changed |=
                 slider_unclamped(ui, &mut bokeh.noise.intensity, 0.0..=1.0, "noise intensity");
@@ -350,7 +364,7 @@ impl Viewer {
                 .add(egui::DragValue::new(&mut bokeh.noise.seed).prefix("noise seed "))
                 .changed();
         });
-        ui.separator();
+        section(ui, "Aspect");
         ui.add_enabled_ui(filter.0 != FilterMode::Image, |ui| {
             changed |= slider_unclamped(ui, &mut bokeh.aspect_ratio, 0.0..=2.0, "aspect ratio");
         });
@@ -365,6 +379,7 @@ impl Viewer {
         let mut changed = false;
         let non_uniform = &mut self.settings.non_uniform;
         let catseye = &mut non_uniform.catseye;
+        section(ui, "Catseye");
         changed |= ui.checkbox(&mut catseye.enable, "Enable catseye").changed();
         ui.add_enabled_ui(catseye.enable, |ui| {
             changed |= slider(ui, &mut catseye.amount, -2.0..=2.0, "catseye amount");
@@ -386,7 +401,7 @@ impl Viewer {
                 )
                 .changed();
         });
-        ui.separator();
+        section(ui, "Barndoors");
         let barndoors = &mut non_uniform.barndoors;
         changed |= ui
             .checkbox(&mut barndoors.enable, "Enable barndoors")
@@ -408,7 +423,7 @@ impl Viewer {
             changed |= slider(ui, &mut barndoors.left, 0.0..=100.0, "left");
             changed |= slider(ui, &mut barndoors.right, 0.0..=100.0, "right");
         });
-        ui.separator();
+        section(ui, "Astigmatism");
         let astigmatism = &mut non_uniform.astigmatism;
         changed |= ui
             .checkbox(&mut astigmatism.enable, "Enable astigmatism")
@@ -422,7 +437,7 @@ impl Viewer {
             );
             changed |= slider(ui, &mut astigmatism.gamma, 0.2..=4.0, "astigmatism gamma");
         });
-        ui.separator();
+        section(ui, "Axial aberration");
         let axial = &mut non_uniform.axial_aberration;
         changed |= ui
             .checkbox(&mut axial.enable, "Enable axial aberration")
@@ -442,6 +457,7 @@ impl Viewer {
             );
             axial.set_color_type(color);
         });
+        section(ui, "Bokeh");
         changed |= ui
             .checkbox(
                 &mut non_uniform.inverse_foreground,
@@ -451,9 +467,8 @@ impl Viewer {
         changed |= ui
             .checkbox(&mut non_uniform.eclipsed_bokeh, "Eclipsed bokeh")
             .changed();
-        ui.separator();
         if let Some(image) = &self.original {
-            ui.separator();
+            section(ui, "Center");
             changed |= slider(
                 ui,
                 &mut self.settings.render.center.x,
