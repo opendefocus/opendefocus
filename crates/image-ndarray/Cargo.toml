@@ -28,7 +28,7 @@ ndarray = { version = "0.17.2", default-features = false }
 
 
 [dev-dependencies]
-rstest = { version = "0.28.0", default-features = false }
+rstest = { version = "0.29.1", default-features = false }
 
 [lints]
 workspace = true
