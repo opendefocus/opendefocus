@@ -1,6 +1,9 @@
 //! Turns the configured filter (a custom image or a generated bokeh) into the RGBA array the renderer consumes.
 //! Channels are padded so the array always has the processing channel count.
-use crate::datamodel::{Settings, render::FilterMode};
+use crate::datamodel::{
+    Settings,
+    render::{Filter, FilterMode},
+};
 use crate::error::{Error, Result};
 use crate::renders::resize::ResizeFilter;
 use glam::UVec2;
@@ -10,6 +13,40 @@ use ndarray::{Array3, ArrayView3, s};
 const MINIMUM_FILTER_SIZE: u32 = 8;
 /// Channel count the processing pipeline expects: red, green, blue and alpha.
 const PROCESSING_CHANNEL_COUNT: usize = 4;
+
+/// Everything an aperture is built from: renders with equal keys build the same aperture, so the runner reuses it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ApertureKey {
+    /// Custom filter image, or `None` for a generated bokeh.
+    filter: Option<Array3<f32>>,
+    /// Settings of the generated bokeh.
+    bokeh: bokeh_creator::Settings,
+    /// Filter mode and resolution.
+    filter_settings: Filter,
+    /// Size in pixels a custom filter image is scaled to.
+    max_size: u32,
+    /// Whether the aperture is a single level, without mips (2D mode).
+    single_level: bool,
+}
+
+impl ApertureKey {
+    /// Captures the inputs of an aperture built from `filter` and `settings`, scaled to `max_size` pixels and with
+    /// or without mips (`single_level`). The filter image is copied.
+    pub(crate) fn new(
+        filter: Option<&Array3<f32>>,
+        settings: &Settings,
+        max_size: u32,
+        single_level: bool,
+    ) -> Self {
+        Self {
+            filter: filter.cloned(),
+            bokeh: settings.bokeh,
+            filter_settings: settings.render.filter,
+            max_size,
+            single_level,
+        }
+    }
+}
 
 /// Prepare a filter image for Adaptive processing.
 ///
@@ -72,6 +109,32 @@ fn resize_array_dimensions(array: &ArrayView3<f32>, dimensions: usize) -> Result
 /// Tests for filter preparation.
 mod tests {
     use super::*;
+
+    #[test]
+    /// Verifies the aperture key is equal for equal inputs and changes with each input the aperture is built from.
+    fn aperture_key_changes_with_every_aperture_input() {
+        let settings = Settings::default();
+        let filter = Array3::<f32>::ones((4, 4, 4));
+        let key = ApertureKey::new(Some(&filter), &settings, 16, false);
+        assert_eq!(key, ApertureKey::new(Some(&filter), &settings, 16, false));
+
+        let mut bokeh = settings.clone();
+        bokeh.bokeh.blades += 1;
+        let mut resolution = settings.clone();
+        resolution.render.filter.resolution += 1;
+        let mut other_filter = filter.clone();
+        other_filter[[1, 2, 3]] = 0.5;
+        for changed in [
+            ApertureKey::new(Some(&filter), &bokeh, 16, false),
+            ApertureKey::new(Some(&filter), &resolution, 16, false),
+            ApertureKey::new(Some(&other_filter), &settings, 16, false),
+            ApertureKey::new(None, &settings, 16, false),
+            ApertureKey::new(Some(&filter), &settings, 17, false),
+            ApertureKey::new(Some(&filter), &settings, 16, true),
+        ] {
+            assert_ne!(key, changed);
+        }
+    }
 
     #[test]
     /// Verifies a generated bokeh filter matches a direct render of its filter box and is finite.

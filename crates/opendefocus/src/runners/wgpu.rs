@@ -5,6 +5,8 @@
 mod adaptive_gpu;
 /// Streaming of large frames as disjoint source cores with halos.
 mod adaptive_streaming;
+/// Reuse of the last built aperture across frames.
+mod aperture_cache;
 /// Tile classifier dispatch.
 mod classify;
 /// Adaptive gather dispatch and integral-tree subtree ends.
@@ -23,6 +25,7 @@ mod preview;
 mod pyramid;
 
 pub(crate) use adaptive_streaming::{StreamGather, StreamSource};
+use aperture_cache::CachedAperture;
 pub(crate) use gather::GATHER_OUTPUT_CHANNELS;
 use gather::GatherPipelines;
 use pipelines::{LensSpecialization, NEAR_MAP_BINDING, eclipses_bokeh};
@@ -185,6 +188,8 @@ pub struct WgpuRunner {
     adaptive_convolution_circle_fused: [std::sync::OnceLock<GatherPipelines>; 2],
     /// Frame size and buffer of the last integral tree topology. Clones of the runner share it.
     integral_topology_cache: std::sync::Arc<std::sync::Mutex<Option<((u32, u32), wgpu::Buffer)>>>,
+    /// Last aperture built and its inputs, reused while they are unchanged. Clones of the runner share it.
+    aperture_cache: std::sync::Arc<std::sync::Mutex<Option<CachedAperture>>>,
     /// Accurate gather for streamed source cores, built on first use.
     adaptive_convolution_stream_high: std::sync::Arc<
         std::sync::Mutex<std::collections::HashMap<LensSpecialization, wgpu::ComputePipeline>>,
@@ -440,6 +445,7 @@ impl WgpuRunner {
             adaptive_convolution_circle: Default::default(),
             adaptive_convolution_circle_fused: Default::default(),
             integral_topology_cache: std::sync::Arc::default(),
+            aperture_cache: std::sync::Arc::default(),
             adaptive_convolution_stream_high: std::sync::Arc::default(),
             adaptive_stream_compact: std::sync::OnceLock::new(),
             adaptive_preview: std::sync::OnceLock::new(),

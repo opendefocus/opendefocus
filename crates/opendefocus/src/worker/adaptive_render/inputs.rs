@@ -1,16 +1,17 @@
 //! Prepares the inputs of an adaptive render: the bounded CoC from the depth map and the aperture with its mip chain.
 use super::plan::FrameGeometry;
 use crate::{
-    adaptive_coc_from_depth, adaptive_filter_resolution,
+    WgpuRunner, adaptive_coc_from_depth, adaptive_filter_resolution,
     datamodel::{Settings, defocus::DefocusMode, render::FilterMode},
     error::{Error, Result},
     renders::{
-        filter::prepare_filter_image,
+        filter::{ApertureKey, prepare_filter_image},
         resize::{MipmapBuffer, create_mipmaps},
     },
 };
 use glam::UVec2;
 use ndarray::{Array2, Array3, ArrayView3};
+use std::sync::Arc;
 
 /// Smallest padding in pixels around the aperture image.
 const MIN_APERTURE_PADDING: u32 = 8;
@@ -88,25 +89,33 @@ pub(super) fn bound_coc(coc: Array2<f32>, max_radius: f32) -> Array2<f32> {
     coc.mapv_into(|value| value.clamp(-max_radius, max_radius))
 }
 
-/// Builds the aperture texture and its mips, or `None` for the simple disc, which needs no texture.
+/// Returns the aperture with its mip chain, or `None` for the simple disc. The runner keeps the last aperture and
+/// returns it again while the filter image and the settings it is built from are unchanged.
 ///
 /// # Errors
-/// Returns an error when the filter image is invalid or the mip chain cannot be built.
+/// Returns an error when the filter image cannot be prepared or its mip chain cannot be built.
 pub(super) fn build_aperture(
+    runner: &WgpuRunner,
     filter: Option<Array3<f32>>,
     settings: &Settings,
-) -> Result<Option<MipmapBuffer>> {
+) -> Result<Option<Arc<MipmapBuffer>>> {
     if FilterMode::try_from(settings.render.filter.mode).ok() == Some(FilterMode::Simple) {
         return Ok(None);
     }
     let padding = settings.defocus.get_padding().max(MIN_APERTURE_PADDING);
-    let filter_image = prepare_filter_image(filter, settings, padding, APERTURE_CHANNELS)?;
-    let mips = if settings.defocus.defocus_mode() == DefocusMode::Twod {
-        vec![filter_image]
-    } else {
-        create_mipmaps(&filter_image)?
-    };
-    Ok(Some(MipmapBuffer::from_vec(mips)?))
+    let single_level = settings.defocus.defocus_mode() == DefocusMode::Twod;
+    let key = ApertureKey::new(filter.as_ref(), settings, padding, single_level);
+    runner
+        .cached_aperture(key, || {
+            let filter_image = prepare_filter_image(filter, settings, padding, APERTURE_CHANNELS)?;
+            let mips = if single_level {
+                vec![filter_image]
+            } else {
+                create_mipmaps(&filter_image)?
+            };
+            MipmapBuffer::from_vec(mips)
+        })
+        .map(Some)
 }
 
 /// Returns the aperture resolution in pixels: that of the texture, or the settings' default for the simple disc.
