@@ -13,6 +13,7 @@
 <p align="center">
     <a href="https://crates.io/crates/opendefocus"><img src="https://img.shields.io/crates/l/opendefocus" alt="License" /></a>
     <a href="https://crates.io/crates/opendefocus"><img src="https://img.shields.io/crates/v/opendefocus" alt="Version" /></a>
+    <a href="https://pypi.org/project/opendefocus/"><img src="https://img.shields.io/pypi/v/opendefocus" alt="PyPI" /></a>
     <a href="https://github.com/opendefocus/opendefocus/actions/workflows/test.yaml"><img src="https://github.com/opendefocus/opendefocus/actions/workflows/test.yaml/badge.svg" alt="Tests" /></a>
 </p>
 
@@ -162,6 +163,28 @@ async fn main() -> Result<()> {
 
 All settings are listed in the [API documentation](https://docs.rs/opendefocus/latest/opendefocus/datamodel/index.html). The library works on `f32` RGBA images.
 
+## Use it in Python
+
+```sh
+pip install opendefocus
+```
+
+```python
+import numpy as np
+import opendefocus
+
+renderer = opendefocus.Renderer()  # initializes the GPU once; reuse it
+
+image = np.zeros((1080, 1920, 4), dtype=np.float32)  # linear, premultiplied RGBA
+image[540, 960] = 1.0
+
+settings = opendefocus.Settings()
+settings.defocus.circle_of_confusion.size = 20.0
+result = renderer.render(image, settings=settings)
+```
+
+Pass `depth=` for per-pixel blur and `bokeh=` for an aperture image. The settings are typed dataclasses that also read and write the command-line renderer's JSON. The [Python guide](https://opendefocus.github.io/opendefocus/python.html) covers the inputs, the settings and which setting each plugin parameter maps to.
+
 ## Crates
 
 | Crate | What it is |
@@ -170,6 +193,7 @@ All settings are listed in the [API documentation](https://docs.rs/opendefocus/l
 | [opendefocus-ofx](crates/opendefocus-ofx) | OpenFX plugin |
 | [opendefocus-cli](crates/opendefocus-cli) | Command-line renderer |
 | [opendefocus-ui](crates/opendefocus-ui) | Image viewer, native and in the browser |
+| [opendefocus-python](crates/opendefocus-python) | The `opendefocus` Python package |
 | [circle-of-confusion](crates/circle-of-confusion) | Blur size from depth and camera data, also for Python |
 | [bokeh-creator](crates/bokeh-creator) | Bokeh shape generator |
 | [image-ndarray](crates/image-ndarray) | Conversions between `image` buffers and `ndarray` |
