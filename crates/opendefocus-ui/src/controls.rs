@@ -1,8 +1,9 @@
-//! Side-panel controls of the viewer: the defocus, bokeh and non-uniform settings tabs.
+//! Control panel of the viewer: a side panel on wide windows or a bottom sheet on phones, with
+//! the defocus, bokeh and non-uniform settings tabs and the render row.
 
 use super::{DefocusMode, FilterMode, FilterType, Quality, ResultMode, Viewer, choose, egui};
 use crate::{
-    theme::{MUTED, TEXT},
+    theme::{self, MUTED, TEXT},
     widgets::{logo, primary_button, section, tabs},
 };
 use opendefocus::datamodel::{
@@ -12,6 +13,20 @@ use opendefocus::datamodel::{
 
 /// Size of the logo in the panel header, in points.
 const HEADER_LOGO: f32 = 26.0;
+/// Window width below which the controls move from the side into a bottom sheet, in points.
+pub(super) const COMPACT_WIDTH: f32 = 700.0;
+/// Default width of the side panel, in points.
+const SIDE_PANEL_WIDTH: f32 = 344.0;
+/// Share of the window height the bottom sheet opens at.
+const SHEET_SHARE: f32 = 0.45;
+/// Largest share of the window height the bottom sheet can be dragged to, so the image stays
+/// visible.
+const SHEET_MAX_SHARE: f32 = 0.8;
+/// Smallest height of the bottom sheet, in points: the header, the tabs, a few controls and
+/// the render row. It also covers the first web frame, which can report a too small window.
+const SHEET_MIN_HEIGHT: f32 = 260.0;
+/// Space between the scrolling controls and the pinned render row, in points.
+const RENDER_ROW_GAP: i8 = 10;
 
 /// Draws a slider clamped to `range` with `label`, returning true if the value changed.
 fn slider(
@@ -43,6 +58,48 @@ fn slider_unclamped(
 }
 
 impl Viewer {
+    /// Draws the control panel: on the right of a wide window, or as a resizable bottom sheet
+    /// when `compact`, which the toolbar's Controls toggle opens and closes.
+    pub(super) fn controls_panel(&mut self, ui: &mut egui::Ui, compact: bool) {
+        let frame = egui::Frame::side_top_panel(ui.style())
+            .inner_margin(egui::Margin::same(theme::PANEL_MARGIN));
+        if compact {
+            let height = ui.max_rect().height();
+            let mut open = self.controls_open;
+            egui::Panel::bottom("controls_sheet")
+                .frame(frame)
+                .resizable(true)
+                .min_size(SHEET_MIN_HEIGHT)
+                .default_size((height * SHEET_SHARE).max(SHEET_MIN_HEIGHT))
+                .max_size((height * SHEET_MAX_SHARE).max(SHEET_MIN_HEIGHT))
+                .show_collapsible(ui, &mut open, |ui| self.controls_contents(ui));
+            self.controls_open = open;
+        } else {
+            egui::Panel::right("controls")
+                .frame(frame)
+                .default_size(SIDE_PANEL_WIDTH)
+                .show(ui, |ui| self.controls_contents(ui));
+        }
+    }
+
+    /// Draws the render row pinned at the bottom of the panel and the scrolling controls above.
+    fn controls_contents(&mut self, ui: &mut egui::Ui) {
+        // Settings stay editable during a render so a drag is not cut off when one starts.
+        let editable = !self.busy || self.rendering;
+        let render_frame = egui::Frame::new().inner_margin(egui::Margin {
+            top: RENDER_ROW_GAP,
+            ..Default::default()
+        });
+        egui::Panel::bottom("render")
+            .frame(render_frame)
+            .show(ui, |ui| {
+                ui.add_enabled_ui(editable, |ui| self.render_controls(ui));
+            });
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.add_enabled_ui(editable, |ui| self.controls(ui));
+        });
+    }
+
     /// Draws the control panel header, the tab selector and the selected tab.
     ///
     /// Settings changes mark the result as dirty.

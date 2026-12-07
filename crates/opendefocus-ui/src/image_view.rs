@@ -17,7 +17,8 @@ pub(crate) struct ImageView {
 impl ImageView {
     /// Returns the screen rectangle for an image of `size` inside the available area.
     ///
-    /// Scrolling zooms around the pointer and middle-button dragging pans. The zoom and pan
+    /// Scrolling or pinching zooms around the pointer, and middle-button or two-finger dragging
+    /// pans. The zoom and pan
     /// update in place, so the view keeps its state between frames.
     pub(crate) fn image_rect(&mut self, ui: &mut egui::Ui, size: egui::Vec2) -> egui::Rect {
         let (viewport, response) =
@@ -50,6 +51,11 @@ impl ImageView {
             }
             if middle_pressed {
                 self.panning = true;
+            }
+            // Touch screens have no middle button: two fingers pan while they pinch.
+            if let Some(touch) = ui.input(egui::InputState::multi_touch) {
+                self.pan += touch.translation_delta;
+                self.zoom = Some(zoom);
             }
         }
         if !middle_down {
