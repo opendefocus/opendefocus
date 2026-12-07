@@ -1,9 +1,9 @@
-//! Styled widgets the viewer panels share: the logo, section headers, segmented tabs, the
+//! Styled widgets the viewer panels share: the emblem, section headers, segmented tabs, the
 //! primary button, file chips and the status dot.
 
 use eframe::egui::{self, Color32, CornerRadius, Pos2, RichText, Sense, Stroke, Vec2};
 
-use crate::theme::{ACCENT, HOVER, LINE, MUTED, ON_ACCENT, RADIUS, RAISED, TEXT};
+use crate::theme::{BRAND, HOVER, LINE, MUTED, ON_BRAND, RADIUS, RAISED, TEXT};
 
 /// Space above a section header, in points.
 const SECTION_GAP: f32 = 10.0;
@@ -15,29 +15,42 @@ const BAR_HEIGHT: f32 = 30.0;
 const TAB_INSET: f32 = 3.0;
 /// Diameter of the status dot, in points.
 const DOT: f32 = 8.0;
-/// Share of the accent colour each logo disc adds; overlaps add up, like real highlights.
-const LOGO_FILL: f32 = 0.42;
-/// Share of the accent colour the bright ring at each logo disc's edge adds.
-const LOGO_RING: f32 = 0.5;
+/// The OpenDefocus emblem (by Welmoed Boersma), cut round from the header artwork.
+const LOGO_PNG: &[u8] = include_bytes!("../assets/logo.png");
 
-/// Draws the logo: three overlapping amber discs, like out-of-focus highlights, in a square of
-/// `size` points.
+/// Draws the OpenDefocus emblem in a square of `size` points.
+///
+/// The emblem is decoded once and kept as a texture in the context's temporary data. If it
+/// cannot be decoded, the square is left empty.
 pub(crate) fn logo(ui: &mut egui::Ui, size: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
-    let radius = size * 0.3;
-    let fill = additive(LOGO_FILL);
-    let ring = Stroke::new((size * 0.03).max(1.0), additive(LOGO_RING));
-    let painter = ui.painter();
-    for (x, y) in [(0.36, 0.38), (0.64, 0.38), (0.5, 0.64)] {
-        let center = Pos2::new(rect.left() + size * x, rect.top() + size * y);
-        painter.circle(center, radius, fill, ring);
+    if let Some(texture) = logo_texture(ui.ctx()) {
+        egui::Image::new((texture.id(), rect.size())).paint_at(ui, rect);
     }
 }
 
-/// Returns the accent colour scaled by `share` with zero alpha, which egui blends additively.
-fn additive(share: f32) -> Color32 {
-    let scale = |channel: u8| (f32::from(channel) * share).round() as u8;
-    Color32::from_rgba_premultiplied(scale(ACCENT.r()), scale(ACCENT.g()), scale(ACCENT.b()), 0)
+/// Returns the emblem's texture, uploading it on first use.
+fn logo_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let id = egui::Id::unique("opendefocus-logo");
+    if let Some(texture) = ctx.data(|data| data.get_temp::<egui::TextureHandle>(id)) {
+        return Some(texture);
+    }
+    let image = decode_logo()?;
+    let texture = ctx.load_texture("opendefocus-logo", image, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
+    Some(texture)
+}
+
+/// Decodes the embedded emblem into an egui image, or `None` if the PNG is unreadable.
+fn decode_logo() -> Option<egui::ColorImage> {
+    // The PNG is embedded at compile time and checked by a test, so a failure here only drops
+    // the decoration.
+    let rgba = image::load_from_memory(LOGO_PNG).ok()?.to_rgba8();
+    let size = [rgba.width() as usize, rgba.height() as usize];
+    Some(egui::ColorImage::from_rgba_unmultiplied(
+        size,
+        rgba.as_raw(),
+    ))
 }
 
 /// Draws a section header: `title` in small capitals followed by a hairline to the panel edge.
@@ -82,7 +95,7 @@ pub(crate) fn tabs(ui: &mut egui::Ui, selected: &mut u8, labels: &[&str]) {
         }
         let active = *selected == index;
         let (fill, color) = if active {
-            (ACCENT, ON_ACCENT)
+            (BRAND, ON_BRAND)
         } else if response.hovered() {
             (HOVER, TEXT)
         } else {
@@ -100,12 +113,12 @@ pub(crate) fn tabs(ui: &mut egui::Ui, selected: &mut u8, labels: &[&str]) {
     }
 }
 
-/// Draws the full-width accent button for the main action of the panel.
+/// Draws the full-width brand-blue button for the main action of the panel.
 ///
 /// Disabled when `enabled` is false; returns the button's response.
 pub(crate) fn primary_button(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response {
-    let button = egui::Button::new(RichText::new(text).color(ON_ACCENT).strong())
-        .fill(ACCENT)
+    let button = egui::Button::new(RichText::new(text).color(ON_BRAND).strong())
+        .fill(BRAND)
         .stroke(Stroke::NONE)
         .corner_radius(CornerRadius::same(RADIUS))
         .min_size(Vec2::new(ui.available_width(), BAR_HEIGHT));
@@ -130,4 +143,16 @@ pub(crate) fn chip(ui: &mut egui::Ui, label: &str, value: &str) {
 pub(crate) fn status_dot(ui: &mut egui::Ui, color: Color32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(DOT), Sense::hover());
     ui.painter().circle_filled(rect.center(), DOT * 0.5, color);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_logo_decodes_to_a_square_image() {
+        let image = decode_logo().expect("the embedded logo is a valid PNG");
+        assert_eq!(image.width(), image.height());
+        assert!(image.width() >= 128);
+    }
 }

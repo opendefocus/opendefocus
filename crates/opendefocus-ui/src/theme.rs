@@ -7,31 +7,34 @@ use eframe::egui::{
 };
 
 /// Background of the image canvas, darker than the panels so the image stands out.
-pub(crate) const CANVAS: Color32 = Color32::from_rgb(0x0c, 0x0d, 0x10);
+pub(crate) const CANVAS: Color32 = Color32::from_rgb(0x0b, 0x0c, 0x12);
 /// Background of the side, top and bottom panels.
-pub(crate) const PANEL: Color32 = Color32::from_rgb(0x15, 0x17, 0x1c);
+pub(crate) const PANEL: Color32 = Color32::from_rgb(0x14, 0x16, 0x1e);
 /// Resting fill of buttons, sliders, tabs and chips.
-pub(crate) const RAISED: Color32 = Color32::from_rgb(0x1f, 0x22, 0x29);
+pub(crate) const RAISED: Color32 = Color32::from_rgb(0x1e, 0x21, 0x2c);
 /// Fill of a widget under the pointer.
-pub(crate) const HOVER: Color32 = Color32::from_rgb(0x29, 0x2d, 0x36);
+pub(crate) const HOVER: Color32 = Color32::from_rgb(0x28, 0x2c, 0x3a);
 /// Fill of a widget while it is pressed or dragged.
-const PRESSED: Color32 = Color32::from_rgb(0x32, 0x37, 0x42);
+const PRESSED: Color32 = Color32::from_rgb(0x31, 0x36, 0x48);
 /// Hairlines between panels and around widgets.
-pub(crate) const LINE: Color32 = Color32::from_rgb(0x2a, 0x2e, 0x37);
+pub(crate) const LINE: Color32 = Color32::from_rgb(0x29, 0x2d, 0x3b);
 /// Border of a widget under the pointer.
-const LINE_HOVER: Color32 = Color32::from_rgb(0x3d, 0x43, 0x50);
+const LINE_HOVER: Color32 = Color32::from_rgb(0x3d, 0x42, 0x56);
 /// Values, buttons and other text that matters most.
-pub(crate) const TEXT: Color32 = Color32::from_rgb(0xe8, 0xea, 0xef);
+pub(crate) const TEXT: Color32 = Color32::from_rgb(0xe8, 0xea, 0xf2);
 /// Labels next to values.
-const LABEL: Color32 = Color32::from_rgb(0xc3, 0xc7, 0xd0);
+const LABEL: Color32 = Color32::from_rgb(0xc2, 0xc6, 0xd4);
 /// Captions, section titles and inactive tabs.
-pub(crate) const MUTED: Color32 = Color32::from_rgb(0x8b, 0x91, 0x9e);
-/// Warm amber, like a bright bokeh highlight: the one accent colour of the viewer.
-pub(crate) const ACCENT: Color32 = Color32::from_rgb(0xf2, 0xa5, 0x41);
-/// Darker amber behind selections and the filled part of sliders, so text on it stays readable.
-const ACCENT_DIM: Color32 = Color32::from_rgb(0x8f, 0x5f, 0x22);
-/// Text drawn on an accent fill.
-pub(crate) const ON_ACCENT: Color32 = Color32::from_rgb(0x1b, 0x12, 0x04);
+pub(crate) const MUTED: Color32 = Color32::from_rgb(0x8a, 0x90, 0xa4);
+/// Deep blue of the logo: the fill of the open tab, the primary button, selections and the
+/// filled part of sliders.
+pub(crate) const BRAND: Color32 = Color32::from_rgb(0x41, 0x53, 0xd8);
+/// Text drawn on a [`BRAND`] fill.
+pub(crate) const ON_BRAND: Color32 = Color32::from_rgb(0xf4, 0xf5, 0xff);
+/// Light periwinkle of the logo, for strokes and highlights on the dark panels.
+pub(crate) const ACCENT: Color32 = Color32::from_rgb(0x8d, 0x98, 0xf6);
+/// Amber for warnings, which the blue palette does not cover.
+const WARN: Color32 = Color32::from_rgb(0xf2, 0xa5, 0x41);
 /// Status colour when the result is up to date.
 pub(crate) const OK: Color32 = Color32::from_rgb(0x5b, 0xc4, 0x8a);
 /// Status and message colour for errors.
@@ -85,11 +88,11 @@ fn visuals(visuals: &mut egui::Visuals) {
     visuals.dark_mode = true;
     visuals.override_text_color = None;
     visuals.widgets = widgets();
-    visuals.selection.bg_fill = ACCENT_DIM;
+    visuals.selection.bg_fill = BRAND;
     visuals.selection.stroke = Stroke::new(1.0, ACCENT);
     visuals.slider_trailing_fill = true;
     visuals.hyperlink_color = ACCENT;
-    visuals.warn_fg_color = ACCENT;
+    visuals.warn_fg_color = WARN;
     visuals.error_fg_color = ERROR;
     visuals.panel_fill = PANEL;
     visuals.window_fill = PANEL;

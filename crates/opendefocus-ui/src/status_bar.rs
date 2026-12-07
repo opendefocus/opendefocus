@@ -14,7 +14,7 @@ const STATUS_MARGIN: (i8, i8) = (12, 6);
 
 /// Draws the bottom status panel.
 ///
-/// The first line shows a dot for the state (red error, amber busy, grey changed, green up to
+/// The first line shows a dot for the state (red error, blue busy, grey changed, green up to
 /// date) and `status` with its full text on hover. The second line shows the error in red if
 /// there is one, otherwise a busy or dirty-state message, otherwise blank.
 pub(crate) fn status_bar(
