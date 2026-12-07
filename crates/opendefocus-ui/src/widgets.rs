@@ -13,8 +13,6 @@ const SECTION_TEXT: f32 = 10.5;
 const BAR_HEIGHT: f32 = 30.0;
 /// Inset of the tab buttons inside the tab bar, in points.
 const TAB_INSET: f32 = 3.0;
-/// Widest a file name in an input slot is drawn before it is truncated, in points.
-const SLOT_NAME_WIDTH: f32 = 200.0;
 /// Diameter of the status dot, in points.
 const DOT: f32 = 8.0;
 /// The OpenDefocus emblem (by Welmoed Boersma), cut round from the header artwork.
@@ -142,12 +140,13 @@ pub(crate) enum SlotAction {
 /// "+ `label`" chip when `name` is `None`.
 ///
 /// Clicking the chip asks to load a file; a filled slot that is `clearable` also shows a clear
-/// button. Long names are truncated, with the full name on hover.
+/// button. Names wider than `name_width` points are truncated, with the full name on hover.
 pub(crate) fn input_slot(
     ui: &mut egui::Ui,
     label: &str,
     name: Option<&str>,
     clearable: bool,
+    name_width: f32,
 ) -> SlotAction {
     let Some(name) = name else {
         let button = egui::Button::new(RichText::new(format!("+ {label}")).color(MUTED))
@@ -171,7 +170,7 @@ pub(crate) fn input_slot(
             ui.label(RichText::new(label).small().color(MUTED));
             let loaded = ui
                 .scope(|ui| {
-                    ui.set_max_width(SLOT_NAME_WIDTH);
+                    ui.set_max_width(name_width);
                     ui.add(
                         egui::Label::new(RichText::new(name).color(TEXT))
                             .truncate()

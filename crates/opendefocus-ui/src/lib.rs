@@ -50,8 +50,6 @@ use web_time::Instant;
 
 /// Quiet time after a keyboard or typed edit before it renders automatically or cancels a stale render.
 const EDIT_DEBOUNCE: Duration = Duration::from_millis(150);
-/// Space between the scrolling controls and the pinned render row, in points.
-const RENDER_ROW_GAP: i8 = 10;
 
 #[cfg(target_arch = "wasm32")]
 use futures_channel::mpsc::UnboundedSender as Sender;
@@ -136,6 +134,8 @@ struct Viewer {
     auto_render: bool,
     /// Whether the original image is shown instead of the render.
     show_original: bool,
+    /// Whether the controls sheet is open in the compact (phone) layout.
+    controls_open: bool,
     /// Zoom and pan state of the image view.
     image_view: ImageView,
     /// Index of the selected control tab.
@@ -275,6 +275,7 @@ impl Viewer {
             changed_at: Instant::now(),
             auto_render: true,
             show_original: false,
+            controls_open: true,
             image_view: ImageView::default(),
             tab: 0,
             focus_position: None,
@@ -624,7 +625,8 @@ impl eframe::App for Viewer {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.receive(&ctx);
-        self.files_panel(ui);
+        let compact = ctx.content_rect().width() < controls::COMPACT_WIDTH;
+        self.files_panel(ui, compact);
         status_bar(
             ui,
             &self.status,
@@ -632,27 +634,7 @@ impl eframe::App for Viewer {
             self.busy,
             self.error.as_deref(),
         );
-        let controls_frame = egui::Frame::side_top_panel(ui.style())
-            .inner_margin(egui::Margin::same(theme::PANEL_MARGIN));
-        egui::Panel::right("controls")
-            .frame(controls_frame)
-            .default_size(344.0)
-            .show(ui, |ui| {
-                // Settings stay editable during a render so a drag is not cut off when one starts.
-                let editable = !self.busy || self.rendering;
-                let render_frame = egui::Frame::new().inner_margin(egui::Margin {
-                    top: RENDER_ROW_GAP,
-                    ..Default::default()
-                });
-                egui::Panel::bottom("render")
-                    .frame(render_frame)
-                    .show(ui, |ui| {
-                        ui.add_enabled_ui(editable, |ui| self.render_controls(ui));
-                    });
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.add_enabled_ui(editable, |ui| self.controls(ui));
-                });
-            });
+        self.controls_panel(ui, compact);
         let picking = self.can_pick_focus();
         let focus_position = if self.settings.defocus.defocus_mode() == DefocusMode::Depth
             && !self.settings.render.filter.preview

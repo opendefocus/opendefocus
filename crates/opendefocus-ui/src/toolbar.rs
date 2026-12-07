@@ -13,21 +13,38 @@ use crate::{
 
 /// Horizontal and vertical inner margin of the toolbar, in points.
 const TOOLBAR_MARGIN: (i8, i8) = (12, 8);
+/// Widest a file name in an input slot is drawn before it is truncated, in points.
+const SLOT_NAME_WIDTH: f32 = 200.0;
+/// Widest a file name in an input slot is drawn in the compact (phone) layout, in points, so
+/// two slots fit on a row.
+const COMPACT_SLOT_NAME_WIDTH: f32 = 80.0;
 /// Distance of the floating view controls from the canvas corner, in points.
 const VIEW_CONTROLS_INSET: f32 = 10.0;
 
 impl Viewer {
     /// Draws the top panel: the test images menu, then a slot for the image, the depth map and
-    /// the filter that loads, names and clears each.
-    pub(crate) fn files_panel(&mut self, ui: &mut egui::Ui) {
+    /// the filter that loads, names and clears each. When `compact`, it starts with the toggle
+    /// that opens and closes the controls sheet.
+    pub(crate) fn files_panel(&mut self, ui: &mut egui::Ui, compact: bool) {
         let frame = egui::Frame::side_top_panel(ui.style())
             .inner_margin(egui::Margin::symmetric(TOOLBAR_MARGIN.0, TOOLBAR_MARGIN.1));
         egui::Panel::top("files").frame(frame).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
+                // Wrap between the buttons, never inside one; long file names truncate instead.
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                if compact {
+                    ui.toggle_value(&mut self.controls_open, "Controls");
+                    ui.separator();
+                }
                 ui.add_enabled_ui(!self.busy, |ui| {
                     self.sample_menu(ui);
                     ui.separator();
-                    self.input_slots(ui);
+                    let name_width = if compact {
+                        COMPACT_SLOT_NAME_WIDTH
+                    } else {
+                        SLOT_NAME_WIDTH
+                    };
+                    self.input_slots(ui, name_width);
                 });
             });
         });
@@ -48,15 +65,22 @@ impl Viewer {
     /// Draws the image, depth and filter slots and acts on their clicks.
     ///
     /// The depth slot is disabled until an image is loaded, because a depth map belongs to it.
-    fn input_slots(&mut self, ui: &mut egui::Ui) {
+    /// File names wider than `name_width` points are truncated.
+    fn input_slots(&mut self, ui: &mut egui::Ui, name_width: f32) {
         let image = (!self.image_name.is_empty()).then_some(self.image_name.as_str());
-        if input_slot(ui, "Image", image, false) == SlotAction::Load {
+        if input_slot(ui, "Image", image, false, name_width) == SlotAction::Load {
             self.pick_file(Job::Image);
         }
         let has_image = self.original.is_some();
         let depth = ui
             .add_enabled_ui(has_image, |ui| {
-                input_slot(ui, "Depth map", self.depth_name.as_deref(), true)
+                input_slot(
+                    ui,
+                    "Depth map",
+                    self.depth_name.as_deref(),
+                    true,
+                    name_width,
+                )
             })
             .inner;
         match depth {
@@ -64,7 +88,7 @@ impl Viewer {
             SlotAction::Clear => self.send(Job::ClearDepth),
             SlotAction::None => {}
         }
-        match input_slot(ui, "Filter", self.filter_name.as_deref(), true) {
+        match input_slot(ui, "Filter", self.filter_name.as_deref(), true, name_width) {
             SlotAction::Load => self.pick_file(Job::Filter),
             SlotAction::Clear => self.send(Job::ClearFilter),
             SlotAction::None => {}
