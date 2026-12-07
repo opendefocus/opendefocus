@@ -457,13 +457,13 @@ impl Viewer {
             changed |= slider(
                 ui,
                 &mut self.settings.render.center.x,
-                0.0..=image.size_vec2().x,
+                0.0..=image.resolution_vec2().x,
                 "center X (px)",
             );
             changed |= slider(
                 ui,
                 &mut self.settings.render.center.y,
-                0.0..=image.size_vec2().y,
+                0.0..=image.resolution_vec2().y,
                 "center Y (px)",
             );
         }

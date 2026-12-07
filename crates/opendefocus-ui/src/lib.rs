@@ -510,8 +510,8 @@ impl Viewer {
     ) {
         self.status = format!(
             "Filter {} × {} | {:.1} ms | {}: {}",
-            preview.size[0],
-            preview.size[1],
+            preview.resolution()[0],
+            preview.resolution()[1],
             elapsed.as_secs_f64() * 1000.0,
             "WGPU",
             device
@@ -519,7 +519,7 @@ impl Viewer {
         if self
             .filter_preview
             .as_ref()
-            .is_none_or(|texture| texture.size() != preview.size)
+            .is_none_or(|texture| texture.resolution() != preview.resolution())
         {
             self.image_view = ImageView::default();
         }
@@ -641,9 +641,9 @@ impl Viewer {
         self.focus_pending = false;
         self.image_view = ImageView::default();
         self.visible_region = None;
-        self.status = format!("{} × {}", preview.size[0], preview.size[1]);
-        self.settings.render.center.x = preview.size[0] as f32 * 0.5;
-        self.settings.render.center.y = preview.size[1] as f32 * 0.5;
+        self.status = format!("{} × {}", preview.resolution()[0], preview.resolution()[1]);
+        self.settings.render.center.x = preview.resolution()[0] as f32 * 0.5;
+        self.settings.render.center.y = preview.resolution()[1] as f32 * 0.5;
         self.original =
             Some(ctx.load_texture("original", preview.clone(), egui::TextureOptions::default()));
         self.original_pixels = Some(preview);
@@ -707,7 +707,7 @@ impl eframe::App for Viewer {
         {
             self.original.as_ref().map(|image| {
                 self.focus_position
-                    .unwrap_or([image.size()[0] / 2, image.size()[1] / 2])
+                    .unwrap_or([image.resolution()[0] / 2, image.resolution()[1] / 2])
             })
         } else {
             None
@@ -728,7 +728,7 @@ impl eframe::App for Viewer {
                 self.rendered.as_ref().or(self.original.as_ref())
             };
             if let Some(texture) = texture {
-                let rect = self.image_view.image_rect(ui, texture.size_vec2());
+                let rect = self.image_view.image_rect(ui, texture.resolution_vec2());
                 (picked, visible) =
                     viewer_image_at(ui, texture, rect, picking, stripe, focus_position);
             } else {

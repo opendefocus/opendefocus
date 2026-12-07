@@ -141,9 +141,9 @@ fn pick_focus_returns_depth_at_pixel_and_rejects_invalid_picks() -> Result<()> {
 fn preview_converts_float_rgba_to_display_pixels() -> Result<()> {
     let image = Array3::from_shape_vec((1, 2, 4), vec![1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0])?;
     let preview = preview(&image)?;
-    assert_eq!(preview.size, [2, 1]);
+    assert_eq!(preview.resolution(), [2, 1]);
     assert_eq!(
-        preview.pixels,
+        preview.pixels(),
         vec![
             eframe::egui::Color32::from_rgb(255, 0, 0),
             eframe::egui::Color32::from_rgb(0, 0, 255),
