@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1](https://github.com/opendefocus/opendefocus/compare/bokeh-creator-v0.2.0...bokeh-creator-v0.2.1) - 2026-12-07
+
+### Other
+
+- *(deps)* bump rstest from 0.28.0 to 0.29.1 ([#182](https://github.com/opendefocus/opendefocus/pull/182))
+
 ## [0.2.0](https://github.com/opendefocus/opendefocus/compare/bokeh-creator-v0.1.17...bokeh-creator-v0.2.0) - 2026-10-23
 
 ### Added
