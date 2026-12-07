@@ -1,5 +1,5 @@
 //! Styled widgets the viewer panels share: the emblem, section headers, segmented tabs, the
-//! primary button, file chips and the status dot.
+//! primary button, input slots and the status dot.
 
 use eframe::egui::{self, Color32, CornerRadius, Pos2, RichText, Sense, Stroke, Vec2};
 
@@ -13,6 +13,8 @@ const SECTION_TEXT: f32 = 10.5;
 const BAR_HEIGHT: f32 = 30.0;
 /// Inset of the tab buttons inside the tab bar, in points.
 const TAB_INSET: f32 = 3.0;
+/// Widest a file name in an input slot is drawn before it is truncated, in points.
+const SLOT_NAME_WIDTH: f32 = 200.0;
 /// Diameter of the status dot, in points.
 const DOT: f32 = 8.0;
 /// The OpenDefocus emblem (by Welmoed Boersma), cut round from the header artwork.
@@ -125,18 +127,68 @@ pub(crate) fn primary_button(ui: &mut egui::Ui, enabled: bool, text: &str) -> eg
     ui.add_enabled(enabled, button)
 }
 
-/// Draws a rounded chip with a muted `label` and the `value` it names, such as a file name.
-pub(crate) fn chip(ui: &mut egui::Ui, label: &str, value: &str) {
+/// What the user did with an [`input_slot`] this frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SlotAction {
+    /// Nothing was clicked.
+    None,
+    /// The slot was clicked: load a file into it.
+    Load,
+    /// The slot's clear button was clicked.
+    Clear,
+}
+
+/// Draws an input slot: a chip with a muted `label` and the loaded file's `name`, or a muted
+/// "+ `label`" chip when `name` is `None`.
+///
+/// Clicking the chip asks to load a file; a filled slot that is `clearable` also shows a clear
+/// button. Long names are truncated, with the full name on hover.
+pub(crate) fn input_slot(
+    ui: &mut egui::Ui,
+    label: &str,
+    name: Option<&str>,
+    clearable: bool,
+) -> SlotAction {
+    let Some(name) = name else {
+        let button = egui::Button::new(RichText::new(format!("+ {label}")).color(MUTED))
+            .fill(Color32::TRANSPARENT)
+            .stroke(Stroke::new(1.0, LINE))
+            .corner_radius(CornerRadius::same(u8::MAX));
+        return if ui.add(button).clicked() {
+            SlotAction::Load
+        } else {
+            SlotAction::None
+        };
+    };
+    let mut action = SlotAction::None;
     egui::Frame::new()
         .fill(RAISED)
         .stroke(Stroke::new(1.0, LINE))
         .corner_radius(CornerRadius::same(u8::MAX))
-        .inner_margin(egui::Margin::symmetric(9, 3))
+        .inner_margin(egui::Margin::symmetric(10, 2))
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.x = 5.0;
+            ui.spacing_mut().item_spacing.x = 6.0;
             ui.label(RichText::new(label).small().color(MUTED));
-            ui.label(RichText::new(value).small().color(TEXT));
+            let loaded = ui
+                .scope(|ui| {
+                    ui.set_max_width(SLOT_NAME_WIDTH);
+                    ui.add(
+                        egui::Label::new(RichText::new(name).color(TEXT))
+                            .truncate()
+                            .sense(Sense::click()),
+                    )
+                })
+                .inner
+                .on_hover_text(format!("{name}\nClick to load another file"));
+            if loaded.clicked() {
+                action = SlotAction::Load;
+            }
+            let clear = egui::Button::new(RichText::new("×").color(MUTED)).frame(false);
+            if clearable && ui.add(clear).on_hover_text("Clear").clicked() {
+                action = SlotAction::Clear;
+            }
         });
+    action
 }
 
 /// Draws a small filled circle in `color`, vertically centred on the current row.

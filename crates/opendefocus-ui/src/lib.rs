@@ -16,7 +16,7 @@ mod start_screen;
 mod status_bar;
 /// Palette, spacing and text sizes of the viewer.
 mod theme;
-/// Top toolbar with the file buttons, view shortcuts and file chips.
+/// Top toolbar with the input slots, and the floating view controls.
 mod toolbar;
 /// Styled widgets shared by the panels.
 mod widgets;
@@ -50,6 +50,8 @@ use web_time::Instant;
 
 /// Quiet time after a keyboard or typed edit before it renders automatically or cancels a stale render.
 const EDIT_DEBOUNCE: Duration = Duration::from_millis(150);
+/// Space between the scrolling controls and the pinned render row, in points.
+const RENDER_ROW_GAP: i8 = 10;
 
 #[cfg(target_arch = "wasm32")]
 use futures_channel::mpsc::UnboundedSender as Sender;
@@ -636,11 +638,19 @@ impl eframe::App for Viewer {
             .frame(controls_frame)
             .default_size(344.0)
             .show(ui, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    // Settings stay editable during a render so a drag is not cut off when one starts.
-                    ui.add_enabled_ui(!self.busy || self.rendering, |ui| {
-                        self.controls(ui);
+                // Settings stay editable during a render so a drag is not cut off when one starts.
+                let editable = !self.busy || self.rendering;
+                let render_frame = egui::Frame::new().inner_margin(egui::Margin {
+                    top: RENDER_ROW_GAP,
+                    ..Default::default()
+                });
+                egui::Panel::bottom("render")
+                    .frame(render_frame)
+                    .show(ui, |ui| {
+                        ui.add_enabled_ui(editable, |ui| self.render_controls(ui));
                     });
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.add_enabled_ui(editable, |ui| self.controls(ui));
                 });
             });
         let picking = self.can_pick_focus();
@@ -671,9 +681,11 @@ impl eframe::App for Viewer {
                 self.rendered.as_ref().or(self.original.as_ref())
             };
             if let Some(texture) = texture {
+                let canvas = ui.max_rect();
                 let rect = self.image_view.image_rect(ui, texture.resolution_vec2());
                 (picked, visible) =
                     viewer_image_at(ui, texture, rect, picking, stripe, focus_position);
+                self.view_controls(ui, canvas);
             } else {
                 self.start_screen(ui);
             }

@@ -43,9 +43,9 @@ fn slider_unclamped(
 }
 
 impl Viewer {
-    /// Draws the whole control panel: tab selector, the selected tab, and the render button.
+    /// Draws the control panel header, the tab selector and the selected tab.
     ///
-    /// Settings changes mark the result as dirty, and the render button requests a render.
+    /// Settings changes mark the result as dirty.
     pub(super) fn controls(&mut self, ui: &mut egui::Ui) {
         let mut changed = false;
         ui.horizontal(|ui| {
@@ -72,15 +72,22 @@ impl Viewer {
             2 => self.non_uniform_controls(ui),
             _ => self.defocus_controls(ui),
         };
-        section(ui, "Render");
-        ui.checkbox(&mut self.auto_render, "Auto render");
         if changed {
             self.mark_dirty();
         }
-        if primary_button(ui, self.can_render(), "Render / measure again").clicked() {
-            self.render_requested = true;
-        }
-        ui.small("Render time for the requested region; excludes loading, renderer initialization and viewer conversion.");
+    }
+
+    /// Draws the render row pinned under the controls: the auto-render switch and the button
+    /// that renders and measures again.
+    pub(super) fn render_controls(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.auto_render, "Auto render");
+            let render = primary_button(ui, self.can_render(), "Render")
+                .on_hover_text("Render and measure again. The time covers the requested region; it excludes loading, renderer initialization and viewer conversion.");
+            if render.clicked() {
+                self.render_requested = true;
+            }
+        });
     }
 
     /// Draws the defocus tab: mode, math, quality, focus and CoC sliders, and camera settings.
