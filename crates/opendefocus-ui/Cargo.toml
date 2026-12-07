@@ -16,7 +16,7 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 image-ndarray = { path = "../image-ndarray", version = "0.1.7" }
 ndarray = "0.17.2"
 opendefocus = { path = "../opendefocus" }
-rfd = "0.17.2"
+rfd = "0.18.0"
 web-time = "1.1.0"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
