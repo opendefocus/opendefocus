@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.8](https://github.com/opendefocus/opendefocus/compare/image-ndarray-v0.1.7...image-ndarray-v0.1.8) - 2026-12-07
+
+### Other
+
+- *(deps)* bump rstest from 0.28.0 to 0.29.1 ([#182](https://github.com/opendefocus/opendefocus/pull/182))
+
 ## [0.1.7](https://github.com/opendefocus/opendefocus/compare/image-ndarray-v0.1.6...image-ndarray-v0.1.7) - 2026-10-23
 
 ### Added

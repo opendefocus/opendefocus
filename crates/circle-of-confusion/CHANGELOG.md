@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1](https://github.com/opendefocus/opendefocus/compare/circle-of-confusion-v0.3.0...circle-of-confusion-v0.3.1) - 2026-12-07
+
+### Other
+
+- *(deps)* bump approx from 0.5.1 to 0.7.0 ([#183](https://github.com/opendefocus/opendefocus/pull/183))
+
 ## [0.3.0](https://github.com/opendefocus/opendefocus/compare/circle-of-confusion-v0.2.7...circle-of-confusion-v0.3.0) - 2026-10-23
 
 ### Added

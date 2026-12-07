@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.4](https://github.com/opendefocus/opendefocus/compare/v0.3.3...v0.3.4) - 2026-12-07
+
+### Fixed
+
+- *(opendefocus)* make the WGSL shaders valid for browsers ([#193](https://github.com/opendefocus/opendefocus/pull/193))
+
+### Other
+
+- show the Python package in the README ([#187](https://github.com/opendefocus/opendefocus/pull/187))
+- *(deps)* bump rstest from 0.28.0 to 0.29.1 ([#182](https://github.com/opendefocus/opendefocus/pull/182))
+
 ## [0.3.3](https://github.com/opendefocus/opendefocus/compare/v0.3.2...v0.3.3) - 2026-12-06
 
 ### Added
