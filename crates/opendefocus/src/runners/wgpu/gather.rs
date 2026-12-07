@@ -151,11 +151,13 @@ impl WgpuRunner {
         sample_budget: AdaptiveSampleBudget,
         lens: &ConvolveSettings,
         aperture: Option<&MipmapBuffer>,
+        layers: Option<&wgpu::Buffer>,
     ) -> Result<Array3<f32>> {
         let request = GatherRequest {
             lens: Some(lens),
             aperture,
             fused_capped_circle: true,
+            layers,
         };
         self.gather_all_channels(
             source,
@@ -186,6 +188,7 @@ impl WgpuRunner {
             lens,
             aperture,
             fused_capped_circle,
+            layers: None,
         };
         let gathered = self
             .gather_all_channels(
@@ -217,6 +220,7 @@ impl WgpuRunner {
             lens,
             aperture,
             fused_capped_circle,
+            layers,
         } = request;
         let use_integrals = sample_budget
             == AdaptiveSampleBudget::for_quality(crate::datamodel::render::Quality::Accurate);
@@ -239,7 +243,7 @@ impl WgpuRunner {
         let corrected_source = prepared.decontaminated_source(source);
         let gather_source = corrected_source.as_ref().unwrap_or(source);
         let source_data = gather_source.as_slice().ok_or(Error::NonContiguousArray)?;
-        let layers = self.upload_prepared_layers(prepared)?;
+        let layers = self.upload_prepared_layers(prepared, layers)?;
         let adaptive_gpu::GatherTextures {
             textures:
                 [
@@ -483,4 +487,6 @@ struct GatherRequest<'a> {
     aperture: Option<&'a MipmapBuffer>,
     /// Whether the fused plain-circle Accurate specialization may be used.
     fused_capped_circle: bool,
+    /// GPU buffer that already holds the prepared layer pixels, from [`WgpuRunner::prepare_resident_layers`].
+    layers: Option<&'a wgpu::Buffer>,
 }

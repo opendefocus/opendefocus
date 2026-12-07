@@ -92,9 +92,9 @@ async fn render_block(
         .runner
         .classify_tiles(&block_rgba, &block_coc, [block.x, block.y], plan.max_radius)
         .await?;
-    let prepared = context
+    let (prepared, layers) = context
         .runner
-        .prepare_adaptive_layers(
+        .prepare_resident_layers(
             &block_rgba,
             &block_coc,
             plan.max_radius,
@@ -125,6 +125,7 @@ async fn render_block(
             plan.budget,
             &lens,
             context.aperture,
+            Some(&layers),
         )
         .await?;
     if output.dim() != (block_height, block_width, GATHER_OUTPUT_CHANNELS) {
