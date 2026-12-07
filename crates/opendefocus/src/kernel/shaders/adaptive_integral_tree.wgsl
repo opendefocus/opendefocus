@@ -44,7 +44,7 @@ const LEAF_FLAG_SHIFT: u32 = 28u;
 // Smallest CoC radius of a pixel that the trees sum up, exclusive.
 const MIN_SUMMED_COC: f32 = 0.5;
 // Smallest CoC of a node without contributing pixels: `f32::MAX`.
-const EMPTY_COC: f32 = 3.40282347e38;
+const EMPTY_COC: f32 = 0x1.fffffep+127f;
 // Threads per workgroup.
 const WORKGROUP_SIZE: u32 = 64u;
 
