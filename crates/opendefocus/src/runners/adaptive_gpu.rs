@@ -47,16 +47,22 @@ impl WgpuRunner {
         prepared: &PreparedLayers,
         base_only: bool,
     ) -> Result<GatherTextures> {
-        let layers = self.upload_prepared_layers(prepared)?;
+        let layers = self.upload_prepared_layers(prepared, None)?;
         self.resident_layer_textures(prepared, &layers, base_only)
     }
 
-    /// Uploads the pixels of `prepared`, [`LAYER_PIXEL_BYTES`] each, for the layer textures and the integral trees.
+    /// Returns the GPU input of the layer textures and the integral trees: the pixels of `prepared`,
+    /// [`LAYER_PIXEL_BYTES`] each. `resident` is the preparation buffer that already starts with them; without it
+    /// they are uploaded.
     ///
     /// # Errors
     /// Returns `InvalidDimensions` when the layers do not match their size, and `SizeLimitExceeded` when they do not
     /// fit a texture or one storage binding.
-    pub(super) fn upload_prepared_layers(&self, prepared: &PreparedLayers) -> Result<wgpu::Buffer> {
+    pub(super) fn upload_prepared_layers(
+        &self,
+        prepared: &PreparedLayers,
+        resident: Option<&wgpu::Buffer>,
+    ) -> Result<wgpu::Buffer> {
         let width = u32::try_from(prepared.width).map_err(|_| Error::SizeLimitExceeded)?;
         let height = u32::try_from(prepared.height).map_err(|_| Error::SizeLimitExceeded)?;
         if width == 0
@@ -74,10 +80,12 @@ impl WgpuRunner {
         {
             return Err(Error::SizeLimitExceeded);
         }
-        Ok(self.storage_buffer(
-            "Adaptive resident layer input",
-            bytemuck::cast_slice(&prepared.pixels),
-        ))
+        Ok(resident.cloned().unwrap_or_else(|| {
+            self.storage_buffer(
+                "Adaptive resident layer input",
+                bytemuck::cast_slice(&prepared.pixels),
+            )
+        }))
     }
 
     /// Packs `layers`, the upload of `prepared` by [`Self::upload_prepared_layers`], into the layer textures and their

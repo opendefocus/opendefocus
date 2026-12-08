@@ -209,7 +209,7 @@ mod tests {
             let prepared = layers(width, height);
             let (near, far) = build_gather_integral_nodes_with_deviations(&prepared).unwrap();
             let size = (width as u32, height as u32);
-            let layers = runner.upload_prepared_layers(&prepared).unwrap();
+            let layers = runner.upload_prepared_layers(&prepared, None).unwrap();
             let topology = runner
                 .integral_topology(size.0, size.1, true, max_storage)
                 .unwrap();

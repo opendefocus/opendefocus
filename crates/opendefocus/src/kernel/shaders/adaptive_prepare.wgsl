@@ -192,9 +192,11 @@ fn compose_layers(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= params.width || gid.y >= params.height) { return; }
     let pixel = pixel_index(gid.x, gid.y);
     let source_i = pixel * 4u;
-    let output_i = pixel * 13u;
+    // Planar output: every layer record first, so the gather can bind them as its layer input, then the edge distances.
+    let output_i = pixel * 12u;
+    let edge_i = params.width * params.height * 12u + pixel;
     let is_foreground = foreground(coc[pixel]);
-    prepared[output_i + 12u] = -1.0;
+    prepared[edge_i] = -1.0;
     let seed_i = pixel * 4u;
     let sx = seeds_in[seed_i];
     let sy = seeds_in[seed_i + 1u];
@@ -364,6 +366,6 @@ fn compose_layers(@builtin(global_invocation_id) gid: vec3<u32>) {
         prepared[output_i + 4u + c] = mix(source[far_i + c], ramp_plate[c], ramp);
     }
     prepared[output_i + 9u] = mix(seed_coc, ramp_coc, ramp);
-    prepared[output_i + 12u] = distance_to_silhouette;
+    prepared[edge_i] = distance_to_silhouette;
     prepared[output_i + 11u] = 1.0;
 }

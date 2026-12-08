@@ -9,6 +9,8 @@ use ndarray::{Array2, Array3};
 
 /// Floats per pixel of the prepared layer output: near and far `RGBA`, two `CoC` values, two coverages and the edge distance.
 const PREPARED_FLOATS_PER_PIXEL: usize = 13;
+/// Floats of one layer record, [`AdaptiveLayerPixel`]: the prepared output without the edge distance.
+const LAYER_FLOATS_PER_PIXEL: usize = 12;
 /// Floats per pixel of one jump-flood seed buffer: nearest negative-far and exact-focus seeds.
 const SEED_FLOATS_PER_PIXEL: u64 = 4;
 /// Threads per workgroup edge of the preparation shaders.
@@ -47,59 +49,22 @@ fn jump_steps(max_radius_px: f32) -> Vec<u32> {
     steps
 }
 
-/// Splits the raw readback into layer pixels and near edge distances.
-fn layers_from_readback(values: &[f32]) -> (Vec<AdaptiveLayerPixel>, Vec<f32>) {
-    let records = values.as_chunks::<PREPARED_FLOATS_PER_PIXEL>().0;
-    let mut pixels: Vec<AdaptiveLayerPixel> = bytemuck::zeroed_vec(records.len());
-    let mut near_edge_distance = vec![0.0; records.len()];
-    let band = records
-        .len()
-        .div_ceil(crate::parallel::thread_count())
-        .max(1);
-    let bands = records
-        .chunks(band)
-        .zip(pixels.chunks_mut(band))
-        .zip(near_edge_distance.chunks_mut(band));
+/// Copies the planar readback, `pixel_count` layer records followed by as many edge distances, into layer pixels
+/// and near edge distances.
+fn layers_from_readback(values: &[f32], pixel_count: usize) -> (Vec<AdaptiveLayerPixel>, Vec<f32>) {
+    let (records, distances) = values.split_at(pixel_count * LAYER_FLOATS_PER_PIXEL);
+    let mut pixels: Vec<AdaptiveLayerPixel> = bytemuck::zeroed_vec(pixel_count);
+    let band = pixel_count.div_ceil(crate::parallel::thread_count()).max(1);
     crate::parallel::run_all(
-        bands
-            .map(|((records, pixels), distances)| move || split_records(records, pixels, distances))
+        pixels
+            .chunks_mut(band)
+            .zip(records.chunks(band * LAYER_FLOATS_PER_PIXEL))
+            .map(|(pixels, records)| {
+                move || bytemuck::cast_slice_mut::<_, f32>(pixels).copy_from_slice(records)
+            })
             .collect(),
     );
-    (pixels, near_edge_distance)
-}
-
-/// Splits readback `records` into layer `pixels` and edge `distances` of the same length.
-fn split_records(
-    records: &[[f32; PREPARED_FLOATS_PER_PIXEL]],
-    pixels: &mut [AdaptiveLayerPixel],
-    distances: &mut [f32],
-) {
-    for ((record, pixel), distance) in records.iter().zip(pixels).zip(distances) {
-        let &[
-            nr,
-            ng,
-            nb,
-            na,
-            fr,
-            fg,
-            fb,
-            fa,
-            near_coc,
-            far_coc,
-            near_valid,
-            far_valid,
-            edge_distance,
-        ] = record;
-        *pixel = AdaptiveLayerPixel {
-            near_rgba: [nr, ng, nb, na],
-            far_rgba: [fr, fg, fb, fa],
-            near_coc,
-            far_coc,
-            near_valid,
-            far_valid,
-        };
-        *distance = edge_distance;
-    }
+    (pixels, distances.to_vec())
 }
 
 /// Returns the largest coverage difference between pixel `(x, y)` and its neighbours.
@@ -162,6 +127,24 @@ impl WgpuRunner {
         max_radius_px: f32,
         polarity: CocPolarity,
     ) -> Result<PreparedLayers> {
+        let (prepared, _) = self
+            .prepare_resident_layers(rgba, coc, max_radius_px, polarity)
+            .await?;
+        Ok(prepared)
+    }
+
+    /// Like [`Self::prepare_adaptive_layers`], and also returns the GPU buffer of the preparation, which starts with
+    /// the layer pixels in the layout the gather uploads, so the gather can bind it instead.
+    ///
+    /// # Errors
+    /// Returns an error when the inputs are invalid, or when a GPU resource cannot be created or read back.
+    pub(crate) async fn prepare_resident_layers(
+        &self,
+        rgba: &Array3<f32>,
+        coc: &Array2<f32>,
+        max_radius_px: f32,
+        polarity: CocPolarity,
+    ) -> Result<(PreparedLayers, wgpu::Buffer)> {
         let pipelines = self.prepare_pipelines()?;
         let (height, width, channels) = rgba.dim();
         if channels != 4 || coc.dim() != (height, width) || width == 0 || height == 0 {
@@ -183,7 +166,7 @@ impl WgpuRunner {
         let inverted_coc =
             (polarity == CocPolarity::NegativeForeground).then(|| coc.mapv(|value| -value));
         let canonical_coc = inverted_coc.as_ref().unwrap_or(coc);
-        let staging = self
+        let (staging, resident) = self
             .run_preparation(
                 &pipelines,
                 rgba,
@@ -194,18 +177,19 @@ impl WgpuRunner {
             )
             .await?;
         let view = staging.slice(..).get_mapped_range()?;
+        let (width, height) = (width as usize, height as usize);
         let (layer_pixels, mut near_edge_distance) =
-            layers_from_readback(bytemuck::cast_slice(&view));
+            layers_from_readback(bytemuck::cast_slice(&view), width * height);
         drop(view);
         staging.unmap();
-        let (width, height) = (width as usize, height as usize);
         clear_flat_edges(&layer_pixels, &mut near_edge_distance, width, height);
-        Ok(PreparedLayers {
+        let prepared = PreparedLayers {
             width,
             height,
             pixels: layer_pixels,
             near_edge_distance,
-        })
+        };
+        Ok((prepared, resident))
     }
 
     /// Returns the three preparation pipelines.
@@ -249,8 +233,8 @@ impl WgpuRunner {
         )
     }
 
-    /// Runs initialization, the jump-flood passes and composition, and returns the mapped readback buffer.
-    /// All other GPU buffers are released when this returns, before the caller builds the CPU arrays.
+    /// Runs initialization, the jump-flood passes and composition, and returns the mapped readback buffer and the
+    /// planar output it was copied from. The input and seed buffers are released when this returns.
     ///
     /// # Errors
     /// Returns an error when a resource cannot be created or the readback fails.
@@ -262,7 +246,7 @@ impl WgpuRunner {
         size: (u32, u32),
         max_radius_px: f32,
         (output_size, seed_size): (u64, u64),
-    ) -> Result<wgpu::Buffer> {
+    ) -> Result<(wgpu::Buffer, wgpu::Buffer)> {
         let input_color = self.storage_buffer(
             "Adaptive layer source color",
             bytemuck::cast_slice(rgba.as_slice().ok_or(Error::NonContiguousArray)?),
@@ -375,6 +359,6 @@ impl WgpuRunner {
         self.queue.submit([encoder.finish()]);
         self.wait_for_gpu()?;
         receiver.await??;
-        Ok(staging)
+        Ok((staging, output))
     }
 }
