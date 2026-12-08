@@ -62,51 +62,70 @@ fn luma(rgba: &Array3<f32>, y: usize, x: usize) -> f32 {
     0.2126 * rgba[[y, x, 0]] + 0.7152 * rgba[[y, x, 1]] + 0.0722 * rgba[[y, x, 2]]
 }
 
-/// Removes the scattered share of every highlight pixel from `rgba` and returns the highlights. A pixel whose luma exceeds the average of its four neighbours by [`START_DIFF`] or more is scattered, with a ramp up to twice that, when its disc is at least [`MIN_RADIUS`] wide.
+/// Removes the scattered share of every highlight pixel from `rgba` and returns the highlights. A pixel whose luma exceeds the average of its four neighbours by [`START_DIFF`] or more is scattered, with a ramp up to twice that, when its disc is at least [`MIN_RADIUS`] wide. Every pixel is compared with the unmodified frame, so rows are searched in parallel bands.
 pub(super) fn extract(
     rgba: &mut Array3<f32>,
     coc: &Array2<f32>,
     max_radius: f32,
 ) -> Vec<Highlight> {
     let (height, width, _) = rgba.dim();
-    let mut highlights = Vec::new();
-    for y in 1..height.saturating_sub(1) {
-        for x in 1..width.saturating_sub(1) {
-            let radius = coc[[y, x]].abs().min(max_radius);
-            // Discs that cross the frame edge stay with the gather, which extends the edge pixels.
-            let reach = radius + 1.0;
-            let inside = y as f32 >= reach
-                && x as f32 >= reach
-                && (y as f32) + reach < height as f32
-                && (x as f32) + reach < width as f32;
-            if radius < MIN_RADIUS || !inside {
-                continue;
-            }
-            let here = luma(rgba, y, x);
-            let around = 0.25
-                * (luma(rgba, y - 1, x)
-                    + luma(rgba, y + 1, x)
-                    + luma(rgba, y, x - 1)
-                    + luma(rgba, y, x + 1));
-            let share = ((here - around) / START_DIFF - 1.0).clamp(0.0, 1.0);
-            if share <= 0.0 {
-                continue;
-            }
-            let mut taken = [0.0; 4];
-            for (channel, value) in taken.iter_mut().enumerate() {
-                *value = rgba[[y, x, channel]] * share;
-                rgba[[y, x, channel]] -= *value;
-            }
-            highlights.push(Highlight {
-                y,
-                x,
-                radius,
-                coc: coc[[y, x]],
-                rgba: taken,
-            });
+    let source = &*rgba;
+    let highlights: Vec<Highlight> = crate::parallel::map_bands(height * width, width, |pixels| {
+        let rows =
+            (pixels.start / width).max(1)..(pixels.end / width).min(height.saturating_sub(1));
+        rows.flat_map(|y| {
+            (1..width.saturating_sub(1))
+                .filter_map(move |x| highlight_at(source, coc, max_radius, y, x))
+        })
+        .collect::<Vec<_>>()
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    for highlight in &highlights {
+        for (channel, taken) in highlight.rgba.iter().enumerate() {
+            rgba[[highlight.y, highlight.x, channel]] -= taken;
         }
     }
     highlights
+}
+
+/// Returns the highlight that pixel `(y, x)` of `rgba` scatters, if any: see [`extract`]. `y` and `x` must not lie on the frame edge.
+fn highlight_at(
+    rgba: &Array3<f32>,
+    coc: &Array2<f32>,
+    max_radius: f32,
+    y: usize,
+    x: usize,
+) -> Option<Highlight> {
+    let (height, width, _) = rgba.dim();
+    let radius = coc[[y, x]].abs().min(max_radius);
+    // Discs that cross the frame edge stay with the gather, which extends the edge pixels.
+    let reach = radius + 1.0;
+    let inside = y as f32 >= reach
+        && x as f32 >= reach
+        && (y as f32) + reach < height as f32
+        && (x as f32) + reach < width as f32;
+    if radius < MIN_RADIUS || !inside {
+        return None;
+    }
+    let here = luma(rgba, y, x);
+    let around = 0.25
+        * (luma(rgba, y - 1, x)
+            + luma(rgba, y + 1, x)
+            + luma(rgba, y, x - 1)
+            + luma(rgba, y, x + 1));
+    let share = ((here - around) / START_DIFF - 1.0).clamp(0.0, 1.0);
+    if share <= 0.0 {
+        return None;
+    }
+    Some(Highlight {
+        y,
+        x,
+        radius,
+        coc: coc[[y, x]],
+        rgba: std::array::from_fn(|channel| rgba[[y, x, channel]] * share),
+    })
 }
 
 /// Returns how much of `highlight` is seen at pixel `(y, x)`, following the gather. A foreground highlight belongs to the front layer, one normalised gather in which no near source hides another, so it is always seen. A background highlight is hidden by surfaces that are in focus or barely blurred in front of it, when they are nearer (a larger CoC, positive is foreground), and by a less blurred far surface in front of it (`far_hidden`). Behind a blurred foreground it is dimmed by that foreground's `transmittance`, as the gather composites the front layer over the far one, unless `eclipsed`, where an [`Eclipse`] cuts its rays.
@@ -286,6 +305,31 @@ mod tests {
         splat(&mut rgba, &coc, &highlights, false, ROUND);
         assert!((total(&rgba) - before).abs() < 1e-2);
         assert!(rgba[[20, 20, 0]] > 0.0 && rgba[[20, 26, 0]] > 0.0 && rgba[[20, 30, 0]] == 0.0);
+    }
+
+    #[test]
+    /// Highlights in every band of a frame large enough to be searched in parallel are all found, in row order, and keep their energy.
+    fn highlights_are_found_across_parallel_bands() {
+        let mut rgba = Array3::zeros((200, 200, 4));
+        let points: Vec<(usize, usize)> = (20..190)
+            .step_by(20)
+            .flat_map(|y| (20..190).step_by(20).map(move |x| (y, x)))
+            .collect();
+        for &(y, x) in &points {
+            for channel in 0..4 {
+                rgba[[y, x, channel]] = 40.0;
+            }
+        }
+        let before = total(&rgba);
+        let highlights = extract(&mut rgba, &Array2::from_elem((200, 200), 6.0), 32.0);
+        assert!(
+            highlights
+                .iter()
+                .map(|highlight| (highlight.y, highlight.x))
+                .eq(points.iter().copied())
+        );
+        let taken: f32 = highlights.iter().flat_map(|highlight| highlight.rgba).sum();
+        assert!(total(&rgba).abs() < 1e-3 && (taken - before).abs() < 1e-2);
     }
 
     #[test]
