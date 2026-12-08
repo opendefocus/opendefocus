@@ -28,6 +28,8 @@ const CHANGE_ABOVE: f32 = 0.2;
 const RGBA_CHANNELS: usize = 4;
 /// Number of colour channels (RGB) that measure a pixel's brightness.
 const COLOR_CHANNELS: usize = 3;
+/// Weight every source pixel adds to the half-size CoC average on top of its luma, so that dark blocks average evenly.
+const COC_WEIGHT_FLOOR: f32 = 1.0e-3;
 /// Channel of the half-size render that holds the front-layer transmittance of the sampled gather.
 pub(super) const FRONT_TRANSMITTANCE: usize = 4;
 
@@ -112,13 +114,18 @@ fn downsample_rows(
         let top = 2 * (half_full.y + (first + row) as i32) - full.y;
         for x in 0..half_width {
             let left = 2 * (half_full.x + x as i32) - full.x;
+            let mut weighted = 0.0;
+            let mut weights = 0.0;
             for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
                 let (sy, sx) = (clamp(top + dy, height), clamp(left + dx, width));
                 for channel in 0..4 {
                     rgba[[row, x, channel]] += 0.25 * source.rgba[[sy, sx, channel]];
                 }
-                coc[[row, x]] += 0.125 * source.coc[[sy, sx]];
+                let weight = scatter::luma(&source.rgba, sy, sx).max(0.0) + COC_WEIGHT_FLOOR;
+                weighted += weight * source.coc[[sy, sx]];
+                weights += weight;
             }
+            coc[[row, x]] = 0.5 * weighted / weights;
         }
     }
 }
@@ -373,6 +380,22 @@ mod tests {
             "block holds source (1, 1) once, and (0, 0), (0, 1), (1, 0)"
         );
         assert_eq!(coc, Array2::from_elem((3, 3), 4.0));
+    }
+
+    #[test]
+    /// Verifies a bright pixel keeps its own CoC in its half-size block, so a point split by the grid blurs as itself.
+    fn downsample_weights_the_coc_by_brightness() {
+        let mut source = flat_source(2, 2, 0.001, 8.0);
+        source.rgba[[0, 0, 1]] = 40.0;
+        source.coc[[0, 0]] = 0.0;
+        let (_, coc) = downsample(&source, &region(0, 0, 2, 2), &region(0, 0, 1, 1));
+        assert!(coc[[0, 0]].abs() < 0.01, "{}", coc[[0, 0]]);
+        let (_, even) = downsample(
+            &flat_source(2, 2, 0.5, 8.0),
+            &region(0, 0, 2, 2),
+            &region(0, 0, 1, 1),
+        );
+        assert!((even[[0, 0]] - 4.0).abs() < 1e-5);
     }
 
     /// Returns a half-size render of `rgba` with every pixel's front-layer transmittance set to `transmittance`.
