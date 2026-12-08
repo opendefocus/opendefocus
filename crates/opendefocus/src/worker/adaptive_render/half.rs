@@ -28,6 +28,10 @@ const CHANGE_ABOVE: f32 = 0.2;
 const RGBA_CHANNELS: usize = 4;
 /// Number of colour channels (RGB) that measure a pixel's brightness.
 const COLOR_CHANNELS: usize = 3;
+/// CoC radius in pixels at which half of the full-resolution detail is restored; see [`detail_kept`].
+const DETAIL_HALF_RADIUS: f32 = 0.9;
+/// Share of restored detail below which a pixel takes the render alone.
+const MIN_DETAIL: f32 = 0.02;
 /// Weight every source pixel adds to the half-size CoC average on top of its luma, so that dark blocks average evenly.
 const COC_WEIGHT_FLOOR: f32 = 1.0e-3;
 /// Channel of the half-size render that holds the front-layer transmittance of the sampled gather.
@@ -220,6 +224,16 @@ fn joint_weights(half_blur: &Array2<f32>, (ty, tx): (&Tap, &Tap), blur: f32) -> 
     Weights { taps, weights }
 }
 
+/// Returns the share of the full-resolution detail that a disc of CoC radius `coc` passes. The detail the half size
+/// loses lies between a quarter and half a cycle per pixel, where a disc's frequency response falls to about 0.8 at
+/// radius 0.5, 0.4 at 1, 0.12 at 2 and 0.05 at 3; this envelope, `1 / (1 + (radius / 0.9)^2.5)`, follows it. A ramp that ended at radius 2 kept
+/// one-pixel stripes too sharp near focus and then cut them off.
+fn detail_kept(coc: f32) -> f32 {
+    let ratio = coc.abs() / DETAIL_HALF_RADIUS;
+    // ratio^2.5, without a per-pixel `powf`.
+    1.0 / (1.0 + ratio * ratio * ratio.sqrt())
+}
+
 /// Returns how blurred a pixel with CoC `coc` (in full-size pixels) is, from zero in focus to one when blurred.
 fn blurriness(coc: f32) -> f32 {
     smoothstep(FOCUS_BELOW, BLUR_ABOVE, coc.abs())
@@ -238,7 +252,7 @@ fn sample(array: &Array3<f32>, weights: &Weights, channel: usize) -> f32 {
 /// Blends the upsampled half-size render with the full-resolution source for one pixel by adding the source detail
 /// the half size lost, `source - half source`, to the render with the part of the source the render keeps.
 ///
-/// That part is zero for a blurred pixel and for one the render changed (the change is measured against the 2x2
+/// That part is the detail a disc of the pixel's CoC passes ([`detail_kept`]), zero for one the render changed (the change is measured against the 2x2
 /// averaged source), and at most the front-layer transmittance: a blurred foreground covers the source, and over a
 /// textured surface its colour can match the 2x2 average, so the change alone would let the full-resolution detail
 /// through it. A focused pixel under nothing that the render did not change keeps its source.
@@ -249,15 +263,16 @@ fn blend_pixel(inputs: &Inputs<'_>, (gx, gy): (i32, i32), out: &mut [f32]) {
         &tap(gx, inputs.half_full.x, half_width),
     );
     let (y, x) = ((gy - inputs.full.y) as usize, (gx - inputs.full.x) as usize);
-    let by_focus = blurriness(inputs.source.coc[[y, x]]);
-    let weights = joint_weights(inputs.half_blur, taps, by_focus);
+    let blur = blurriness(inputs.source.coc[[y, x]]);
+    let weights = joint_weights(inputs.half_blur, taps, blur);
     let mut render = [0.0; RGBA_CHANNELS];
     for (channel, value) in render.iter_mut().enumerate() {
         *value = sample(inputs.half_render, &weights, channel);
     }
     out[..RGBA_CHANNELS].copy_from_slice(&render);
+    let detail = detail_kept(inputs.source.coc[[y, x]]);
     // Blurred pixels, most of a defocused frame, take the render without the detail terms.
-    if by_focus >= 1.0 {
+    if detail < MIN_DETAIL {
         return;
     }
     let covered = 1.0 - sample(inputs.half_render, &weights, FRONT_TRANSMITTANCE).clamp(0.0, 1.0);
@@ -272,7 +287,7 @@ fn blend_pixel(inputs: &Inputs<'_>, (gx, gy): (i32, i32), out: &mut [f32]) {
         }
     }
     let by_change = smoothstep(CHANGE_BELOW, CHANGE_ABOVE, change / (0.02 + brightness));
-    let kept = 1.0 - by_focus.max(by_change).max(covered);
+    let kept = detail.min(1.0 - by_change.max(covered));
     for (channel, value) in out.iter_mut().enumerate().take(RGBA_CHANNELS) {
         *value += kept * (inputs.source.rgba[[y, x, channel]] - half_source[channel]);
     }
@@ -473,6 +488,19 @@ mod tests {
                 }
             },
         )
+    }
+
+    #[test]
+    /// Verifies the restored detail follows a disc's response: whole in focus, about 0.4 at radius 1, faint by radius 3.
+    fn detail_fades_like_a_disc_response() {
+        assert_eq!(detail_kept(0.0), 1.0);
+        assert!(
+            (detail_kept(1.0) - 0.43).abs() < 0.02,
+            "{}",
+            detail_kept(1.0)
+        );
+        assert!(detail_kept(-3.0) < 0.06);
+        assert!(detail_kept(5.0) < MIN_DETAIL);
     }
 
     #[test]
