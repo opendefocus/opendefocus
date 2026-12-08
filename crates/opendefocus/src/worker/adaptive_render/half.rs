@@ -197,14 +197,23 @@ fn joint_weights(half_blur: &Array2<f32>, (ty, tx): (&Tap, &Tap), blur: f32) -> 
         ty.weight * (1.0 - tx.weight),
         ty.weight * tx.weight,
     ];
+    let blurs = taps.map(|tap| half_blur[tap]);
+    // Most pixels lie inside one surface, where the joint weights are the bilinear ones.
+    if blurs.iter().all(|&tap| (tap - blur).abs() < f32::EPSILON) {
+        return Weights {
+            taps,
+            weights: bilinear,
+        };
+    }
     let mut weights = [0.0; 4];
-    for (weight, (bilinear, tap)) in weights.iter_mut().zip(bilinear.iter().zip(taps)) {
-        let similarity = (1.0 - (half_blur[tap] - blur).abs()).max(BLUR_MISMATCH_WEIGHT);
-        *weight = bilinear * similarity;
+    for ((weight, bilinear), tap) in weights.iter_mut().zip(bilinear).zip(blurs) {
+        *weight = bilinear * (1.0 - (tap - blur).abs()).max(BLUR_MISMATCH_WEIGHT);
     }
     let sum: f32 = weights.iter().sum();
     if sum > 0.0 {
-        weights.iter_mut().for_each(|weight| *weight /= sum);
+        for weight in &mut weights {
+            *weight /= sum;
+        }
     } else {
         weights = bilinear;
     }
