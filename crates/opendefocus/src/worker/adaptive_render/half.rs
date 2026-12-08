@@ -29,7 +29,7 @@ const RGBA_CHANNELS: usize = 4;
 /// Number of colour channels (RGB) that measure a pixel's brightness.
 const COLOR_CHANNELS: usize = 3;
 /// Channel of the half-size render that holds the front-layer transmittance of the sampled gather.
-const FRONT_TRANSMITTANCE: usize = 4;
+pub(super) const FRONT_TRANSMITTANCE: usize = 4;
 
 /// Returns whether the frame should be rendered at half size: Fast quality, a large enough frame, and some pixel that is out of focus.
 pub(super) fn applies(settings: &Settings, frame: &FrameGeometry, coc: &Array2<f32>) -> bool {
