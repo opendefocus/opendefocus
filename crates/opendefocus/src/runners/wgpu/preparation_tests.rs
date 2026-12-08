@@ -677,10 +677,6 @@ async fn hardware_pyramid_preserves_layers_energy_and_odd_edges() {
 
 #[tokio::test]
 #[ignore = "requires an available hardware GPU"]
-#[allow(
-    clippy::float_cmp,
-    reason = "the far plate copies source colours unchanged"
-)]
 /// Hardware check that a focused row does not replace a nearer far surface behind blurred foreground.
 async fn hardware_far_plate_uses_the_nearest_background() {
     let runner = WgpuRunner::new_adaptive()
@@ -704,15 +700,25 @@ async fn hardware_far_plate_uses_the_nearest_background() {
         .prepare_adaptive_layers(&source, &coc, 16.0, CocPolarity::PositiveForeground)
         .await
         .unwrap();
-    // The focused row is within reach of every sampled row above it.
+    // The focused row is within reach of every sampled row above it. The
+    // continuation blends both, so it must stay led by the nearer surface and
+    // change gradually towards the focused row instead of switching plates.
+    let mut previous_green = 0.0;
     for y in [26, 30, 34] {
         let pixel = prepared.pixels[y * width + 34];
-        assert_eq!(pixel.far_rgba, [0.0, 0.0, 1.0, 1.0], "row {y}");
-        assert_eq!(pixel.far_coc, -8.0, "row {y}");
+        let [_, green, blue, _] = pixel.far_rgba;
+        assert!(blue > 0.5 && green < blue, "row {y}: {:?}", pixel.far_rgba);
+        assert!(pixel.far_coc < -4.0, "row {y}: {}", pixel.far_coc);
+        assert!(green >= previous_green, "row {y}");
+        previous_green = green;
     }
     let beside_focus = prepared.pixels[50 * width + 34];
-    assert_eq!(beside_focus.far_rgba, [0.0, 1.0, 0.0, 1.0]);
-    assert_eq!(beside_focus.far_coc, 0.0);
+    assert!(
+        beside_focus.far_rgba[1] > 0.8,
+        "{:?}",
+        beside_focus.far_rgba
+    );
+    assert!(beside_focus.far_coc > -1.0, "{}", beside_focus.far_coc);
 }
 
 #[tokio::test]
@@ -767,3 +773,5 @@ async fn hardware_focus_ramp_continues_as_itself() {
         }
     }
 }
+
+mod continuation;

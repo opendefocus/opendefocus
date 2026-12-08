@@ -224,18 +224,18 @@ struct SeamPlan {
 const SEAM_PLAN: SeamPlan = SeamPlan {
     width: 120,
     max_radius: 8.0,
-    max_pixels: 10_000,
+    max_pixels: 11_000,
     max_core_pixels: 10_000,
     eclipsed: false,
 };
 /// Largest radius of the nearly hidden scene, in pixels: its background `CoC`.
 const HIDDEN_MAX_RADIUS: f32 = 32.0;
-/// Plan of the nearly hidden scene: a wider frame, so that source chunks with the 130 pixel halo of its radius fit
+/// Plan of the nearly hidden scene: a wider frame, so that source chunks with the 165 pixel halo of its radius fit
 /// the chunk budget while the core budget splits the frame.
 const HIDDEN_PLAN: SeamPlan = SeamPlan {
     width: 480,
     max_radius: HIDDEN_MAX_RADIUS,
-    max_pixels: 33_000,
+    max_pixels: 40_000,
     max_core_pixels: 6_400,
     eclipsed: false,
 };
