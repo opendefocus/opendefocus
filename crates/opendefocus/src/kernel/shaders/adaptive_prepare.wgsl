@@ -187,6 +187,61 @@ fn ramp_color(pixel: vec2<i32>, radius: f32) -> vec4<f32> {
     return min(source_at(pixel), surround);
 }
 
+// Continuation colour and CoC for a hidden pixel, or their weighted sums while they are gathered.
+struct Continuation { color: vec4<f32>, coc: f32 };
+
+// Directions around a hidden pixel in which the seeds of its neighbours are read.
+const BLEND_DIRECTIONS = array<vec2<f32>, 8>(
+    vec2<f32>(1.0, 0.0), vec2<f32>(0.7071, 0.7071), vec2<f32>(0.0, 1.0), vec2<f32>(-0.7071, 0.7071),
+    vec2<f32>(-1.0, 0.0), vec2<f32>(-0.7071, -0.7071), vec2<f32>(0.0, -1.0), vec2<f32>(0.7071, -0.7071),
+);
+// Fraction of its reach from which a seed fades out, so the continuation does not end in a line.
+const BLEND_FADE_START: f32 = 0.75;
+// Smallest weight of a seed within reach, so a pixel whose seeds all lie in the fade keeps a colour.
+const BLEND_MIN_WEIGHT: f32 = 1e-4;
+// Distance, relative to the nearest seed, at which a seed has faded out of the blend. A surface several times as
+// far away as the nearest one is not what the foreground hides; blending it in fully drew its colour as a faint
+// band. A shorter reach brought back the hard cells between far and focused seeds.
+const BLEND_RELATIVE_REACH: f32 = 3.0;
+
+// Nearest far seed, or nearest exactly focused seed when `focused`, that the jump flood found for `position`.
+fn seed_at(position: vec2<i32>, focused: bool) -> vec2<i32> {
+    let inside = clamp(position, vec2<i32>(0), vec2<i32>(i32(params.width), i32(params.height)) - vec2<i32>(1));
+    let i = pixel_index(u32(inside.x), u32(inside.y)) * 4u + select(0u, 2u, focused);
+    return vec2<i32>(seeds_in[i], seeds_in[i + 1u]);
+}
+
+// Adds `seed` to the sums for `pixel` with an inverse-square weight when it lies within `reach` and not much
+// farther than the `nearest` seed distance.
+// A focused seed continues sharp, so it adds a CoC of zero.
+fn add_continuation_seed(pixel: vec2<i32>, seed: vec2<i32>, focused: bool, reach: f32, nearest: f32, sums: ptr<function, Continuation>, weight_sum: ptr<function, f32>) {
+    if (seed.x < 0) { return; }
+    let distance = length(vec2<f32>(seed - pixel));
+    if (distance > reach) { return; }
+    let fade = max(1.0 - smoothstep(BLEND_FADE_START * reach, reach, distance), BLEND_MIN_WEIGHT);
+    let relative = 1.0 - smoothstep(1.0, BLEND_RELATIVE_REACH, distance / nearest);
+    let weight = fade * relative / max(distance * distance, 1.0);
+    (*sums).color += weight * source_at(seed);
+    (*sums).coc += weight * select(coc[pixel_index(u32(seed.x), u32(seed.y))], 0.0, focused);
+    *weight_sum += weight;
+}
+
+// Continuation behind a foreground `pixel`, blended from the seeds that it and its neighbours at
+// `ring` pixels found, far and, with `use_focus`, exactly focused. Copying only the nearest seed
+// drew its Voronoi cells as hard blocks, sharp where the seed is focused, under a blurred foreground.
+fn blended_continuation(pixel: vec2<i32>, ring: f32, use_focus: bool, far_reach: f32, focus_reach: f32) -> Continuation {
+    var sums = Continuation(vec4<f32>(0.0), 0.0);
+    var weight_sum = 0.0;
+    for (var k = 0; k <= 8; k += 1) {
+        var position = pixel;
+        if (k > 0) { position = pixel + vec2<i32>(round(BLEND_DIRECTIONS[k - 1] * ring)); }
+        add_continuation_seed(pixel, seed_at(position, false), false, far_reach, ring, &sums, &weight_sum);
+        if (use_focus) { add_continuation_seed(pixel, seed_at(position, true), true, focus_reach, ring, &sums, &weight_sum); }
+    }
+    if (weight_sum <= 0.0) { return sums; }
+    return Continuation(sums.color / weight_sum, sums.coc / weight_sum);
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn compose_layers(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= params.width || gid.y >= params.height) { return; }
@@ -347,8 +402,6 @@ fn compose_layers(@builtin(global_invocation_id) gid: vec3<u32>) {
     let distance_to_silhouette = max(sqrt(dx * dx + dy * dy) - 1.0, 0.0);
     let continuation_reach = select(params.max_radius, focus_reach, continuation_is_focused);
     if (dx * dx + dy * dy > continuation_reach * continuation_reach) { return; }
-    let far_pixel = u32(continuation_y) * params.width + u32(continuation_x);
-    let far_i = far_pixel * 4u;
     // A surface that runs through the focal plane hides nothing. Copying its
     // focused row under its own blur draws that row's texture as sharp blocks,
     // so it continues as itself, blurred only as far as the crossing: a wider
@@ -357,15 +410,16 @@ fn compose_layers(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (coc[pixel] > 0.5) {
         ramp = ramp_weight(vec2<i32>(continuation_x, continuation_y), vec2<i32>(gid.xy));
     }
-    let seed_coc = select(coc[far_pixel], 0.0, continuation_is_focused);
+    let use_focus = coc[pixel] > 0.5 && focus_sx >= 0;
+    let blend = blended_continuation(vec2<i32>(gid.xy), max(sqrt(dx * dx + dy * dy), 1.0), use_focus, params.max_radius, focus_reach);
     // Far seeds lie up to two pixels before the crossing; one of them is already subtracted.
     let ramp_coc = -min(coc[pixel], max(distance_to_silhouette - 1.0, 0.0));
     var ramp_plate = vec4<f32>(0.0);
     if (ramp > 0.0) { ramp_plate = ramp_color(vec2<i32>(gid.xy), -ramp_coc); }
     for (var c = 0u; c < 4u; c += 1u) {
-        prepared[output_i + 4u + c] = mix(source[far_i + c], ramp_plate[c], ramp);
+        prepared[output_i + 4u + c] = mix(blend.color[c], ramp_plate[c], ramp);
     }
-    prepared[output_i + 9u] = mix(seed_coc, ramp_coc, ramp);
+    prepared[output_i + 9u] = mix(blend.coc, ramp_coc, ramp);
     prepared[edge_i] = distance_to_silhouette;
     prepared[output_i + 11u] = 1.0;
 }

@@ -354,7 +354,7 @@ async fn hardware_forced_astigmatic_stream_matches_single_pass_roi() {
             w: height as i32,
         },
         halo,
-        10_000,
+        11_000,
         pixels_per_budget(
             runner.device.limits().max_storage_buffer_binding_size,
             ADAPTIVE_OUTPUT_BYTES_PER_PIXEL,
@@ -414,7 +414,7 @@ async fn hardware_forced_astigmatic_stream_matches_single_pass_roi() {
         streamed.view_mut(),
         Some(coc),
         None,
-        10_000,
+        11_000,
     )
     .await
     .unwrap();

@@ -57,7 +57,7 @@ async fn hardware_cropped_halo_preparation_matches_full_frame() {
         .prepare_adaptive_layers(&source, &coc, max_radius, CocPolarity::PositiveForeground)
         .await
         .unwrap();
-    let regions = plan_source_regions(&full, halo, 84 * 84, 96).unwrap();
+    let regions = plan_source_regions(&full, halo, 112 * 112, 112).unwrap();
     assert!(regions.len() > 1, "fixture must require source partitions");
 
     let boundary = regions
