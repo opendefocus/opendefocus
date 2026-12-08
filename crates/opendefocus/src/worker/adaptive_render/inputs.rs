@@ -1,7 +1,7 @@
 //! Prepares the inputs of an adaptive render: the bounded CoC from the depth map and the aperture with its mip chain.
 use super::plan::FrameGeometry;
 use crate::{
-    WgpuRunner, adaptive_coc_from_depth, adaptive_filter_resolution,
+    WgpuRunner, adaptive_coc_from_owned_depth, adaptive_filter_resolution,
     datamodel::{Settings, defocus::DefocusMode, render::FilterMode},
     error::{Error, Result},
     renders::{
@@ -26,13 +26,16 @@ pub(super) fn rgba_from_image(image: &ArrayView3<'_, f32>) -> Result<Array3<f32>
     if channels == 0 || channels > 4 {
         return Err(Error::InvalidChannelCount);
     }
+    if channels == 4 {
+        return Ok(image.as_standard_layout().into_owned());
+    }
     let mut rgba = Array3::zeros((height, width, 4));
     for y in 0..height {
         for x in 0..width {
             for channel in 0..channels.min(3) {
                 rgba[[y, x, channel]] = image[[y, x, channel]];
             }
-            rgba[[y, x, 3]] = if channels == 4 { image[[y, x, 3]] } else { 1.0 };
+            rgba[[y, x, 3]] = 1.0;
         }
     }
     Ok(rgba)
@@ -56,8 +59,7 @@ pub(super) fn coc_from_depth(
         Some(_) => return Err(Error::InvalidDimensions),
         None => return Err(Error::DepthNotFound),
     };
-    let coc = adaptive_coc_from_depth(&depth, settings);
-    drop(depth);
+    let coc = adaptive_coc_from_owned_depth(depth, settings);
     let coc = if coc.dim() == (1, 1) && shape != (1, 1) {
         Array2::from_elem(shape, coc[[0, 0]])
     } else {
@@ -252,6 +254,16 @@ mod tests {
         let rgba = rgba_from_image(&image.view()).unwrap();
         assert_eq!(rgba[[0, 0, 3]], image[[0, 0, 3]]);
         assert!((rgba[[0, 0, 3]] - 0.3).abs() < 1e-6);
+    }
+
+    #[test]
+    /// Verifies a strided four-channel view is copied into a contiguous RGBA array with the same values.
+    fn strided_four_channel_view_becomes_contiguous() {
+        let image = Array3::from_shape_fn((2, 4, 4), |(y, x, c)| (y * 16 + x * 4 + c) as f32);
+        let strided = image.slice(ndarray::s![.., ..;2, ..]);
+        let rgba = rgba_from_image(&strided).unwrap();
+        assert!(rgba.is_standard_layout());
+        assert_eq!(rgba, strided);
     }
 
     #[test]
