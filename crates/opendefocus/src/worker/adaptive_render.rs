@@ -165,13 +165,13 @@ async fn render_planned(
     };
     let limits = DeviceLimits::of(runner);
     let plan = plan_render(frame, settings, max_radius, limits, max_block_pixels)?;
-    let aperture = build_aperture(filter, settings)?;
+    let aperture = build_aperture(runner, filter, settings)?;
     let context = RenderContext {
         runner,
         settings,
         plan: &plan,
-        aperture: aperture.as_ref(),
-        filter_resolution: aperture_resolution(aperture.as_ref(), settings),
+        aperture: aperture.as_deref(),
+        filter_resolution: aperture_resolution(aperture.as_deref(), settings),
     };
     match plan.strategy {
         Strategy::Streamed => render_streamed(&context, image, source).await,

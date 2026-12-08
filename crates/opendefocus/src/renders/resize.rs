@@ -131,6 +131,7 @@ fn channel_means(values: &[f32], channels: usize) -> Vec<f64> {
 }
 
 /// Mip chain of an image together with its base resolution.
+#[derive(Debug)]
 pub struct MipmapBuffer {
     /// Base level resolution as (width, height).
     resolution: USizeVec2,
