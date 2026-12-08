@@ -25,11 +25,14 @@ pub(super) struct Eclipse<'a> {
     tiles: Array2<[f32; 2]>,
     /// Largest foreground CoC of the frame.
     largest: f32,
+    /// CoC range over which a pixel becomes part of the front layer: [`FRONT_COC`] in the frame's pixels.
+    front_coc: [f32; 2],
 }
 
 impl<'a> Eclipse<'a> {
-    /// Collects the foreground of `coc`.
-    pub(super) fn new(coc: &'a Array2<f32>) -> Self {
+    /// Collects the foreground of `coc`, whose pixels are `unit` gather pixels wide.
+    pub(super) fn new(coc: &'a Array2<f32>, unit: f32) -> Self {
+        let front_coc = FRONT_COC.map(|edge| edge * unit);
         let (height, width) = coc.dim();
         let mut tiles = Array2::from_elem(
             (height.div_ceil(TILE), width.div_ceil(TILE)),
@@ -37,7 +40,7 @@ impl<'a> Eclipse<'a> {
         );
         let mut largest = 0.0_f32;
         for ((y, x), &value) in coc.indexed_iter() {
-            if value > FRONT_COC[0] {
+            if value > front_coc[0] {
                 let tile = &mut tiles[[y / TILE, x / TILE]];
                 *tile = [tile[0].min(value), tile[1].max(value)];
                 largest = largest.max(value);
@@ -47,6 +50,7 @@ impl<'a> Eclipse<'a> {
             coc,
             tiles,
             largest,
+            front_coc,
         }
     }
 
@@ -112,7 +116,8 @@ impl<'a> Eclipse<'a> {
         for (row, vertical) in [(top as usize, 1.0 - fy), (top as usize + 1, fy)] {
             for (column, horizontal) in [(left as usize, 1.0 - fx), (left as usize + 1, fx)] {
                 let coc = self.coc[[row.min(height - 1), column.min(width - 1)]];
-                let weight = vertical * horizontal * smoothstep(FRONT_COC[0], FRONT_COC[1], coc);
+                let weight =
+                    vertical * horizontal * smoothstep(self.front_coc[0], self.front_coc[1], coc);
                 sum = [sum[0] + weight, sum[1] + weight * coc];
             }
         }
@@ -129,7 +134,7 @@ mod tests {
     /// A foreground half plane hides the rays that cross it at its own depth, whatever lies beside it.
     fn a_half_plane_hides_the_rays_that_cross_it() {
         let coc = Array2::from_shape_fn((64, 64), |(_, x)| if x >= 40 { 8.0 } else { -20.0 });
-        let eclipse = Eclipse::new(&coc);
+        let eclipse = Eclipse::new(&coc, 1.0);
         let range = eclipse.range(32, 32, 20.0).unwrap_or_default();
         assert_eq!(range, [8.0, 8.0]);
         // From column 36 the plane starts half of the CoC away.

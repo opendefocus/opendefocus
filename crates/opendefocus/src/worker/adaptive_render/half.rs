@@ -270,12 +270,14 @@ fn blend_pixel(inputs: &Inputs<'_>, (gx, gy): (i32, i32), out: &mut [f32]) {
         *value = sample(inputs.half_render, &weights, channel);
     }
     out[..RGBA_CHANNELS].copy_from_slice(&render);
+    let transmittance = sample(inputs.half_render, &weights, FRONT_TRANSMITTANCE).clamp(0.0, 1.0);
+    out[FRONT_TRANSMITTANCE] = transmittance;
     let detail = detail_kept(inputs.source.coc[[y, x]]);
     // Blurred pixels, most of a defocused frame, take the render without the detail terms.
     if detail < MIN_DETAIL {
         return;
     }
-    let covered = 1.0 - sample(inputs.half_render, &weights, FRONT_TRANSMITTANCE).clamp(0.0, 1.0);
+    let covered = 1.0 - transmittance;
     let mut half_source = [0.0; RGBA_CHANNELS];
     let mut change = 0.0_f32;
     let mut brightness = 0.0_f32;
@@ -304,7 +306,7 @@ fn blend_rows(
     for local_y in 0..rows {
         let gy = requested.y + (first_row + local_y) as i32;
         for local_x in 0..width {
-            let mut pixel = [0.0; 4];
+            let mut pixel = [0.0; GATHER_OUTPUT_CHANNELS];
             blend_pixel(inputs, (requested.x + local_x as i32, gy), &mut pixel);
             for (channel, value) in pixel.into_iter().enumerate() {
                 chunk[[local_y, local_x, channel]] = value;
@@ -317,7 +319,7 @@ fn blend_rows(
 fn composite(inputs: &Inputs<'_>, requested: &IVector4) -> Array3<f32> {
     let height = (requested.w - requested.y) as usize;
     let width = (requested.z - requested.x) as usize;
-    let mut output = Array3::zeros((height, width, 4));
+    let mut output = Array3::zeros((height, width, GATHER_OUTPUT_CHANNELS));
     let rows = height.div_ceil(crate::parallel::thread_count()).max(1);
     crate::parallel::run_all(
         output
@@ -385,14 +387,7 @@ pub(super) async fn render_half(
         max_block_pixels,
     )
     .await?;
-    scatter::splat(
-        &mut half_render,
-        &half_coc,
-        &highlights,
-        half_settings.non_uniform.eclipsed_bokeh,
-        scatter::pixel_aspect_scale(half_settings.defocus.circle_of_confusion.pixel_aspect),
-    );
-    let blended = composite(
+    let mut blended = composite(
         &Inputs {
             source: &source,
             half_source: &half_rgba,
@@ -407,6 +402,22 @@ pub(super) async fn render_half(
     let (rows, columns) = (
         (frame.requested.y - full_y) as usize..(frame.requested.w - full_y) as usize,
         (frame.requested.x - full_x) as usize..(frame.requested.z - full_x) as usize,
+    );
+    // Highlights are found at half size but drawn at full size, so their discs keep sharp edges.
+    let offset = [
+        i64::from(2 * half_full.y - frame.full.y),
+        i64::from(2 * half_full.x - frame.full.x),
+    ];
+    scatter::splat(
+        &mut blended,
+        &scatter::Canvas {
+            coc: &source.coc,
+            origin: [rows.start, columns.start],
+            unit: 2.0,
+            eclipsed: settings.non_uniform.eclipsed_bokeh,
+            scale: scatter::pixel_aspect_scale(settings.defocus.circle_of_confusion.pixel_aspect),
+        },
+        &scatter::at_full_size(highlights, &source, offset, validated_max_radius(settings)?),
     );
     image
         .slice_mut(s![rows, columns, ..frame.channels])
@@ -520,7 +531,11 @@ mod tests {
             },
             &region(0, 0, 8, 8),
         );
-        for (blended, source) in blended.iter().zip(source.rgba.iter()) {
+        for (blended, source) in blended
+            .slice(s![.., .., ..RGBA_CHANNELS])
+            .iter()
+            .zip(source.rgba.iter())
+        {
             assert!((blended - source).abs() < 1e-6, "{blended} != {source}");
         }
     }
@@ -541,7 +556,12 @@ mod tests {
             },
             &region(2, 2, 6, 6),
         );
-        assert!(blended.iter().all(|value| (value - 0.75).abs() < 1e-6));
+        assert!(
+            blended
+                .slice(s![.., .., ..RGBA_CHANNELS])
+                .iter()
+                .all(|value| (value - 0.75).abs() < 1e-6)
+        );
     }
 
     #[test]
@@ -564,7 +584,12 @@ mod tests {
             },
             &region(0, 0, 8, 8),
         );
-        assert!(blended.iter().all(|value| (value - 0.4).abs() < 1e-6));
+        assert!(
+            blended
+                .slice(s![.., .., ..RGBA_CHANNELS])
+                .iter()
+                .all(|value| (value - 0.4).abs() < 1e-6)
+        );
     }
 
     #[test]
