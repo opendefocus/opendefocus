@@ -58,11 +58,20 @@ pub(super) struct Highlight {
 }
 
 /// Returns the luma of one pixel.
-fn luma(rgba: &Array3<f32>, y: usize, x: usize) -> f32 {
+pub(super) fn luma(rgba: &Array3<f32>, y: usize, x: usize) -> f32 {
     0.2126 * rgba[[y, x, 0]] + 0.7152 * rgba[[y, x, 1]] + 0.0722 * rgba[[y, x, 2]]
 }
 
-/// Removes the scattered share of every highlight pixel from `rgba` and returns the highlights. A pixel whose luma exceeds the average of its four neighbours by [`START_DIFF`] or more is scattered, with a ramp up to twice that, when its disc is at least [`MIN_RADIUS`] wide. Every pixel is compared with the unmodified frame, so rows are searched in parallel bands.
+/// Returns the mean of the two darkest of four neighbour lumas. A highlight of two pixels or more, such as a point split
+/// by the 2x2 grid, has bright neighbours of its own, and the plain average left it to the gather's ribs.
+fn darkest_pair_mean(a: f32, b: f32, c: f32, d: f32) -> f32 {
+    let (low_ab, high_ab) = (a.min(b), a.max(b));
+    let (low_cd, high_cd) = (c.min(d), c.max(d));
+    let second = low_ab.max(low_cd).min(high_ab.min(high_cd));
+    f32::midpoint(low_ab.min(low_cd), second)
+}
+
+/// Removes the scattered share of every highlight pixel from `rgba` and returns the highlights. A pixel whose luma exceeds the mean of its two darkest neighbours by [`START_DIFF`] or more is scattered, with a ramp up to twice that, when its disc is at least [`MIN_RADIUS`] wide. Every pixel is compared with the unmodified frame, so rows are searched in parallel bands.
 pub(super) fn extract(
     rgba: &mut Array3<f32>,
     coc: &Array2<f32>,
@@ -110,11 +119,12 @@ fn highlight_at(
         return None;
     }
     let here = luma(rgba, y, x);
-    let around = 0.25
-        * (luma(rgba, y - 1, x)
-            + luma(rgba, y + 1, x)
-            + luma(rgba, y, x - 1)
-            + luma(rgba, y, x + 1));
+    let around = darkest_pair_mean(
+        luma(rgba, y - 1, x),
+        luma(rgba, y + 1, x),
+        luma(rgba, y, x - 1),
+        luma(rgba, y, x + 1),
+    );
     let share = ((here - around) / START_DIFF - 1.0).clamp(0.0, 1.0);
     if share <= 0.0 {
         return None;
@@ -318,6 +328,23 @@ mod tests {
         assert!(rgba[[28, 20, 0]] > 0.0 && rgba[[20, 24, 0]] > 0.0);
         assert!(rgba[[20, 26, 0]] == 0.0 && rgba[[20, 14, 0]] == 0.0);
         assert_eq!(pixel_aspect_scale(0.5), [1.0, 2.0]);
+    }
+
+    #[test]
+    /// A point of 2x2 pixels, as a point split by the half-size grid becomes, is scattered whole although its pixels
+    /// are each other's neighbours.
+    fn a_small_cluster_is_scattered_whole() {
+        let mut rgba = Array3::zeros((40, 40, 4));
+        for (y, x) in [(20, 20), (20, 21), (21, 20), (21, 21)] {
+            for channel in 0..4 {
+                rgba[[y, x, channel]] = 3.0;
+            }
+        }
+        let highlights = extract(&mut rgba, &Array2::from_elem((40, 40), 6.0), 32.0);
+        assert_eq!(highlights.len(), 4);
+        assert!(total(&rgba).abs() < 1e-4);
+        assert_eq!(darkest_pair_mean(4.0, 1.0, 3.0, 2.0), 1.5);
+        assert_eq!(darkest_pair_mean(5.0, 0.0, 5.0, 0.0), 0.0);
     }
 
     #[test]
