@@ -100,7 +100,8 @@ fn mip_resolution(mip: &ArrayView3<'_, f32>) -> glam::UVec2 {
 
 impl WgpuRunner {
     /// Uploads every mip of `aperture` into one RGBA32F texture. With `grouped` its further layers hold the means and
-    /// then the deviations of the aperture weights over groups of pixels.
+    /// then the deviations of the aperture weights over groups of pixels. The texture of the runner's cached aperture
+    /// is uploaded once and reused.
     ///
     /// # Errors
     /// Returns `MissingLensSettings` without a lens, `InvalidDimensions` for a malformed mip chain,
@@ -118,6 +119,23 @@ impl WgpuRunner {
             lens_settings,
             self.device.limits().max_texture_dimension_2d as usize,
         )?;
+        self.resident_aperture(
+            aperture,
+            |entry| &mut entry.textures[usize::from(grouped)],
+            || self.build_aperture_texture(&mip_views, grouped),
+        )
+    }
+
+    /// Creates the aperture texture of the validated `mip_views` and writes every mip, with the group layers when
+    /// `grouped`.
+    ///
+    /// # Errors
+    /// Returns `NonContiguousArray` when a mip cannot be uploaded directly.
+    fn build_aperture_texture(
+        &self,
+        mip_views: &[ArrayView3<'_, f32>],
+        grouped: bool,
+    ) -> Result<wgpu::Texture> {
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Adaptive aperture/filter mip chain"),
             size: wgpu::Extent3d {
@@ -132,7 +150,7 @@ impl WgpuRunner {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        for (mip_level, mip) in (0..).zip(&mip_views) {
+        for (mip_level, mip) in (0..).zip(mip_views) {
             let texels = mip_texels(mip)?;
             let resolution = mip_resolution(mip);
             let write = |layer, texels: &[glam::Vec4]| {
@@ -193,13 +211,34 @@ impl WgpuRunner {
         );
     }
 
-    /// Builds the min/max bounds of the aperture mips that the integral traversal uses to skip empty regions,
-    /// and uploads them as a storage buffer.
+    /// Returns the min/max bounds of the aperture mips that the integral traversal uses to skip empty regions, as a
+    /// storage buffer. The bounds of the runner's cached aperture are built once and reused.
     ///
     /// # Errors
     /// Returns `NonContiguousArray` when a mip cannot be read directly, and `SizeLimitExceeded` when the
     /// bounds exceed `max_storage` bytes.
     pub(super) fn upload_aperture_bounds(
+        &self,
+        aperture: &MipmapBuffer,
+        max_storage: u64,
+    ) -> Result<wgpu::Buffer> {
+        let bounds = self.resident_aperture(
+            aperture,
+            |entry| &mut entry.bounds,
+            || self.build_aperture_bounds(aperture, max_storage),
+        )?;
+        if bounds.size() > max_storage {
+            return Err(Error::SizeLimitExceeded);
+        }
+        Ok(bounds)
+    }
+
+    /// Builds the aperture bounds of [`Self::upload_aperture_bounds`] and uploads them.
+    ///
+    /// # Errors
+    /// Returns `NonContiguousArray` when a mip cannot be read directly, and `SizeLimitExceeded` when the
+    /// bounds exceed `max_storage` bytes.
+    fn build_aperture_bounds(
         &self,
         aperture: &MipmapBuffer,
         max_storage: u64,
