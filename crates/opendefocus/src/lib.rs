@@ -177,9 +177,21 @@ pub fn adaptive_coc_from_depth(depth: &Array2<f32>, settings: &datamodel::Settin
     if settings.defocus.defocus_mode() == datamodel::defocus::DefocusMode::Twod {
         return Array2::from_elem((1, 1), settings.defocus.get_size());
     }
+    adaptive_coc_from_owned_depth(depth.clone(), settings)
+}
+
+/// Like [`adaptive_coc_from_depth`], but converts the owned `depth` in place instead of a copy.
+#[must_use]
+pub(crate) fn adaptive_coc_from_owned_depth(
+    depth: Array2<f32>,
+    settings: &datamodel::Settings,
+) -> Array2<f32> {
+    if settings.defocus.defocus_mode() == datamodel::defocus::DefocusMode::Twod {
+        return Array2::from_elem((1, 1), settings.defocus.get_size());
+    }
 
     if settings.defocus.use_direct_math {
-        return depth.clone();
+        return depth;
     }
 
     let mut coc_settings = settings.defocus.circle_of_confusion;
@@ -202,7 +214,11 @@ pub fn adaptive_coc_from_depth(depth: &Array2<f32>, settings: &datamodel::Settin
         }
     };
     let calculator = datamodel::circle_of_confusion::Calculator::new(coc_settings);
-    let mut coc = depth.as_standard_layout().into_owned();
+    let mut coc = if depth.is_standard_layout() {
+        depth
+    } else {
+        depth.as_standard_layout().into_owned()
+    };
     let convert = |value: f32| -datamodel::circle_of_confusion::calculate(&calculator, value);
     match coc.as_slice_mut() {
         Some(values) => parallel::fill_bands(values, 1, |_, band| {
