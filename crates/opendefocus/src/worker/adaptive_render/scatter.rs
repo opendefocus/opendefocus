@@ -2,7 +2,7 @@
 /// Eclipse of background highlights by the blurred foreground.
 mod eclipse;
 
-use super::half::smoothstep;
+use super::half::{FRONT_TRANSMITTANCE, smoothstep};
 use crate::datamodel::{Settings, render::FilterMode};
 use eclipse::{Eclipse, FRONT_COC};
 use ndarray::{Array2, Array3};
@@ -137,17 +137,30 @@ fn highlight_at(
         rgba: std::array::from_fn(|channel| rgba[[y, x, channel]] * share),
     })
 }
-/// Returns how much of `highlight` is seen at pixel `(y, x)`, following the gather. A foreground highlight belongs to the front layer, one normalised gather in which no near source hides another, so it is always seen. A background highlight is hidden by surfaces that are in focus or in front of it, when they are nearer (a larger CoC, positive is foreground), and by a less blurred far surface in front of it (`far_hidden`).
-fn visibility(coc: &Array2<f32>, y: usize, x: usize, highlight: &Highlight, eclipsed: bool) -> f32 {
+
+/// Returns how much of `highlight` is seen at pixel `(y, x)`, following the gather. A foreground highlight belongs to the front layer, one normalised gather in which no near source hides another, so it is always seen. A background highlight is hidden by surfaces that are in focus or barely blurred in front of it, when they are nearer (a larger CoC, positive is foreground), and by a less blurred far surface in front of it (`far_hidden`). Behind a blurred foreground it is dimmed by that foreground's `transmittance`, as the gather composites the front layer over the far one, unless `eclipsed`, where an [`Eclipse`] cuts its rays.
+fn visibility(
+    coc: &Array2<f32>,
+    (y, x): (usize, usize),
+    highlight: &Highlight,
+    eclipsed: bool,
+    transmittance: f32,
+) -> f32 {
     if highlight.coc >= 0.0 {
         return 1.0;
     }
-    (1.0 - sharp_hidden(coc, y, x, highlight.coc, eclipsed))
+    let front = if eclipsed {
+        1.0
+    } else {
+        transmittance.clamp(0.0, 1.0)
+    };
+    (1.0 - sharp_hidden(coc, y, x, highlight.coc))
         * (1.0 - far_hidden(coc, y, x, highlight))
+        * front
 }
 
-/// Returns how much of a background highlight with CoC `source_coc` a surface at pixel `(y, x)` that is in focus or in front of it hides; with `eclipsed` blurred foreground surfaces are left to the [`Eclipse`]. The CoC is averaged over 3x3 pixels to soften the silhouette.
-fn sharp_hidden(coc: &Array2<f32>, y: usize, x: usize, source_coc: f32, eclipsed: bool) -> f32 {
+/// Returns how much of a background highlight with CoC `source_coc` a surface at pixel `(y, x)` that is in focus or in front of it hides. A blurred foreground surface belongs to the front layer and is left to its transmittance or the [`Eclipse`]: hiding the highlight there drew a hard cut through its disc along the silhouette. The CoC is averaged over 3x3 pixels to soften the silhouette.
+fn sharp_hidden(coc: &Array2<f32>, y: usize, x: usize, source_coc: f32) -> f32 {
     let (height, width) = coc.dim();
     let rows = y.saturating_sub(1)..=(y + 1).min(height - 1);
     let columns = x.saturating_sub(1)..=(x + 1).min(width - 1);
@@ -161,12 +174,7 @@ fn sharp_hidden(coc: &Array2<f32>, y: usize, x: usize, source_coc: f32, eclipsed
     let here = sum / count as f32;
     let nearer = ((here - source_coc - OCCLUDE_FROM) / OCCLUDE_RAMP).clamp(0.0, 1.0);
     let sharp = ((here + FOCUS_BLUR_LIMIT) / FOCUS_BLUR_RAMP).clamp(0.0, 1.0);
-    // An eclipse decides per ray what a blurred foreground surface hides.
-    let front = if eclipsed {
-        smoothstep(FRONT_COC[0], FRONT_COC[1], here)
-    } else {
-        0.0
-    };
+    let front = smoothstep(FRONT_COC[0], FRONT_COC[1], here);
     nearer * sharp * (1.0 - front)
 }
 
@@ -242,7 +250,9 @@ pub(super) fn splat(
             }
         }
         for (y, x, weight) in weights {
-            let mut seen = weight * visibility(coc, y, x, highlight, eclipsed) / total;
+            let transmittance = render[[y, x, FRONT_TRANSMITTANCE]];
+            let mut seen =
+                weight * visibility(coc, (y, x), highlight, eclipsed, transmittance) / total;
             if let Some((eclipse, range)) = front
                 && seen > 0.0
             {
@@ -265,18 +275,33 @@ mod tests {
     /// Scale of square pixels: the disc stays round.
     const ROUND: [f32; 2] = [1.0, 1.0];
 
-    /// A dark 40x40 frame with one bright pixel at the centre and a constant CoC.
+    /// A black 40x40 half render whose front layer lets everything through: RGBA and the transmittance.
+    fn open_render() -> Array3<f32> {
+        Array3::from_shape_fn((40, 40, FRONT_TRANSMITTANCE + 1), |(_, _, channel)| {
+            if channel == FRONT_TRANSMITTANCE {
+                1.0
+            } else {
+                0.0
+            }
+        })
+    }
+
+    /// A dark 40x40 frame with one bright pixel at the centre and a constant CoC, with an open transmittance channel.
     fn frame(coc_radius: f32, peak: f32) -> (Array3<f32>, Array2<f32>) {
-        let mut rgba = Array3::zeros((40, 40, 4));
+        let mut rgba = open_render();
         for channel in 0..4 {
             rgba[[20, 20, channel]] = peak;
         }
         (rgba, Array2::from_elem((40, 40), coc_radius))
     }
 
-    /// Sums every value of the array.
+    /// Sums the RGBA values of the array, without its transmittance.
     fn total(array: &Array3<f32>) -> f32 {
-        array.iter().sum()
+        array
+            .indexed_iter()
+            .filter(|((_, _, channel), _)| *channel < 4)
+            .map(|(_, value)| value)
+            .sum()
     }
 
     #[test]
@@ -362,14 +387,14 @@ mod tests {
     fn a_foreground_highlight_is_never_hidden() {
         let (mut rgba, mut coc) = frame(6.0, 40.0);
         let highlights = extract(&mut rgba, &coc, 32.0);
-        let mut open = Array3::zeros((40, 40, 4));
+        let mut open = open_render();
         splat(&mut open, &coc, &highlights, false, ROUND);
         for y in 22..40 {
             for x in 0..40 {
                 coc[[y, x]] = 10.0;
             }
         }
-        let mut covered = Array3::zeros((40, 40, 4));
+        let mut covered = open_render();
         splat(&mut covered, &coc, &highlights, false, ROUND);
         assert!((total(&covered) - total(&open)).abs() < 1e-4);
     }
@@ -380,7 +405,7 @@ mod tests {
     fn a_less_blurred_far_surface_hides_a_background_highlight() {
         let (mut rgba, mut coc) = frame(-12.0, 40.0);
         let highlights = extract(&mut rgba, &coc, 32.0);
-        let mut open = Array3::zeros((40, 40, 4));
+        let mut open = open_render();
         splat(&mut open, &coc, &highlights, false, ROUND);
         for (surface, hidden) in [(-2.0, true), (-10.0, false)] {
             for y in 0..40 {
@@ -388,7 +413,7 @@ mod tests {
                     coc[[y, x]] = surface;
                 }
             }
-            let mut render = Array3::zeros((40, 40, 4));
+            let mut render = open_render();
             splat(&mut render, &coc, &highlights, false, ROUND);
             let left = |image: &Array3<f32>| -> f32 {
                 (0..40)
@@ -409,14 +434,14 @@ mod tests {
         let sum = |render: &Array3<f32>, columns: std::ops::Range<usize>| -> f32 {
             columns.map(|x| render[[20, x, 0]]).sum()
         };
-        let mut open = Array3::zeros((40, 40, 4));
+        let mut open = open_render();
         splat(&mut open, &coc, &highlights, false, ROUND);
         for x in 22..40 {
             for y in 0..40 {
                 coc[[y, x]] = 0.0;
             }
         }
-        let mut sharp = Array3::zeros((40, 40, 4));
+        let mut sharp = open_render();
         splat(&mut sharp, &coc, &highlights, false, ROUND);
         assert!(sum(&sharp, 23..40) < 1e-3 && sum(&sharp, 14..22) > 0.0);
         for x in 22..40 {
@@ -424,8 +449,28 @@ mod tests {
                 coc[[y, x]] = -10.0;
             }
         }
-        let mut blurred = Array3::zeros((40, 40, 4));
+        let mut blurred = open_render();
         splat(&mut blurred, &coc, &highlights, false, ROUND);
         assert!((sum(&blurred, 14..27) - sum(&open, 14..27)).abs() < 1e-4);
+    }
+
+    #[test]
+    /// A background highlight behind a blurred foreground is dimmed by the front transmittance, not cut along its silhouette.
+    fn a_blurred_foreground_dims_a_background_highlight() {
+        let (mut rgba, mut coc) = frame(-6.0, 40.0);
+        let highlights = extract(&mut rgba, &coc, 32.0);
+        let mut open = open_render();
+        splat(&mut open, &coc, &highlights, false, ROUND);
+        let mut render = open_render();
+        for y in 0..40 {
+            for x in 22..40 {
+                coc[[y, x]] = 10.0;
+                render[[y, x, FRONT_TRANSMITTANCE]] = 0.25;
+            }
+        }
+        splat(&mut render, &coc, &highlights, false, ROUND);
+        let sum = |image: &Array3<f32>| -> f32 { (23..27).map(|x| image[[20, x, 0]]).sum() };
+        assert!(sum(&open) > 0.0);
+        assert!((sum(&render) - 0.25 * sum(&open)).abs() < 1e-4 * sum(&open));
     }
 }
