@@ -300,7 +300,7 @@ fn test_settings_defaults_camera_overlay_and_errors() {
             .abs()
             < 1e-6
     );
-    assert_eq!(settings["render"]["farm_quality"], 1);
+    assert_eq!(settings["render"]["farm_quality"], 0);
     std::fs::write(
         &config,
         r#"{"defocus":{"circle_of_confusion":{"camera_data":{"f_stpo":2.8}}}}"#,

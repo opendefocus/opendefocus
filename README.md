@@ -47,7 +47,7 @@ One photo, focused on the bike and on the city:
 * **2D or depth based.** Blur the whole image by one amount, or per pixel from a depth pass (1/Z, real depth or a direct blur size).
 * **Camera data.** Set focal length, f-stop and filmback, or connect a camera, to match a real lens.
 * **Bokeh shapes.** Build one from blades, rotation and softness, or use any image.
-* **Two quality modes.** Fast for interactive work, Accurate for final frames.
+* **One render for preview and final frames.** Unified is exact where the eye sees it and fast elsewhere; Accurate is exact everywhere, for reference.
 * **Made for compositing.** HDR values and premultiplied alpha are kept, and the plugin renders only the region the host asks for.
 
 ## Lens effects
@@ -102,7 +102,7 @@ Download the installer for Linux, macOS or Windows from the [download page](http
 
 Every pixel gets a blur size (its circle of confusion) from the depth pass or the camera. Pixels in front of the focus plane and pixels behind it are kept in separate layers, so a blurred foreground can spread over the sharp area behind it, and the background behind it stays filled in.
 
-The blur itself is a gather: each output pixel adds up the light of every source pixel whose bokeh reaches it, weighted by the bokeh shape and the lens effects at that position. Accurate adds up every source pixel. To do that quickly it keeps the layers in trees of region sums, so a region that lies entirely inside a bokeh is added in one step and only its edges are read pixel by pixel. Fast samples at half resolution, draws bright highlights separately and restores the detail of in-focus pixels; at occlusion edges and around in-focus areas it adds up every source pixel like Accurate. Finally the near layer is laid over the far one.
+The blur itself is a gather: each output pixel adds up the light of every source pixel whose bokeh reaches it, weighted by the bokeh shape and the lens effects at that position. Accurate adds up every source pixel. To do that quickly it keeps the layers in trees of region sums, so a region that lies entirely inside a bokeh is added in one step and only its edges are read pixel by pixel. Unified, the default, samples at half resolution, draws bright highlights separately and restores the detail of in-focus pixels; at occlusion edges, around in-focus areas and where the blur is small it adds up every source pixel like Accurate. Finally the near layer is laid over the far one.
 
 ```mermaid
 flowchart LR
@@ -112,7 +112,7 @@ flowchart LR
     bokeh[Bokeh shape and lens effects] --> gather
     layers --> gather{{Gather}}
     gather -->|Accurate| exact[Every source pixel, summed through region trees]
-    gather -->|Fast| fast[Half resolution samples, highlights and focus detail restored, exact at edges]
+    gather -->|Unified| fast[Half resolution samples, highlights and focus detail restored, exact at edges]
     exact --> composite[Near layer over far layer]
     fast --> composite
     composite --> result[Result]

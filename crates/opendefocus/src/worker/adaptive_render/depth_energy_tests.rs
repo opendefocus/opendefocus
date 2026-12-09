@@ -30,8 +30,8 @@ async fn fast_alpha_ratio(side: usize) -> (f32, f32) {
     settings.defocus.set_defocus_mode(DefocusMode::Depth);
     let coc = &mut settings.defocus.circle_of_confusion;
     (coc.size, coc.max_size, coc.focal_plane) = (SIZE, MAX_SIZE, FOCAL_PLANE);
-    settings.render.set_quality(Quality::Fast);
-    settings.render.set_farm_quality(Quality::Fast);
+    settings.render.set_quality(Quality::Unified);
+    settings.render.set_farm_quality(Quality::Unified);
     settings.render.gui = false;
     let renderer = OpenDefocusRenderer::new(&mut settings).await.unwrap();
     let mut image = Array3::<f32>::zeros((HEIGHT, WIDTH, 4));

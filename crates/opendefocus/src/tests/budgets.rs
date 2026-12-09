@@ -7,7 +7,7 @@ use crate::kernel::adaptive_gather_sample_offsets;
 /// Verifies each render quality maps to its fixed sample budget and table offsets.
 fn adaptive_sample_budgets_follow_render_quality() {
     assert_eq!(
-        AdaptiveSampleBudget::for_quality(Quality::Fast).kernel_params(),
+        AdaptiveSampleBudget::for_quality(Quality::Unified).kernel_params(),
         [64, 256, 0, 128]
     );
     assert_eq!(
@@ -41,7 +41,7 @@ fn assert_pattern_at(offsets: &[f32], offset: u32, count: u32) {
 /// Verifies each budget's smooth and detail offsets address the sunflower pattern of its own sample count.
 fn adaptive_sample_offsets_point_each_budget_at_its_pattern() {
     let offsets = adaptive_gather_sample_offsets();
-    for quality in [Quality::Fast, Quality::Accurate] {
+    for quality in [Quality::Unified, Quality::Accurate] {
         let [smooth, detail, smooth_offset, detail_offset] =
             AdaptiveSampleBudget::for_quality(quality).kernel_params();
         assert_pattern_at(&offsets, smooth_offset, smooth);
@@ -55,7 +55,7 @@ fn adaptive_sample_offset_table_holds_only_the_used_patterns() {
     let offsets = adaptive_gather_sample_offsets();
     assert_eq!(offsets.len(), (64 + 256 + 128 + 320 + 192) * 2);
     let [_, _, fast_smooth, fast_detail] =
-        AdaptiveSampleBudget::for_quality(Quality::Fast).kernel_params();
+        AdaptiveSampleBudget::for_quality(Quality::Unified).kernel_params();
     let [_, _, accurate_smooth, accurate_detail] =
         AdaptiveSampleBudget::for_quality(Quality::Accurate).kernel_params();
     assert_eq!(fast_detail, fast_smooth + 64 * 2);

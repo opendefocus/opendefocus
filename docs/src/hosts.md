@@ -91,13 +91,13 @@ Quality sets how exactly the blur is integrated:
 
 | Quality | Use it for |
 | --- | --- |
-| **Fast** | Editing, scrubbing and playback. Quick preview-grade approximation. |
-| **Accurate** (default) | Final renders. Exact integration, and the slowest. |
+| **Unified** (default) | Everything: editing, playback and final renders. Exact where the eye sees it, half resolution elsewhere. |
+| **Accurate** | Reference renders and checking a difficult shot. Exact everywhere, several times slower. |
 
 > [!WARNING]
-> DaVinci Resolve renders Accurate noticeably slower than other hosts. Use **Fast** while you edit and switch to Accurate for the final render.
+> DaVinci Resolve renders Accurate noticeably slower than other hosts.
 
-Large **Size** values and large frames cost more. If playback is heavy, drop to Fast while you work and switch to Accurate for the final render.
+Large **Size** values and large frames cost more.
 
 ---
 

@@ -86,7 +86,7 @@ fn workload(root: &Path, focal: f32, settings_folder: &Path, index: usize) -> Re
             "--settings".into(),
             path_text(settings_path),
             "--quality".into(),
-            "fast".into(),
+            "unified".into(),
             "--render-mode".into(),
             "full".into(),
         ],

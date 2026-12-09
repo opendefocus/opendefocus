@@ -100,7 +100,7 @@ async fn check_proportions(aperture: Aperture, pixel_aspect: f32, ratio: f32) {
     let radius = RADIUS * pixel_aspect.max(1.0);
     for (quality, tolerance) in [
         (Quality::Accurate, ACCURATE_TOLERANCE),
-        (Quality::Fast, FAST_TOLERANCE_PER_RADIUS * radius),
+        (Quality::Unified, FAST_TOLERANCE_PER_RADIUS * radius),
     ] {
         let (width, height, total) = extent(&bokeh(&aperture, pixel_aspect, quality).await);
         let error = if ratio < 1.0 {

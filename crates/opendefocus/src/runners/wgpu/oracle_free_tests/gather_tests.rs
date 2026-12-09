@@ -41,7 +41,7 @@ async fn hardware_constant_hdr_survives_every_class_small_blur_and_odd_frames() 
         let tiles = w.div_ceil(16) * h.div_ceil(16);
         for budget in [
             high(),
-            AdaptiveSampleBudget::for_quality(crate::datamodel::render::Quality::Fast),
+            AdaptiveSampleBudget::for_quality(crate::datamodel::render::Quality::Unified),
         ] {
             let output = runner
                 .gather_adaptive_frame_with_budget(

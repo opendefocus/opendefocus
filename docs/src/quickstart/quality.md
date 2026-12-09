@@ -1,20 +1,13 @@
 # <i class="fa-solid fa-star"></i> Quality
 
-This is a feature that makes it possible for *OpenDefocus* to render complicated shapes but having a fast preview.
+The **Quality** parameter (Defocus tab) has two choices: `Unified` (the default) and `Accurate`.
 
-> [!TIP]
-> Large bokehs and lots of motion show the difference between Fast and Accurate most. Check them in Accurate before the final render.
+* `Unified` renders the places where the eye sees errors exactly: occlusion edges, the areas around in-focus surfaces and small blurs. Everywhere else it renders at half resolution, draws bright highlights as sharp discs and keeps the detail of in-focus pixels. On the test scenes it is within a fraction of a percent of `Accurate` and several times faster. Use it for both interactive work and final renders. It was called `Fast` before; projects and scripts that use that name still work.
+* `Accurate` uses every source pixel everywhere and is several times slower. Where it cannot be seen it approximates: the result is typically within 0.5% of exact. Use it as a reference, or to check a shot that looks wrong in `Unified`.
 
-The **Quality** parameter (Defocus tab) has two choices: `Fast` and `Accurate`. The default is `Accurate`.
-
-* `Fast` is a quick approximation of `Accurate` with the same features. It renders at half resolution, upsamples the result and keeps pixels the blur does not change at full resolution. Occlusion edges and the areas around in-focus surfaces are rendered like `Accurate`. Expect slightly softer or noisier bokeh edges elsewhere; in-focus areas stay sharp.
-* `Accurate` uses every source pixel and is slower. Where it cannot be seen it approximates: the result is typically within 0.5% of exact.
-
-It is recommended to set the quality to Fast during compositing work, and to Accurate for the final render.
-
-![Fast quality](../assets/quality_fast.jpg)
+![Unified quality](../assets/quality_fast.jpg)
 ![Accurate quality](../assets/quality_accurate.jpg)
 ![Difference, amplified 8 times](../assets/quality_diff.jpg)
-> Quality settings: Fast (first), Accurate (second) and their difference, amplified 8 times (third).
+> Quality settings: Unified (first), Accurate (second) and their difference, amplified 8 times (third).
 
 ---

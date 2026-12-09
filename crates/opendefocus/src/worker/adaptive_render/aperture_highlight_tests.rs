@@ -75,7 +75,7 @@ fn extent(image: &Array2<f32>, level: f32) -> [f32; 2] {
 /// wider and as a dot pattern.
 async fn hardware_fast_draws_aperture_highlights_like_accurate() {
     let accurate = render(Quality::Accurate).await;
-    let fast = render(Quality::Fast).await;
+    let fast = render(Quality::Unified).await;
     let energy = fast.sum() / accurate.sum();
     assert!(
         (energy - 1.0).abs() <= ENERGY_TOLERANCE,

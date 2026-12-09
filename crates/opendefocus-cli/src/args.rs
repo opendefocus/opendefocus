@@ -15,9 +15,10 @@ pub enum RenderMode {
 /// Quality preset selected with `--quality`.
 #[derive(Clone, Copy, Debug, ValueEnum)]
 pub enum QualityArg {
-    /// Sampled gather: fastest, approximate.
-    Fast,
-    /// Exact source-pixel integration: slowest, highest precision.
+    /// Half-size render with occlusion edges and focus transitions rendered exactly (default).
+    #[value(alias = "fast")]
+    Unified,
+    /// Exact source-pixel integration everywhere: slowest, the reference.
     Accurate,
 }
 

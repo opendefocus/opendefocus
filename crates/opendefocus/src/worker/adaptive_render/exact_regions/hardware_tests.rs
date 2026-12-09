@@ -82,7 +82,7 @@ async fn render(quality: Quality, region: Option<[i32; 4]>) -> Array3<f32> {
 /// Fast renders the sharp edge of an in-focus disc over a blurred background like Accurate, which the half-size
 /// render alone does not, and its stripes and ROIs match the whole frame.
 async fn hardware_fast_exact_regions_match_accurate_and_join() {
-    let fast = render(Quality::Fast, None).await;
+    let fast = render(Quality::Unified, None).await;
     let accurate = render(Quality::Accurate, None).await;
     let visible = fast
         .iter()
@@ -96,7 +96,7 @@ async fn hardware_fast_exact_regions_match_accurate_and_join() {
         share * 100.0
     );
     for region in [[0, 40, WIDTH as i32, 88], [50, 20, 150, 100]] {
-        let part = render(Quality::Fast, Some(region)).await;
+        let part = render(Quality::Unified, Some(region)).await;
         for y in region[1] as usize..region[3] as usize {
             for x in region[0] as usize..region[2] as usize {
                 for channel in 0..4 {

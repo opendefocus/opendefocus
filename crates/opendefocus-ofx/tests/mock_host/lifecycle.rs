@@ -300,8 +300,8 @@ fn param_double_round_trips_through_the_variadic_pointer_type() {
     let size = session.param_handle("size").expect("size");
     let quality = session.param_handle("quality").expect("quality");
     assert_eq!(param_get_f64(size, 0.0), Ok(5.0));
-    // Quality defaults to Accurate (index 1), the farm quality the CLI renders with.
-    assert_eq!(param_get_i32(quality, 0.0), Ok(1));
+    // Quality defaults to Unified (index 0), as in the library.
+    assert_eq!(param_get_i32(quality, 0.0), Ok(0));
 }
 
 /// Checks that an error message reaches the message suite with its text intact.

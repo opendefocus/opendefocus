@@ -44,7 +44,7 @@ pub(super) const FRONT_TRANSMITTANCE: usize = 4;
 
 /// Returns whether the frame should be rendered at half size: Fast quality, a large enough frame, and some pixel that is out of focus.
 pub(super) fn applies(settings: &Settings, frame: &FrameGeometry, coc: &Array2<f32>) -> bool {
-    settings.render.get_quality() == Quality::Fast
+    settings.render.get_quality() == Quality::Unified
         && frame.width >= MIN_SIDE as usize
         && frame.height >= MIN_SIDE as usize
         && coc.iter().any(|value| value.abs() > FOCUS_BELOW)
@@ -760,11 +760,11 @@ mod tests {
                 0.05
             }
         });
-        let fast = render(&source, Quality::Fast, None).await;
+        let fast = render(&source, Quality::Unified, None).await;
         let accurate = render(&source, Quality::Accurate, None).await;
         let mean = (&fast - &accurate).mapv(f32::abs).mean().unwrap();
         assert!(mean < 0.02, "Fast drifts from Accurate by {mean}");
-        let stripe = render(&source, Quality::Fast, Some((32, 96))).await;
+        let stripe = render(&source, Quality::Unified, Some((32, 96))).await;
         for y in 32..96 {
             for x in 0..192 {
                 for channel in 0..4 {

@@ -39,7 +39,7 @@ A key that does not exist, a value of the wrong type or an invalid setting raise
 
 ## Settings
 
-`opendefocus.Settings` holds every setting, typed and with its default, as nested dataclasses. The enums and the nested classes are in `opendefocus.settings`, and each field's docstring gives its meaning, unit and range. Python renders use `render.farm_quality` (default Accurate); `render.quality` applies only in a host's viewer.
+`opendefocus.Settings` holds every setting, typed and with its default, as nested dataclasses. The enums and the nested classes are in `opendefocus.settings`, and each field's docstring gives its meaning, unit and range. Python renders use `render.farm_quality` (default Unified); `render.quality` applies only in a host's viewer.
 
 ```python
 from opendefocus.settings import Catseye, Quality, Settings
@@ -47,7 +47,7 @@ from opendefocus.settings import Catseye, Quality, Settings
 settings = Settings()
 settings.defocus.circle_of_confusion.focal_plane = 0.5
 settings.non_uniform.catseye = Catseye(enable=True, amount=0.5)
-settings.render.farm_quality = Quality.FAST
+settings.render.farm_quality = Quality.ACCURATE
 result = renderer.render(image, depth=depth, settings=settings)
 ```
 
