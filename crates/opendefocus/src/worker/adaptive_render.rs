@@ -8,6 +8,9 @@ mod block_tests;
 mod blocked;
 /// Block planning helpers for the adaptive renderer.
 mod blocks;
+#[cfg(test)]
+/// Hardware test of highlight energy in Fast's Depth mode.
+mod depth_energy_tests;
 /// Half-resolution path of the Fast quality.
 mod half;
 /// Preparation of the CoC, aperture and RGBA inputs.
