@@ -3218,8 +3218,10 @@ fn exact_pixel(position: vec2<u32>) -> vec4<f32> {
         let index = exact_output_index(position);
         far_background = vec4<f32>(output[index], output[index + 1u], output[index + 2u], output[index + 3u]);
     }
-    let background = source_value * (1.0 - center_blur) + far_background * center_blur;
-    let under = local_result + background * (1.0 - clamp(local_result.w, 0.0, 1.0));
+    // As in `sampled_gather`: a centre that the local layer gathers fills only that layer's geometric gap with its own source.
+    var source_gap = 1.0 - clamp(local_result.w, 0.0, 1.0);
+    if center_near.valid > 0.0 && abs(center_near.coc) > GATHER_MIN_COC && local.local_weight.w > 0.0 { source_gap = 1.0 - clamp(local_denominator.w, 0.0, 1.0); }
+    let under = local_result + source_value * ((1.0 - center_blur) * source_gap) + far_background * (center_blur * (1.0 - clamp(local_result.w, 0.0, 1.0)));
     return preserve_source_alpha_coverage(
         front_result + under * (1.0 - front_result.w), source_value,
     );
@@ -3870,8 +3872,9 @@ fn adaptive_convolution_stream_high(@builtin(global_invocation_id) gid: vec3<u32
             else if center_near.valid > 0.0 && center_far.valid > 0.0 { set_component(&far_background, channel, component(center_far.color, channel)); }
         }
         let center_blur = center_blur_weight(center_near, center_far);
-        let background = source_value * (1.0 - center_blur) + far_background * center_blur;
-        let under = local_result + background * (1.0 - clamp(local_result.w, 0.0, 1.0));
+        var source_gap = 1.0 - clamp(local_result.w, 0.0, 1.0);
+        if center_near.valid > 0.0 && abs(center_near.coc) > GATHER_MIN_COC && local_weight.w > 0.0 { source_gap = 1.0 - clamp(local_denominator.w, 0.0, 1.0); }
+        let under = local_result + source_value * ((1.0 - center_blur) * source_gap) + far_background * (center_blur * (1.0 - clamp(local_result.w, 0.0, 1.0)));
         let result = preserve_source_alpha_coverage(
             vec4<f32>(
                 front_result.x + under.x * (1.0 - front_result.w),
