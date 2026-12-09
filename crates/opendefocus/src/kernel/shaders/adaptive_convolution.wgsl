@@ -3192,7 +3192,8 @@ fn exact_pixel(position: vec2<u32>) -> vec4<f32> {
     let blend = front_interior_blend(occupancy);
     let denominator = potential.valid * (vec4<f32>(1.0) - blend) + front.valid * blend;
     var front_result = front.premul / max(denominator, vec4<f32>(1.0e-6));
-    if front_result.w > 1.0 { front_result /= front_result.w; }
+    let front_alpha = channel_alpha(front_result.w, front.valid / max(denominator, vec4<f32>(1.0e-6)));
+    front_result /= max(front_alpha, vec4<f32>(1.0));
     front_result.w = clamp(front_result.w, 0.0, 1.0);
 
     var local = LocalIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
@@ -3206,7 +3207,8 @@ fn exact_pixel(position: vec2<u32>) -> vec4<f32> {
     );
     let local_denominator = local_coverage * (vec4<f32>(1.0) - local_fill) + local_fill;
     var local_result = local_color * local_denominator;
-    if local_result.w > 1.0 { local_result /= local_result.w; }
+    let local_alpha = channel_alpha(local_result.w, local_denominator);
+    local_result /= max(local_alpha, vec4<f32>(1.0));
     local_result.w = clamp(local_result.w, 0.0, 1.0);
 
     var far_background: vec4<f32>;
@@ -3219,11 +3221,12 @@ fn exact_pixel(position: vec2<u32>) -> vec4<f32> {
         far_background = vec4<f32>(output[index], output[index + 1u], output[index + 2u], output[index + 3u]);
     }
     // As in `sampled_gather`: a centre that the local layer gathers fills only that layer's geometric gap with its own source.
-    var source_gap = 1.0 - clamp(local_result.w, 0.0, 1.0);
-    if center_near.valid > 0.0 && abs(center_near.coc) > GATHER_MIN_COC && local.local_weight.w > 0.0 { source_gap = 1.0 - clamp(local_denominator.w, 0.0, 1.0); }
-    let under = local_result + source_value * ((1.0 - center_blur) * source_gap) + far_background * (center_blur * (1.0 - clamp(local_result.w, 0.0, 1.0)));
+    let local_hides = clamp(local_alpha, vec4<f32>(0.0), vec4<f32>(1.0));
+    var source_gap = vec4<f32>(1.0) - local_hides;
+    if center_near.valid > 0.0 && abs(center_near.coc) > GATHER_MIN_COC && local.local_weight.w > 0.0 { source_gap = vec4<f32>(1.0) - clamp(local_denominator, vec4<f32>(0.0), vec4<f32>(1.0)); }
+    let under = local_result + source_value * ((1.0 - center_blur) * source_gap) + far_background * (center_blur * (vec4<f32>(1.0) - local_hides));
     return preserve_source_alpha_coverage(
-        front_result + under * (1.0 - front_result.w), source_value,
+        front_result + under * (vec4<f32>(1.0) - clamp(front_alpha, vec4<f32>(0.0), vec4<f32>(1.0))), source_value,
     );
 }
 
@@ -3241,6 +3244,18 @@ fn output_requested(position: vec2<u32>) -> bool {
     if any(lens.process_region.zw <= lens.process_region.xy) { return true; }
     let absolute = lens.full_region.xy + vec2<i32>(position);
     return all(absolute >= lens.process_region.xy) && all(absolute < lens.process_region.zw);
+}
+
+// Alpha of each channel of a layer whose alpha is `alpha` and whose channels' kernels cover `coverage`: the colour
+// channels have alpha's density over their own coverage. Axial aberration gives the colour channels smaller kernels
+// than alpha. Renormalising every channel by alpha's overshoot and hiding every channel behind the layer by alpha
+// darkened those channels and tinted a uniform surface in front of the focal plane. Equal coverages, as without axial
+// aberration, give every channel `alpha` exactly.
+fn channel_alpha(alpha: f32, coverage: vec4<f32>) -> vec4<f32> {
+    if all(coverage == vec4<f32>(coverage.w)) || coverage.w <= 0.0 { return vec4<f32>(alpha); }
+    var alphas = alpha * coverage / coverage.w;
+    alphas.w = alpha;
+    return alphas;
 }
 
 fn preserve_source_alpha_coverage(result: vec4<f32>, source_value: vec4<f32>) -> vec4<f32> {
@@ -3605,34 +3620,42 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
         far_weight = vec4<f32>(far_weight.w);
     }
     var local_result = vec4<f32>(0.0);
-    var local_cover = 0.0;
+    var local_cover = vec4<f32>(0.0);
+    var local_hides = vec4<f32>(0.0);
     if local_weight.w > 0.0 && support_weight.w > 0.0 {
         let coverage = clamp(local_weight / max(support_weight, vec4<f32>(1.0e-6)), vec4<f32>(0.0), vec4<f32>(1.0));
         let occupancy = clamp(occupied_support / max(support_weight, vec4<f32>(1.0e-6)), vec4<f32>(0.0), vec4<f32>(1.0));
         var fill: vec4<f32>;
         for (var channel = 0u; channel < 4u; channel++) { fill[channel] = smoothstep(0.99, 1.0, occupancy[channel]); }
-        let cover = coverage * (vec4<f32>(1.0) - fill) + fill;
-        local_cover = cover.w;
-        local_result = local_sum / max(local_weight, vec4<f32>(1.0e-6)) * cover;
-        if local_result.w > 1.0 { local_result /= local_result.w; }
+        local_cover = coverage * (vec4<f32>(1.0) - fill) + fill;
+        local_result = local_sum / max(local_weight, vec4<f32>(1.0e-6)) * local_cover;
+        let local_alpha = channel_alpha(local_result.w, local_cover);
+        local_result /= max(local_alpha, vec4<f32>(1.0));
         local_result.w = clamp(local_result.w, 0.0, 1.0);
+        local_hides = clamp(local_alpha, vec4<f32>(0.0), vec4<f32>(1.0));
     }
     var front_result = vec4<f32>(0.0);
+    var front_hides = vec4<f32>(0.0);
     if front_weight.w > 0.0 && available_area.w > 0.0 {
         let occupancy = occupied_area / max(available_area, vec4<f32>(1.0e-6));
         let fill = front_interior_blend(occupancy);
         let denominator = available_area * (vec4<f32>(1.0) - fill) + front_weight * fill;
         front_result = front_sum / max(denominator, vec4<f32>(1.0e-6));
         var renormal = 1.0;
-        if front_result.w > 1.0 { renormal = 1.0 / front_result.w; front_result /= front_result.w; }
+        if front_result.w > 1.0 { renormal = 1.0 / front_result.w; }
+        let front_alpha = channel_alpha(front_result.w, front_weight / max(denominator, vec4<f32>(1.0e-6)));
+        front_result /= max(front_alpha, vec4<f32>(1.0));
         front_result.w = clamp(front_result.w, 0.0, 1.0);
+        front_hides = clamp(front_alpha, vec4<f32>(0.0), vec4<f32>(1.0));
         // A pixel of optical radius 1 to 2 is split between the local and the front layer. The local result is
         // normalised by its own share and so carries the whole pixel; under `over` the front then added its share
         // again wherever the pixel is transparent. Keep only the local share beside the front share of the same
         // pixels: `split_cover` is their geometric front share and `split_alpha` its alpha, equal when opaque.
         let split_cover = clamp(split_front_weight.w / max(denominator.w, 1.0e-6) * renormal, 0.0, 1.0);
         let split_alpha = clamp(split_front_sum.w / max(denominator.w, 1.0e-6) * renormal, 0.0, split_cover);
-        local_result *= (1.0 - split_cover) / max(1.0 - split_alpha, 1.0e-3);
+        let split = (1.0 - split_cover) / max(1.0 - split_alpha, 1.0e-3);
+        local_result *= split;
+        local_hides *= split;
     }
     var far_background = vec4<f32>(0.0);
     if far_weight.w > 0.0 { far_background = far_sum / max(far_weight, vec4<f32>(1.0e-6)); }
@@ -3643,11 +3666,11 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
     }
     // A centre that the local layer gathers is in it already: its own source fills only the local layer's geometric
     // gap, not the gap its transparency leaves, which counted a transparent pixel twice. Opaque content is unchanged.
-    var source_gap = 1.0 - local_result.w;
-    if center_near.valid > 0.0 && abs(center_near.coc) > GATHER_MIN_COC { source_gap = 1.0 - local_cover; }
-    let under = local_result + source_value * ((1.0 - center_blur) * source_gap) + far_background * (center_blur * (1.0 - local_result.w));
+    var source_gap = vec4<f32>(1.0) - local_hides;
+    if center_near.valid > 0.0 && abs(center_near.coc) > GATHER_MIN_COC { source_gap = vec4<f32>(1.0) - local_cover; }
+    let under = local_result + source_value * ((1.0 - center_blur) * source_gap) + far_background * (center_blur * (vec4<f32>(1.0) - local_hides));
     let color = preserve_source_alpha_coverage(
-        front_result + under * (1.0 - front_result.w), source_value,
+        front_result + under * (vec4<f32>(1.0) - front_hides), source_value,
     );
     return SampledColor(color, 1.0 - front_result.w);
 }
@@ -3845,8 +3868,10 @@ fn adaptive_convolution_stream_high(@builtin(global_invocation_id) gid: vec3<u32
         let blend = front_interior_blend(occupancy);
         let denominator = potential_valid * (vec4<f32>(1.0) - blend) + front_valid * blend;
         var front_result = front_premul / max(denominator, vec4<f32>(1.0e-6));
-        if front_result.w > 1.0 { front_result /= front_result.w; }
+        let front_alpha = channel_alpha(front_result.w, front_valid / max(denominator, vec4<f32>(1.0e-6)));
+        front_result /= max(front_alpha, vec4<f32>(1.0));
         front_result.w = clamp(front_result.w, 0.0, 1.0);
+        let front_hides = clamp(front_alpha, vec4<f32>(0.0), vec4<f32>(1.0));
 
         let local_premul = stream_read_vec4(base, 40u);
         let local_weight = stream_read_vec4(base, 44u);
@@ -3858,7 +3883,8 @@ fn adaptive_convolution_stream_high(@builtin(global_invocation_id) gid: vec3<u32
         let local_fill = vec4<f32>(smoothstep(0.99, 1.0, local_occupancy.x), smoothstep(0.99, 1.0, local_occupancy.y), smoothstep(0.99, 1.0, local_occupancy.z), smoothstep(0.99, 1.0, local_occupancy.w));
         let local_denominator = local_coverage * (vec4<f32>(1.0) - local_fill) + local_fill;
         var local_result = local_color * local_denominator;
-        if local_result.w > 1.0 { local_result /= local_result.w; }
+        let local_alpha = channel_alpha(local_result.w, local_denominator);
+        local_result /= max(local_alpha, vec4<f32>(1.0));
         local_result.w = clamp(local_result.w, 0.0, 1.0);
 
         let far_premul = stream_read_vec4(base, 56u);
@@ -3880,14 +3906,15 @@ fn adaptive_convolution_stream_high(@builtin(global_invocation_id) gid: vec3<u32
             else if center_near.valid > 0.0 && center_far.valid > 0.0 { set_component(&far_background, channel, component(center_far.color, channel)); }
         }
         let center_blur = center_blur_weight(center_near, center_far);
-        var source_gap = 1.0 - clamp(local_result.w, 0.0, 1.0);
-        if center_near.valid > 0.0 && abs(center_near.coc) > GATHER_MIN_COC && local_weight.w > 0.0 { source_gap = 1.0 - clamp(local_denominator.w, 0.0, 1.0); }
-        let under = local_result + source_value * ((1.0 - center_blur) * source_gap) + far_background * (center_blur * (1.0 - clamp(local_result.w, 0.0, 1.0)));
+        let local_hides = clamp(local_alpha, vec4<f32>(0.0), vec4<f32>(1.0));
+        var source_gap = vec4<f32>(1.0) - local_hides;
+        if center_near.valid > 0.0 && abs(center_near.coc) > GATHER_MIN_COC && local_weight.w > 0.0 { source_gap = vec4<f32>(1.0) - clamp(local_denominator, vec4<f32>(0.0), vec4<f32>(1.0)); }
+        let under = local_result + source_value * ((1.0 - center_blur) * source_gap) + far_background * (center_blur * (vec4<f32>(1.0) - local_hides));
         let result = preserve_source_alpha_coverage(
             vec4<f32>(
-                front_result.x + under.x * (1.0 - front_result.w),
-                front_result.y + under.y * (1.0 - front_result.w),
-                front_result.z + under.z * (1.0 - front_result.w),
+                front_result.x + under.x * (1.0 - front_hides.x),
+                front_result.y + under.y * (1.0 - front_hides.y),
+                front_result.z + under.z * (1.0 - front_hides.z),
                 front_result.w + under.w * (1.0 - front_result.w),
             ),
             source_value,
