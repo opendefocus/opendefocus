@@ -174,8 +174,11 @@ pub struct WgpuRunner {
     adaptive_pack: Option<wgpu::ComputePipeline>,
     /// Integral tree pipeline that sums one level of the near and far trees.
     adaptive_integral_tree: Option<wgpu::ComputePipeline>,
-    /// Sampled gather pipelines for Fast without and with eclipsed bokeh, built on first use.
-    adaptive_convolution_sampled: [std::sync::OnceLock<GatherPipelines>; 2],
+    /// Sampled gather pipelines for Fast, one per lens flag combination, built on first use. Clones of the runner
+    /// share the cache.
+    adaptive_convolution_sampled: std::sync::Arc<
+        std::sync::Mutex<std::collections::HashMap<LensSpecialization, GatherPipelines>>,
+    >,
     /// Exact Accurate gather pipelines, one per lens flag combination, built on first use. Clones of the runner
     /// share the cache.
     adaptive_convolution_high: std::sync::Arc<
@@ -440,7 +443,7 @@ impl WgpuRunner {
             adaptive_pyramid: None,
             adaptive_pack: None,
             adaptive_integral_tree: None,
-            adaptive_convolution_sampled: Default::default(),
+            adaptive_convolution_sampled: std::sync::Arc::default(),
             adaptive_convolution_high: std::sync::Arc::default(),
             adaptive_convolution_circle: Default::default(),
             adaptive_convolution_circle_fused: Default::default(),
