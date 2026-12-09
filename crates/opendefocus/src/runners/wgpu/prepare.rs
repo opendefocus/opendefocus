@@ -1,6 +1,6 @@
 //! Dispatches layer preparation on the WGPU runner: initialization, jump-flood propagation and composition of the near and far layers.
 use super::validate_adaptive_inputs;
-use super::{PrepareParams, WgpuRunner};
+use super::{PrepareParams, TileFeatures, WgpuRunner};
 use crate::abort::get_aborted;
 use crate::error::{Error, Result};
 use crate::runners::adaptive::{AdaptiveLayerPixel, CocPolarity, PreparedLayers};
@@ -154,42 +154,91 @@ impl WgpuRunner {
         if get_aborted() {
             return Err(Error::AdaptiveCancelled);
         }
-        let width = u32::try_from(width).map_err(|_| Error::SizeLimitExceeded)?;
-        let height = u32::try_from(height).map_err(|_| Error::SizeLimitExceeded)?;
-        let pixels = u64::from(width) * u64::from(height);
-        let output_size = pixels * PREPARED_FLOATS_PER_PIXEL as u64 * 4;
-        let seed_size = pixels * SEED_FLOATS_PER_PIXEL * 4;
-        let max_storage = self.device.limits().max_storage_buffer_binding_size;
-        if output_size > max_storage || seed_size > max_storage {
-            return Err(Error::SizeLimitExceeded);
-        }
+        let (sizes, size) = preparation_sizes(self, width, height)?;
         let inverted_coc =
             (polarity == CocPolarity::NegativeForeground).then(|| coc.mapv(|value| -value));
         let canonical_coc = inverted_coc.as_ref().unwrap_or(coc);
-        let (staging, resident) = self
-            .run_preparation(
-                &pipelines,
-                rgba,
-                canonical_coc,
-                (width, height),
-                max_radius_px,
-                (output_size, seed_size),
-            )
-            .await?;
-        let view = staging.slice(..).get_mapped_range()?;
-        let (width, height) = (width as usize, height as usize);
-        let (layer_pixels, mut near_edge_distance) =
-            layers_from_readback(bytemuck::cast_slice(&view), width * height);
-        drop(view);
-        staging.unmap();
-        clear_flat_edges(&layer_pixels, &mut near_edge_distance, width, height);
-        let prepared = PreparedLayers {
-            width,
-            height,
-            pixels: layer_pixels,
-            near_edge_distance,
-        };
-        Ok((prepared, resident))
+        let inputs = [
+            self.storage_buffer(
+                "Adaptive layer source color",
+                bytemuck::cast_slice(rgba.as_slice().ok_or(Error::NonContiguousArray)?),
+            ),
+            self.storage_buffer(
+                "Adaptive layer source CoC",
+                bytemuck::cast_slice(canonical_coc.as_slice().ok_or(Error::NonContiguousArray)?),
+            ),
+        ];
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Adaptive near/far preparation encoder"),
+            });
+        let pending = self.encode_preparation(
+            &mut encoder,
+            &pipelines,
+            [&inputs[0], &inputs[1]],
+            size,
+            max_radius_px,
+            sizes,
+        );
+        self.queue.submit([encoder.finish()]);
+        self.wait_for_gpu()?;
+        pending.read(width, height).await
+    }
+
+    /// Classifies the frame into tiles and prepares its layers, as [`Self::classify_tiles`] and
+    /// [`Self::prepare_resident_layers`] with [`CocPolarity::PositiveForeground`] do, with one upload of the inputs and
+    /// one submission: separately they uploaded the frame twice and waited for the GPU twice.
+    ///
+    /// # Errors
+    /// Returns an error when the inputs are invalid, or when a GPU resource cannot be created or read back.
+    pub(crate) async fn classify_and_prepare(
+        &self,
+        rgba: &Array3<f32>,
+        coc: &Array2<f32>,
+        origin: [i32; 2],
+        max_radius_px: f32,
+    ) -> Result<(Vec<TileFeatures>, PreparedLayers, wgpu::Buffer)> {
+        let pipelines = self.prepare_pipelines()?;
+        let (height, width, channels) = rgba.dim();
+        if channels != 4 || coc.dim() != (height, width) || width == 0 || height == 0 {
+            return Err(Error::InvalidDimensions);
+        }
+        validate_adaptive_inputs(Some(rgba), coc, max_radius_px)?;
+        if get_aborted() {
+            return Err(Error::AdaptiveCancelled);
+        }
+        let (sizes, size) = preparation_sizes(self, width, height)?;
+        let inputs = [
+            self.storage_buffer(
+                "Adaptive source color",
+                bytemuck::cast_slice(rgba.as_slice().ok_or(Error::NonContiguousArray)?),
+            ),
+            self.storage_buffer(
+                "Adaptive source CoC",
+                bytemuck::cast_slice(coc.as_slice().ok_or(Error::NonContiguousArray)?),
+            ),
+        ];
+        let inputs = [&inputs[0], &inputs[1]];
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Adaptive classification and preparation encoder"),
+            });
+        let features = self.encode_classification(
+            &mut encoder,
+            inputs,
+            (width, height),
+            origin,
+            max_radius_px,
+        )?;
+        let layers =
+            self.encode_preparation(&mut encoder, &pipelines, inputs, size, max_radius_px, sizes);
+        self.queue.submit([encoder.finish()]);
+        self.wait_for_gpu()?;
+        let features = features.read().await?;
+        let (prepared, resident) = layers.read(width, height).await?;
+        Ok((features, prepared, resident))
     }
 
     /// Returns the three preparation pipelines.
@@ -233,28 +282,18 @@ impl WgpuRunner {
         )
     }
 
-    /// Runs initialization, the jump-flood passes and composition, and returns the mapped readback buffer and the
-    /// planar output it was copied from. The input and seed buffers are released when this returns.
-    ///
-    /// # Errors
-    /// Returns an error when a resource cannot be created or the readback fails.
-    async fn run_preparation(
+    /// Records initialization, the jump-flood passes and composition of a `size` (width, height) frame into
+    /// `encoder`, reading the RGBA and canonical CoC buffers `inputs`, and the copy of the prepared layers for
+    /// reading back. `sizes` are the byte sizes of the prepared output and of one seed buffer.
+    fn encode_preparation(
         &self,
+        encoder: &mut wgpu::CommandEncoder,
         pipelines: &PreparePipelines<'_>,
-        rgba: &Array3<f32>,
-        canonical_coc: &Array2<f32>,
+        [input_color, input_coc]: [&wgpu::Buffer; 2],
         size: (u32, u32),
         max_radius_px: f32,
         (output_size, seed_size): (u64, u64),
-    ) -> Result<(wgpu::Buffer, wgpu::Buffer)> {
-        let input_color = self.storage_buffer(
-            "Adaptive layer source color",
-            bytemuck::cast_slice(rgba.as_slice().ok_or(Error::NonContiguousArray)?),
-        );
-        let input_coc = self.storage_buffer(
-            "Adaptive layer source CoC",
-            bytemuck::cast_slice(canonical_coc.as_slice().ok_or(Error::NonContiguousArray)?),
-        );
+    ) -> PendingLayers {
         let seed = |label| {
             self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -281,7 +320,7 @@ impl WgpuRunner {
         let init_group = self.buffer_bind_group(
             "Adaptive seed initialization bindings",
             pipelines.initialize,
-            &[(0, &init_params), (2, &input_coc), (4, &seed_a)],
+            &[(0, &init_params), (2, input_coc), (4, &seed_a)],
         );
         let compose_params = self.prepare_params(size, 0, max_radius_px);
         let final_seeds = if steps.len().is_multiple_of(2) {
@@ -294,8 +333,8 @@ impl WgpuRunner {
             pipelines.compose,
             &[
                 (0, &compose_params),
-                (1, &input_color),
-                (2, &input_coc),
+                (1, input_color),
+                (2, input_coc),
                 (3, final_seeds),
                 (5, &output),
             ],
@@ -323,13 +362,8 @@ impl WgpuRunner {
             size.0.div_ceil(WORKGROUP_EDGE),
             size.1.div_ceil(WORKGROUP_EDGE),
         ];
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Adaptive near/far preparation encoder"),
-            });
         dispatch_pass(
-            &mut encoder,
+            encoder,
             "Adaptive far seed initialization",
             pipelines.initialize,
             &init_group,
@@ -337,7 +371,7 @@ impl WgpuRunner {
         );
         for (_, group) in &jump_groups {
             dispatch_pass(
-                &mut encoder,
+                encoder,
                 "Adaptive bounded background extension",
                 pipelines.jump_flood,
                 group,
@@ -345,7 +379,7 @@ impl WgpuRunner {
             );
         }
         dispatch_pass(
-            &mut encoder,
+            encoder,
             "Adaptive near/far layer output",
             pipelines.compose,
             &compose_group,
@@ -356,9 +390,66 @@ impl WgpuRunner {
         encoder.map_buffer_on_submit(&staging, wgpu::MapMode::Read, .., |result| {
             crate::runners::wgpu::complete_readback(sender, result);
         });
-        self.queue.submit([encoder.finish()]);
-        self.wait_for_gpu()?;
-        receiver.await??;
-        Ok((staging, output))
+        PendingLayers {
+            staging,
+            output,
+            receiver,
+        }
+    }
+}
+
+/// Returns the byte sizes of the prepared output and of one seed buffer of a `width` x `height` frame, and the frame
+/// size as `u32`.
+///
+/// # Errors
+/// Returns `SizeLimitExceeded` when the frame or a buffer exceeds what the device can bind.
+fn preparation_sizes(
+    runner: &WgpuRunner,
+    width: usize,
+    height: usize,
+) -> Result<((u64, u64), (u32, u32))> {
+    let width = u32::try_from(width).map_err(|_| Error::SizeLimitExceeded)?;
+    let height = u32::try_from(height).map_err(|_| Error::SizeLimitExceeded)?;
+    let pixels = u64::from(width) * u64::from(height);
+    let output_size = pixels * PREPARED_FLOATS_PER_PIXEL as u64 * 4;
+    let seed_size = pixels * SEED_FLOATS_PER_PIXEL * 4;
+    let max_storage = runner.device.limits().max_storage_buffer_binding_size;
+    if output_size > max_storage || seed_size > max_storage {
+        return Err(Error::SizeLimitExceeded);
+    }
+    Ok(((output_size, seed_size), (width, height)))
+}
+
+/// Prepared layers that a recorded preparation copies for reading back, available once its submission completes.
+struct PendingLayers {
+    /// Mappable copy of the prepared layers.
+    staging: wgpu::Buffer,
+    /// The GPU buffer of the preparation, which the gather binds.
+    output: wgpu::Buffer,
+    /// Completes when the copy is mapped.
+    receiver: futures_channel::oneshot::Receiver<std::result::Result<(), wgpu::BufferAsyncError>>,
+}
+
+impl PendingLayers {
+    /// Waits for the mapping and returns the prepared layers of a `width` x `height` frame with the GPU buffer of the
+    /// preparation. The submission that copies them must have been made.
+    ///
+    /// # Errors
+    /// Returns an error when the mapping fails.
+    async fn read(self, width: usize, height: usize) -> Result<(PreparedLayers, wgpu::Buffer)> {
+        self.receiver.await??;
+        let view = self.staging.slice(..).get_mapped_range()?;
+        let (layer_pixels, mut near_edge_distance) =
+            layers_from_readback(bytemuck::cast_slice(&view), width * height);
+        drop(view);
+        self.staging.unmap();
+        clear_flat_edges(&layer_pixels, &mut near_edge_distance, width, height);
+        let prepared = PreparedLayers {
+            width,
+            height,
+            pixels: layer_pixels,
+            near_edge_distance,
+        };
+        Ok((prepared, self.output))
     }
 }

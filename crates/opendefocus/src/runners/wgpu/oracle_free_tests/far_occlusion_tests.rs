@@ -2,7 +2,7 @@
 //! receding far surface keeps the full reach of its farther parts.
 use ndarray::Array3;
 
-use crate::runners::adaptive::PreparedLayers;
+use crate::runners::adaptive::{AdaptiveLayerPixel, PreparedLayers};
 
 use super::references::{assert_close, far_reference};
 use super::scenes::{effect_settings, far_pixel, lens_for, uniform_layers};
@@ -210,6 +210,79 @@ async fn hardware_far_occlusion_has_no_step_where_the_probe_reaches_a_ring() {
                     x + 1
                 );
             }
+        }
+    }
+}
+
+/// Columns of the blurred foreground strip in the strip scene.
+const STRIP: std::ops::Range<usize> = 44..52;
+/// Columns of the focused surface that the strip crosses in the strip scene.
+const FOCUSED: std::ops::Range<usize> = 24..72;
+/// Near `CoC` of the strip and far `CoC` of the background, in pixels.
+const STRIP_COC: f32 = 12.0;
+/// Colour of the strip.
+const STRIP_COLOR: [f32; 4] = [0.8, 0.03, 0.01, 1.0];
+
+/// A blurred foreground strip across a focused surface with a blurred far background behind that surface (the
+/// `occlusion` scene). Beside the strip the focused surface lies in the near layer and the background in the far
+/// layer under it; under the strip the far layer continues the focused surface. The far occlusion probe of a pixel
+/// at the strip's side must not reach into the neighbouring column, where the far layer is the background: that
+/// let the background through and drew it as a sharp line along each side of the strip.
+#[tokio::test]
+#[ignore = "requires an available hardware GPU"]
+async fn hardware_blurred_strip_over_focus_has_no_line_at_its_sides() {
+    let runner = runner().await;
+    let (width, height) = SIZE;
+    let pixel = |x: usize| {
+        if STRIP.contains(&x) {
+            AdaptiveLayerPixel {
+                near_rgba: STRIP_COLOR,
+                far_rgba: SURFACE,
+                near_coc: STRIP_COC,
+                far_coc: 0.0,
+                near_valid: 1.0,
+                far_valid: 1.0,
+            }
+        } else if FOCUSED.contains(&x) {
+            AdaptiveLayerPixel {
+                near_rgba: SURFACE,
+                far_rgba: BACKGROUND,
+                near_coc: 0.0,
+                far_coc: -STRIP_COC,
+                near_valid: 1.0,
+                far_valid: 1.0,
+            }
+        } else {
+            far_pixel(BACKGROUND, -STRIP_COC)
+        }
+    };
+    let prepared = uniform_layers(SIZE, |x, _| pixel(x));
+    let source = Array3::from_shape_fn((height, width, 4), |(_, x, c)| {
+        let pixel = pixel(x);
+        if pixel.near_valid > 0.0 {
+            pixel.near_rgba[c]
+        } else {
+            pixel.far_rgba[c]
+        }
+    });
+    let features =
+        vec![feature(-STRIP_COC, STRIP_COC, 2.0); width.div_ceil(16) * height.div_ceil(16)];
+    let output = runner
+        .gather_adaptive_frame_with_budget(&source, &prepared, &features, STRIP_COC, high())
+        .await
+        .unwrap();
+    let y = height / 2;
+    for x in [STRIP.start, STRIP.end - 1] {
+        for channel in 0..3 {
+            let (left, here, right) = (
+                output[[y, x - 1, channel]],
+                output[[y, x, channel]],
+                output[[y, x + 1, channel]],
+            );
+            assert!(
+                here >= left.min(right) - 0.02 && here <= left.max(right) + 0.02,
+                "line at the strip side x={x} channel {channel}: {left} {here} {right}"
+            );
         }
     }
 }

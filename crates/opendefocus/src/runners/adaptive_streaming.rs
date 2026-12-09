@@ -5,7 +5,7 @@ use ndarray::{Array2, Array3};
 
 use crate::{
     error::{Error, Result},
-    runners::{WgpuRunner, adaptive::CocPolarity},
+    runners::WgpuRunner,
 };
 
 use super::adaptive::{PreparedLayers, build_gather_integral_nodes, gather_integral_topology};
@@ -220,8 +220,8 @@ pub(crate) async fn prepare_source_chunks(
         let x1 = (context.z - full.x) as usize;
         let source_context = rgba.slice(ndarray::s![y0..y1, x0..x1, ..]).to_owned();
         let coc_context = coc.slice(ndarray::s![y0..y1, x0..x1]).to_owned();
-        let local_features = runner
-            .classify_tiles(
+        let (local_features, local_prepared, _) = runner
+            .classify_and_prepare(
                 &source_context,
                 &coc_context,
                 [context.x, context.y],
@@ -236,14 +236,6 @@ pub(crate) async fn prepare_source_chunks(
             tile_layout,
             &mut tile_features,
         )?;
-        let local_prepared = runner
-            .prepare_adaptive_layers(
-                &source_context,
-                &coc_context,
-                max_radius_px,
-                CocPolarity::PositiveForeground,
-            )
-            .await?;
         let prepared = crop_prepared_layers(&local_prepared, context, &region.core)?;
         let source = crop_rgba(&source_context, context, &region.core)?;
         // Release halo and context allocations before constructing the retained

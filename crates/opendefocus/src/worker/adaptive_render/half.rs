@@ -77,7 +77,7 @@ fn grow_by_one(region: &IVector4, bounds: &IVector4) -> IVector4 {
 }
 
 /// Averages each 2x2 block of global pixels into one half-size pixel, spreading the rows over the available threads. Blocks that leave the frame repeat its edge pixels.
-/// The CoC is averaged the same way and halved, as it is measured in pixels.
+/// The CoC is averaged weighted by brightness and halved, as it is measured in pixels; see [`block_coc`].
 fn downsample(
     source: &SourceFrame,
     full: &IVector4,
@@ -102,6 +102,32 @@ fn downsample(
     (rgba, coc)
 }
 
+/// Returns the CoC of a 2x2 block of `(weight, coc)` pixels: the weighted average, so that a one-pixel highlight keeps
+/// its own blur. On a silhouette between a foreground (positive) and a background (negative) CoC the side with more
+/// weight is averaged alone: an average across the two passes through focus, and where the background was textured
+/// its bright rows fell to focus and were drawn as sharp specks along the silhouette.
+fn block_coc(block: &[(f32, f32); 4]) -> f32 {
+    let side = |front: bool| {
+        block
+            .iter()
+            .filter(|(_, coc)| (*coc > 0.0) == front)
+            .fold((0.0, 0.0), |(weighted, weights), (weight, coc)| {
+                (weighted + weight * coc, weights + weight)
+            })
+    };
+    let (front, back) = (side(true), side(false));
+    let silhouette =
+        block.iter().any(|(_, coc)| *coc > 0.0) && block.iter().any(|(_, coc)| *coc < 0.0);
+    let (weighted, weights) = if !silhouette {
+        (front.0 + back.0, front.1 + back.1)
+    } else if front.1 >= back.1 {
+        front
+    } else {
+        back
+    };
+    weighted / weights
+}
+
 /// Fills the half-size rows starting at row `first` of `rgba` and `coc`; see [`downsample`].
 fn downsample_rows(
     source: &SourceFrame,
@@ -118,18 +144,16 @@ fn downsample_rows(
         let top = 2 * (half_full.y + (first + row) as i32) - full.y;
         for x in 0..half_width {
             let left = 2 * (half_full.x + x as i32) - full.x;
-            let mut weighted = 0.0;
-            let mut weights = 0.0;
-            for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+            let mut block = [(0.0, 0.0); 4];
+            for (pixel, (dy, dx)) in [(0, 0), (0, 1), (1, 0), (1, 1)].into_iter().enumerate() {
                 let (sy, sx) = (clamp(top + dy, height), clamp(left + dx, width));
                 for channel in 0..4 {
                     rgba[[row, x, channel]] += 0.25 * source.rgba[[sy, sx, channel]];
                 }
                 let weight = scatter::luma(&source.rgba, sy, sx).max(0.0) + COC_WEIGHT_FLOOR;
-                weighted += weight * source.coc[[sy, sx]];
-                weights += weight;
+                block[pixel] = (weight, source.coc[[sy, sx]]);
             }
-            coc[[row, x]] = 0.5 * weighted / weights;
+            coc[[row, x]] = 0.5 * block_coc(&block);
         }
     }
 }
@@ -505,6 +529,18 @@ mod tests {
         let mut output = Array3::zeros((height, width, RGBA_CHANNELS));
         composite_into(inputs, requested, output.view_mut());
         output
+    }
+
+    #[test]
+    /// A block on a foreground silhouette takes the CoC of its brighter side, never one between the two.
+    fn downsample_gives_a_silhouette_block_the_coc_of_its_brighter_side() {
+        let mut source = flat_source(2, 2, 0.1, 24.0);
+        for x in 0..2 {
+            source.coc[[x, 1]] = -12.0;
+            source.rgba[[x, 1, 1]] = 0.3;
+        }
+        let (_, coc) = downsample(&source, &region(0, 0, 2, 2), &region(0, 0, 1, 1));
+        assert!((coc[[0, 0]] + 6.0).abs() < 1e-5, "{}", coc[[0, 0]]);
     }
 
     /// Returns a half-size render of `rgba` with every pixel's front-layer transmittance set to `transmittance`.
