@@ -35,6 +35,10 @@ const EDGE_STEP: f32 = 2.0;
 /// edge spreads too thin to see. Measured on the scene fixtures: edges between two layers blurred by 30 px or more
 /// carried no visible error, while a near layer over a background blurred by 12 px did.
 const EDGE_BLUR: f32 = 16.0;
+/// CoC magnitude in pixels under which a blurred tile is rendered exactly. A disc this small is one or two half-size
+/// pixels wide: the half-size render moved a point to the centre of its 2x2 block and softened its rim (2.1 % of
+/// render3d's pixels off by more than 8/255 at radius 2, 0.06 % at radius 4), and the exact gather is cheap here.
+const SMALL_BLUR: f32 = 5.0;
 /// Width in pixels over which an exact region fades into the half-size render around its hard tiles.
 const FEATHER: f32 = 16.0;
 
@@ -140,6 +144,7 @@ fn hard_tiles(coc: &Array2<f32>, max_radius: f32, offset: GridOffset) -> Array2<
     let search = (max_radius / TILE as f32).ceil() as i64 + 1;
     Array2::from_shape_fn(stats.min_abs.dim(), |tile| {
         stats.edge_step[tile] > EDGE_STEP
+            || (SHARP_COC..SMALL_BLUR).contains(&stats.max_abs[tile])
             || (stats.min_abs[tile] < SHARP_COC && reached_by_blur(&stats.max_abs, tile, search))
     })
 }
