@@ -46,8 +46,6 @@ pub(super) struct Highlight {
     y: usize,
     /// Pixel column.
     x: usize,
-    /// Offset (row, column) of the disc centre from the centre of pixel `(y, x)`, within half a pixel.
-    shift: [f32; 2],
     /// Disc radius in half-size pixels.
     radius: f32,
     /// Signed CoC of the source pixel in half-size pixels.
@@ -98,11 +96,16 @@ pub(super) fn extract(
     highlights
 }
 
-/// Moves half-size `highlights` onto the full-size `source`, to be drawn there with sharp edges: each is centred on
-/// the brightness-weighted centre of its 2x2 block, takes the CoC of the brightest pixel there, limited to
-/// `max_radius`, and the energy of the four pixels it stood for. Half-size pixel `(y, x)` covers the block from
-/// full-size pixel `2 * (y, x) + offset`. Centring on the brightest pixel moved a point that the grid split by up to
-/// half a pixel and widened its disc.
+/// Share of a 2x2 block's brightness below which a pixel draws no disc of its own and its share goes to the others.
+/// Such dim discs changed no visible pixel on the HDR fixture but cost about a tenth of Fast's frame at large blur.
+const MIN_DISC_SHARE: f32 = 0.15;
+
+/// Moves half-size `highlights` onto the full-size `source`, to be drawn there with sharp edges: the energy of each
+/// is shared over the pixels of its 2x2 block by their brightness (see [`MIN_DISC_SHARE`]), and each pixel draws its own disc with its own CoC,
+/// limited to `max_radius`, as a lens draws every source point. Half-size pixel `(y, x)` covers the block from
+/// full-size pixel `2 * (y, x) + offset`. One disc at the block's brightness-weighted centre, with the CoC of its
+/// brightest pixel, gave a highlight whose pixels lie at different depths or that the grid split one radius, and so a
+/// rim too sharp on one side.
 pub(super) fn at_full_size(
     highlights: Vec<Highlight>,
     source: &SourceFrame,
@@ -113,43 +116,40 @@ pub(super) fn at_full_size(
     let clamp = |value: i64, size: usize| value.clamp(0, size as i64 - 1) as usize;
     highlights
         .into_iter()
-        .map(|highlight| {
+        .flat_map(|highlight| {
             let top = 2 * highlight.y as i64 + offset[0];
             let left = 2 * highlight.x as i64 + offset[1];
             let pixels = [(0, 0), (0, 1), (1, 0), (1, 1)]
                 .map(|(dy, dx)| (clamp(top + dy, height), clamp(left + dx, width)));
             let lumas = pixels.map(|(y, x)| luma(&source.rgba, y, x).max(0.0));
             let total: f32 = lumas.iter().sum();
-            let centre = if total > 0.0 {
-                pixels
-                    .iter()
-                    .zip(lumas)
-                    .fold([0.0, 0.0], |sum, (&(y, x), weight)| {
-                        [
-                            sum[0] + y as f32 * weight / total,
-                            sum[1] + x as f32 * weight / total,
-                        ]
-                    })
-            } else {
-                [pixels[0].0 as f32 + 0.5, pixels[0].1 as f32 + 0.5]
-            };
-            let brightest = (0..4).fold(0, |best, index| {
-                if lumas[index] > lumas[best] {
-                    index
+            let kept = lumas.map(|value| {
+                if value > MIN_DISC_SHARE * total {
+                    value
                 } else {
-                    best
+                    0.0
                 }
             });
-            let coc = source.coc[[pixels[brightest].0, pixels[brightest].1]];
-            let (y, x) = (centre[0].round() as usize, centre[1].round() as usize);
-            Highlight {
-                y,
-                x,
-                shift: [centre[0] - y as f32, centre[1] - x as f32],
-                radius: coc.abs().min(max_radius),
-                coc,
-                rgba: highlight.rgba.map(|value| 4.0 * value),
-            }
+            let kept_total: f32 = kept.iter().sum();
+            let shares = if kept_total > 0.0 {
+                kept.map(|value| value / kept_total)
+            } else {
+                [0.25; 4]
+            };
+            pixels
+                .into_iter()
+                .zip(shares)
+                .filter(|&(_, share)| share > 0.0)
+                .map(move |((y, x), share)| {
+                    let coc = source.coc[[y, x]];
+                    Highlight {
+                        y,
+                        x,
+                        radius: coc.abs().min(max_radius),
+                        coc,
+                        rgba: highlight.rgba.map(|value| 4.0 * value * share),
+                    }
+                })
         })
         .collect()
 }
@@ -187,7 +187,6 @@ fn highlight_at(
     Some(Highlight {
         y,
         x,
-        shift: [0.0, 0.0],
         radius,
         coc: coc[[y, x]],
         rgba: std::array::from_fn(|channel| rgba[[y, x, channel]] * share),
@@ -316,8 +315,7 @@ struct Disc<'h> {
 
 /// Returns the feathered weight of `highlight`'s disc at offset `(dy, dx)` from its centre pixel.
 fn disc_weight(highlight: &Highlight, scale: [f32; 2], (dy, dx): (i64, i64)) -> f32 {
-    let distance = ((dx as f32 - highlight.shift[1]) * scale[0])
-        .hypot((dy as f32 - highlight.shift[0]) * scale[1]);
+    let distance = (dx as f32 * scale[0]).hypot(dy as f32 * scale[1]);
     (highlight.radius - distance + 0.5).clamp(0.0, 1.0)
 }
 
@@ -326,10 +324,7 @@ fn weights(highlight: &Highlight, canvas: &Canvas<'_>, (y, x): (i64, i64)) -> [f
     match canvas.lens {
         Some(lens) => lens.weights(
             [y as f32, x as f32],
-            [
-                highlight.y as f32 + highlight.shift[0],
-                highlight.x as f32 + highlight.shift[1],
-            ],
+            [highlight.y as f32, highlight.x as f32],
             highlight.radius.copysign(highlight.coc),
         ),
         None => {
@@ -555,6 +550,30 @@ mod tests {
             .filter(|((_, _, channel), _)| *channel < 4)
             .map(|(_, value)| value)
             .sum()
+    }
+
+    #[test]
+    /// Each pixel of a highlight's 2x2 block draws its own disc with its own CoC and its share of the energy by
+    /// brightness, so a highlight across a depth step keeps both blurs.
+    fn full_size_discs_follow_each_pixel() {
+        let mut rgba = Array3::<f32>::zeros((4, 4, 4));
+        rgba.slice_mut(ndarray::s![0, 0, ..]).fill(3.0);
+        rgba.slice_mut(ndarray::s![0, 1, ..]).fill(1.0);
+        let coc = Array2::from_shape_fn((4, 4), |(_, x)| if x == 0 { 4.0 } else { -10.0 });
+        let source = SourceFrame { rgba, coc };
+        let half = Highlight {
+            y: 0,
+            x: 0,
+            radius: 4.0,
+            coc: 4.0,
+            rgba: [1.0; 4],
+        };
+        let full = at_full_size(vec![half], &source, [0, 0], 30.0);
+        let discs: Vec<_> = full
+            .iter()
+            .map(|h| (h.y, h.x, h.coc, h.radius, h.rgba[0]))
+            .collect();
+        assert_eq!(discs, vec![(0, 0, 4.0, 4.0, 3.0), (0, 1, -10.0, 10.0, 1.0)]);
     }
 
     #[test]
