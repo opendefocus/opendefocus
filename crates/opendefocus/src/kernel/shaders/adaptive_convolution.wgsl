@@ -247,9 +247,15 @@ fn texture_uv(position: vec2<f32>) -> vec2<f32> {
     return position / vec2<f32>(settings.frame.xy);
 }
 
+// Whether a sample position lies on a frame pixel. The whole pixel area
+// counts: the clamping sampler returns the border pixel itself in its outer
+// half, and dropping that half lost up to 13% of a blurred border strip.
+fn inside_frame(position: vec2<f32>) -> bool {
+    return all(position >= vec2<f32>(0.0)) && all(position < vec2<f32>(settings.frame.xy));
+}
+
 fn sample_layer(position: vec2<f32>, sample_radius: f32, sample_count: u32, near: bool) -> LayerSample {
-    if position.x < 0.5 || position.y < 0.5 ||
-       position.x > f32(settings.frame.x) - 0.5 || position.y > f32(settings.frame.y) - 0.5 {
+    if !inside_frame(position) {
         return LayerSample(vec4<f32>(0.0), 0.0, 0.0);
     }
     let uv = texture_uv(position);
@@ -3432,7 +3438,7 @@ fn sampled_far_cover(center: vec2<f32>, radius: f32) -> vec4<f32> {
         let offset_index = settings.samples.z + i * 2u;
         let offset = vec2<f32>(sample_offsets[offset_index], sample_offsets[offset_index + 1u]) * radius;
         let position = center + offset;
-        if position.x >= 0.5 && position.y >= 0.5 && position.x <= f32(settings.frame.x) - 0.5 && position.y <= f32(settings.frame.y) - 0.5 {
+        if inside_frame(position) {
             let sample = sample_layer(position, radius, settings.samples.x, false);
             let blocked = max(sample.valid, 0.0) * far_blocking_weight(abs(sample.coc), radius);
             cover += vec4<f32>(blocked, 1.0, offset * (1.0 - blocked));
@@ -3543,7 +3549,7 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
             let sample = sample_layer(position, sample_radius, count, true);
             let optical_radius = abs(sample.coc);
             let front_fraction = smoothstep(1.0, 2.0, optical_radius);
-            if position.x >= 0.5 && position.y >= 0.5 && position.x <= f32(settings.frame.x) - 0.5 && position.y <= f32(settings.frame.y) - 0.5 {
+            if inside_frame(position) {
                 let potential = sampled_weight(destination, near_offset, near_radius, near_radius, footprint) * area_weight;
                 available_area += potential;
                 occupied_area += potential * (sample.valid * front_fraction);
