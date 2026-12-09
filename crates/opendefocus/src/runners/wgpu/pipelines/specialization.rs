@@ -1,4 +1,4 @@
-//! Lens flags that select a specialized exact gather pipeline.
+//! Lens flags that select a specialized gather pipeline.
 use crate::convolve_settings::{ConvolveSettings, GlobalFlags, NonUniformFlags};
 
 /// Global flags that switch a whole lens feature; `SPECIALIZED_LENS_BITS` in the gather shader.
@@ -10,7 +10,7 @@ const NON_UNIFORM_BITS: NonUniformFlags = NonUniformFlags::CATSEYE_ENABLED
     .union(NonUniformFlags::ASTIGMATISM_ENABLED)
     .union(NonUniformFlags::BARNDOORS_ENABLED);
 
-/// Lens flags compiled into an exact gather pipeline as constants. The gather shader serves every aperture and lens
+/// Lens flags compiled into a sampled or exact gather pipeline as constants. The gather shader serves every aperture and lens
 /// effect; with the feature switches known at pipeline creation the driver removes the paths of the features that are
 /// off. Only those switches are specialized, so options within a feature do not compile another pipeline.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]

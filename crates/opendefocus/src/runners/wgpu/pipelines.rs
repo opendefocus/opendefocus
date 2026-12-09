@@ -23,7 +23,10 @@ impl WgpuRunner {
     pub(super) fn create_adaptive_preview(device: &wgpu::Device) -> wgpu::ComputePipeline {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("WGPU preview rendering"),
-            source: wgpu::ShaderSource::Wgsl(crate::kernel::ADAPTIVE_PREVIEW_WGSL.into()),
+            source: wgpu::ShaderSource::Wgsl(crate::kernel::wgsl(
+                crate::kernel::ADAPTIVE_PREVIEW_WGSL,
+                "adaptive_preview.wgsl",
+            )),
         });
         device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("Adaptive preview renderer"),
@@ -47,7 +50,7 @@ impl WgpuRunner {
 
     /// Creates the pipelines of one gather variant: the sampled gather, or the exact Accurate gather with its far
     /// occlusion pass. The fused specialization applies only to the plain-circle case.
-    /// The lens flags become constants of the other exact pipelines; see [`LensSpecialization`].
+    /// The lens flags become constants of the sampled and the other exact pipelines; see [`LensSpecialization`].
     pub(super) fn create_gather_pipelines(
         device: &wgpu::Device,
         high: bool,
@@ -57,7 +60,10 @@ impl WgpuRunner {
     ) -> GatherPipelines {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Native adaptive convolution"),
-            source: wgpu::ShaderSource::Wgsl(crate::kernel::ADAPTIVE_CONVOLUTION_WGSL.into()),
+            source: wgpu::ShaderSource::Wgsl(crate::kernel::wgsl(
+                crate::kernel::ADAPTIVE_CONVOLUTION_WGSL,
+                "adaptive_convolution.wgsl",
+            )),
         });
         let layout = Self::create_adaptive_convolution_layout(device);
         let create = |entry_point| {
@@ -68,7 +74,7 @@ impl WgpuRunner {
                 entry_point,
                 plain_circle,
                 use_fused_capped_circle,
-                (high && !plain_circle).then_some(lens),
+                (!plain_circle).then_some(lens),
                 lens.eclipsed,
             )
         };
@@ -172,7 +178,10 @@ impl WgpuRunner {
     ) -> wgpu::ComputePipeline {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Native adaptive streaming convolution"),
-            source: wgpu::ShaderSource::Wgsl(crate::kernel::ADAPTIVE_CONVOLUTION_WGSL.into()),
+            source: wgpu::ShaderSource::Wgsl(crate::kernel::wgsl(
+                crate::kernel::ADAPTIVE_CONVOLUTION_WGSL,
+                "adaptive_convolution.wgsl",
+            )),
         });
         let entries: Vec<_> = (0..18)
             .chain([NEAR_MAP_BINDING])
@@ -232,7 +241,10 @@ impl WgpuRunner {
     pub(super) fn create_adaptive_stream_compact(device: &wgpu::Device) -> wgpu::ComputePipeline {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Adaptive streamed output compaction"),
-            source: wgpu::ShaderSource::Wgsl(crate::kernel::ADAPTIVE_CONVOLUTION_WGSL.into()),
+            source: wgpu::ShaderSource::Wgsl(crate::kernel::wgsl(
+                crate::kernel::ADAPTIVE_CONVOLUTION_WGSL,
+                "adaptive_convolution.wgsl",
+            )),
         });
         device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("Adaptive streamed output compaction"),
@@ -258,7 +270,10 @@ impl WgpuRunner {
     pub(super) fn create_adaptive_integral_tree(device: &wgpu::Device) -> wgpu::ComputePipeline {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Native adaptive integral tree"),
-            source: wgpu::ShaderSource::Wgsl(crate::kernel::ADAPTIVE_INTEGRAL_TREE_WGSL.into()),
+            source: wgpu::ShaderSource::Wgsl(crate::kernel::wgsl(
+                crate::kernel::ADAPTIVE_INTEGRAL_TREE_WGSL,
+                "adaptive_integral_tree.wgsl",
+            )),
         });
         device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("Adaptive integral tree level"),
@@ -274,7 +289,10 @@ impl WgpuRunner {
     fn create_native_layer_pipeline(device: &wgpu::Device, entry: &str) -> wgpu::ComputePipeline {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Native adaptive layer pyramid"),
-            source: wgpu::ShaderSource::Wgsl(crate::kernel::ADAPTIVE_PYRAMID_WGSL.into()),
+            source: wgpu::ShaderSource::Wgsl(crate::kernel::wgsl(
+                crate::kernel::ADAPTIVE_PYRAMID_WGSL,
+                "adaptive_pyramid.wgsl",
+            )),
         });
         device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some(entry),
@@ -296,7 +314,10 @@ impl WgpuRunner {
     ) {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Native adaptive layer preparation"),
-            source: wgpu::ShaderSource::Wgsl(crate::kernel::ADAPTIVE_PREPARE_WGSL.into()),
+            source: wgpu::ShaderSource::Wgsl(crate::kernel::wgsl(
+                crate::kernel::ADAPTIVE_PREPARE_WGSL,
+                "adaptive_prepare.wgsl",
+            )),
         });
         let make = |label, entry_point| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -319,7 +340,10 @@ impl WgpuRunner {
     pub(super) fn create_adaptive_classifier(device: &wgpu::Device) -> wgpu::ComputePipeline {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Native adaptive tile classifier"),
-            source: wgpu::ShaderSource::Wgsl(crate::kernel::ADAPTIVE_CLASSIFIER_WGSL.into()),
+            source: wgpu::ShaderSource::Wgsl(crate::kernel::wgsl(
+                crate::kernel::ADAPTIVE_CLASSIFIER_WGSL,
+                "adaptive_classifier.wgsl",
+            )),
         });
         device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("Adaptive tile feature classifier"),
@@ -335,7 +359,10 @@ impl WgpuRunner {
     pub(super) fn create_adaptive_propagation(device: &wgpu::Device) -> wgpu::ComputePipeline {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Native adaptive tile classifier"),
-            source: wgpu::ShaderSource::Wgsl(crate::kernel::ADAPTIVE_CLASSIFIER_WGSL.into()),
+            source: wgpu::ShaderSource::Wgsl(crate::kernel::wgsl(
+                crate::kernel::ADAPTIVE_CLASSIFIER_WGSL,
+                "adaptive_classifier.wgsl",
+            )),
         });
         device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("Adaptive blur reach propagation"),

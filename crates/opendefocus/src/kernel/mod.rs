@@ -33,6 +33,30 @@ pub const ADAPTIVE_INTEGRAL_TREE_WGSL: &str = include_str!("shaders/adaptive_int
 /// WGSL source of the focal and bokeh preview kernel, embedded at compile time.
 pub const ADAPTIVE_PREVIEW_WGSL: &str = include_str!("shaders/adaptive_preview.wgsl");
 
+/// Returns the WGSL that a pipeline compiles: `embedded`, the source of `file` in `src/kernel/shaders`. With the
+/// development-only `dev-shaders` feature the file is read from the source tree at run time instead, so a shader edit
+/// needs no rebuild; a file that cannot be read falls back to `embedded`.
+#[cfg_attr(
+    not(feature = "dev-shaders"),
+    allow(
+        unused_variables,
+        reason = "the file is only read with the dev-shaders feature"
+    )
+)]
+pub(crate) fn wgsl(embedded: &'static str, file: &str) -> std::borrow::Cow<'static, str> {
+    #[cfg(feature = "dev-shaders")]
+    {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src/kernel/shaders")
+            .join(file);
+        // An unreadable file keeps the embedded source, which the build validated.
+        if let Ok(source) = std::fs::read_to_string(path) {
+            return source.into();
+        }
+    }
+    embedded.into()
+}
+
 /// Pack a prepared layer and its optional per-pixel foreground-edge distance.
 #[allow(
     clippy::inline_always,
