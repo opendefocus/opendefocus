@@ -8,7 +8,7 @@ use super::{
 use crate::{
     datamodel::{IVector4, render::RenderSpecs, settings_to_convolve_settings},
     error::{Error, Result},
-    runners::{GATHER_OUTPUT_CHANNELS, adaptive::CocPolarity},
+    runners::GATHER_OUTPUT_CHANNELS,
 };
 use ndarray::{Array3, ArrayViewMut3, s};
 
@@ -88,18 +88,9 @@ async fn render_block(
         .slice(s![rows.clone(), columns.clone(), ..])
         .to_owned();
     let block_coc = source.coc.slice(s![rows, columns]).to_owned();
-    let features = context
+    let (features, prepared, layers) = context
         .runner
-        .classify_tiles(&block_rgba, &block_coc, [block.x, block.y], plan.max_radius)
-        .await?;
-    let (prepared, layers) = context
-        .runner
-        .prepare_resident_layers(
-            &block_rgba,
-            &block_coc,
-            plan.max_radius,
-            CocPolarity::PositiveForeground,
-        )
+        .classify_and_prepare(&block_rgba, &block_coc, [block.x, block.y], plan.max_radius)
         .await?;
     let (block_width, block_height) = region_size(block)?;
     // The block's absolute bounds are the gather origin, while the lens centre stays at its screen-space position.
