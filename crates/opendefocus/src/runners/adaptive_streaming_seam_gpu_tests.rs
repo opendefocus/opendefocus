@@ -159,6 +159,7 @@ async fn stream_repaired_roi(
                 })
                 .expect("source cores cover all prepared frame pixels")
         },
+        |_, _| true,
         &mut streamed,
     );
     streamed

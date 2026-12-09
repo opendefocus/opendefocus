@@ -128,10 +128,13 @@ fn subpixel_focus_resolve_removes_a_line_without_softening_focused_objects() {
     }
 }
 
-#[test]
-/// Verifies a repair across a chunk seam matches the same region taken from an expanded ROI.
-fn subpixel_focus_repair_matches_an_expanded_roi_across_a_chunk_seam() {
-    let (width, height) = (32usize, 9usize);
+/// Size `(width, height)` of the focus seam frame of [`seam_layers`].
+const SEAM: (usize, usize) = (32, 9);
+
+/// Returns layers of a [`SEAM`] frame that is far left of x=16 and near from it, with focus crossings at x=16 and
+/// x=24, and an output over them whose red channel ramps with a bright column at x=16.
+fn seam_layers() -> (PreparedLayers, Array3<f32>) {
+    let (width, height) = SEAM;
     let pixels = (0..height)
         .flat_map(|_| {
             (0..width).map(|x| {
@@ -171,20 +174,27 @@ fn subpixel_focus_repair_matches_an_expanded_roi_across_a_chunk_seam() {
             _ => 1.0,
         })
     };
-    let mut full = make_output();
+    (prepared, make_output())
+}
+
+#[test]
+/// Verifies a repair across a chunk seam matches the same region taken from an expanded ROI.
+fn subpixel_focus_repair_matches_an_expanded_roi_across_a_chunk_seam() {
+    let (width, height) = SEAM;
+    let (prepared, output) = seam_layers();
+    let mut full = output.clone();
     prepared.resolve_subpixel_focus(&mut full);
 
     // Model a rendered ROI whose requested core straddles x=16. Its
     // output includes the seven-pixel repair context around the core.
     let origin = [8usize, 0usize];
-    let mut roi = make_output()
-        .slice(ndarray::s![.., origin[0].., ..])
-        .to_owned();
+    let mut roi = output.slice(ndarray::s![.., origin[0].., ..]).to_owned();
     resolve_subpixel_focus_with(
         width,
         height,
         origin,
         |x, y| prepared.pixels[y * width + x],
+        |_, _| true,
         &mut roi,
     );
     for y in 0..height {
@@ -197,6 +207,21 @@ fn subpixel_focus_repair_matches_an_expanded_roi_across_a_chunk_seam() {
     for y in 0..height {
         assert_eq!(roi[[y, 24 - origin[0], 0]], 6.0);
     }
+}
+
+#[test]
+/// A crossing whose repair would read a pixel the gather left unwritten stays as it is.
+fn subpixel_focus_repair_skips_crossings_that_read_unwritten_pixels() {
+    let (prepared, output) = seam_layers();
+    let mut repaired = output.clone();
+    prepared.resolve_written_subpixel_focus(&mut repaired, |x, _| x != 20);
+    for ((_, x, channel), value) in repaired.indexed_iter() {
+        if x < 20 {
+            assert_eq!(*value, output[[0, x, channel]], "x {x}");
+        }
+    }
+    prepared.resolve_subpixel_focus(&mut repaired);
+    assert_ne!(repaired, output);
 }
 
 #[test]
