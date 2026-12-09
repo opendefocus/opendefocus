@@ -14,7 +14,7 @@ runs:
         mkdir -p "$dir"
         # Pinned: patch releases such as 1.4.363.1 have no runtime components, so "latest" can return 404.
         curl -fsSL -o "$dir/runtime.zip" https://sdk.lunarg.com/sdk/download/1.4.363.0/windows/vulkan-runtime-components.zip
-        unzip -q "$dir/runtime.zip" -d "$dir"
+        7z x -y -o"$dir" "$dir/runtime.zip" > /dev/null
         loader=$(find "$dir" -path '*/x64/vulkan-1.dll' -type f -print -quit)
         test -n "$loader"
         cygpath -w "$(dirname "$loader")" >> "$GITHUB_PATH"
