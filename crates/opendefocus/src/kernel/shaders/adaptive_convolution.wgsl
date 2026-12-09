@@ -567,6 +567,14 @@ fn footprint_extent() -> vec2<f32> {
     return aperture_extent() / pixel_aspect_scale();
 }
 
+// Aperture weight at `uv` of mip `level` and `lod`. A monochrome aperture gives every channel its alpha, so that the
+// compiler weighs the channels once: read per channel, the walks of a generated aperture cost 7 % more.
+fn aperture_texel(uv: vec2<f32>, level: u32, lod: f32) -> vec4<f32> {
+    let texel = textureSampleLevel(aperture, linear_sampler, uv, level, lod);
+    if (lens_flags() & GLOBAL_MONOCHROME_APERTURE) != 0u { return vec4<f32>(texel.w); }
+    return texel;
+}
+
 fn aperture_sample(radius: f32, distance: vec2<f32>, footprint: f32) -> vec4<f32> {
     if PLAIN_CIRCLE || (lens_flags() & GLOBAL_SIMPLE_DISC) != 0u {
         var sample_distance = distance * pixel_aspect_scale();
@@ -593,7 +601,7 @@ fn aperture_sample(radius: f32, distance: vec2<f32>, footprint: f32) -> vec4<f32
     if dot(normalized, normalized) >= 1.0 { return vec4<f32>(0.0); }
     let max_scale = max(diameter.x / (resolution.x * scale.x), diameter.y / (resolution.y * scale.y));
     let lod = max(log2(1.0 / max_scale), 0.0);
-    return textureSampleLevel(aperture, linear_sampler, uv, 0, lod);
+    return aperture_texel(uv, 0, lod);
 }
 
 fn aperture_weight(position: vec2<u32>, distance: vec2<f32>, coc: f32, search_radius: f32) -> vec4<f32> {
@@ -1790,12 +1798,12 @@ fn image_groups(tile: vec2<u32>, near_tree: bool, potential: bool) -> ImageGroup
 // size of a pixel in aperture texels.
 fn image_square_weight(uv: vec2<f32>, side: u32, texels: f32) -> vec4<f32> {
     let lod = log2(texels);
-    if side == 1u { return textureSampleLevel(aperture, linear_sampler, uv, 0, max(lod, 0.0)); }
+    if side == 1u { return aperture_texel(uv, 0, max(lod, 0.0)); }
     let level = firstTrailingBit(side);
     if texels >= 1.0 {
         // Between two mips the averaged area grows with the square of the
         // scale, the mip blend linearly.
-        return textureSampleLevel(aperture, linear_sampler, uv, level, floor(lod) + (exp2(2.0 * fract(lod)) - 1.0) / 3.0);
+        return aperture_texel(uv, level, floor(lod) + (exp2(2.0 * fract(lod)) - 1.0) / 3.0);
     }
     // The aperture is magnified: blend the two squares around this one so that
     // the spread of the averaged positions is kept.
@@ -1803,8 +1811,8 @@ fn image_square_weight(uv: vec2<f32>, side: u32, texels: f32) -> vec4<f32> {
     let lower = u32(floor(0.5 * log2(spread)));
     let base = exp2(2.0 * f32(lower));
     return mix(
-        textureSampleLevel(aperture, linear_sampler, uv, lower, 0.0),
-        textureSampleLevel(aperture, linear_sampler, uv, min(lower + 1u, GROUP_LEVELS), 0.0),
+        aperture_texel(uv, lower, 0.0),
+        aperture_texel(uv, min(lower + 1u, GROUP_LEVELS), 0.0),
         (spread - base) / (3.0 * base),
     );
 }
