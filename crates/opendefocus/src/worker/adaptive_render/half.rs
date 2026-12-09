@@ -7,11 +7,13 @@ use super::{
 use crate::datamodel::{
     IVector4, Settings, UVector2, Vector2,
     render::{Quality, RenderSpecs},
+    settings_to_convolve_settings,
 };
 use crate::{
     error::Result,
     runners::{GATHER_OUTPUT_CHANNELS, WgpuRunner},
 };
+use glam::UVec2;
 use ndarray::{Array2, Array3, ArrayViewMut2, ArrayViewMut3, Axis, s};
 
 /// Smallest side in pixels of the frame buffer that is worth rendering at half size. The frame, not the requested region, decides so that every stripe or tile of one image takes the same path.
@@ -401,7 +403,7 @@ pub(super) async fn render_half(
     let half_settings = half_settings(settings);
     let mut half_render = Array3::zeros((half_dim.0, half_dim.1, GATHER_OUTPUT_CHANNELS));
     let mut gather_rgba = half_rgba.clone();
-    let highlights = if scatter::plain_disc(&half_settings) {
+    let highlights = if scatter::scatters(&half_settings) {
         scatter::extract(
             &mut gather_rgba,
             &half_coc,
@@ -446,6 +448,16 @@ pub(super) async fn render_half(
         i64::from(2 * half_full.y - frame.full.y),
         i64::from(2 * half_full.x - frame.full.x),
     ];
+    // The aperture resolution only moves an inverted foreground shape by a fraction of a pixel; see `Lens::weights`.
+    let lens = scatter::Lens::new(settings_to_convolve_settings(
+        settings,
+        &RenderSpecs {
+            full_region: frame.full,
+            render_region: frame.requested,
+        },
+        UVec2::ZERO,
+        0,
+    ));
     scatter::splat(
         target,
         &transmittance.view(),
@@ -455,6 +467,7 @@ pub(super) async fn render_half(
             unit: 2.0,
             eclipsed: settings.non_uniform.eclipsed_bokeh,
             scale: scatter::pixel_aspect_scale(settings.defocus.circle_of_confusion.pixel_aspect),
+            lens: lens.as_ref(),
         },
         &scatter::at_full_size(highlights, source, offset, validated_max_radius(settings)?),
     );

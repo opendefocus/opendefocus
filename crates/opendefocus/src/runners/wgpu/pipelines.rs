@@ -50,7 +50,7 @@ impl WgpuRunner {
 
     /// Creates the pipelines of one gather variant: the sampled gather, or the exact Accurate gather with its far
     /// occlusion pass. The fused specialization applies only to the plain-circle case.
-    /// The lens flags become constants of the other exact pipelines; see [`LensSpecialization`].
+    /// The lens flags become constants of the sampled and the other exact pipelines; see [`LensSpecialization`].
     pub(super) fn create_gather_pipelines(
         device: &wgpu::Device,
         high: bool,
@@ -74,7 +74,7 @@ impl WgpuRunner {
                 entry_point,
                 plain_circle,
                 use_fused_capped_circle,
-                (high && !plain_circle).then_some(lens),
+                (!plain_circle).then_some(lens),
                 lens.eclipsed,
             )
         };

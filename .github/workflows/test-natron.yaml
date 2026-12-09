@@ -6,11 +6,14 @@ name: Test Natron
 # runner has no GPU, so both renders use the software Vulkan adapter; the macOS runner gives
 # both renders its Metal adapter and the Windows runner uses the WARP software adapter.
 
+# Pull requests run it only when the plugin side changes: the plugin and the CLI share the renderer, so a
+# renderer-only change cannot make them disagree. Pushes to main also run it for renderer changes.
 on:
   pull_request:
     paths:
       - 'crates/opendefocus-ofx/**'
-      - 'crates/opendefocus/**'
+      - 'crates/opendefocus/src/datamodel/**'
+      - 'crates/opendefocus-cli/**'
       - 'test/natron/**'
       - 'test/images/scenes/occlusion/**'
       - 'xtask/src/natron.rs'
@@ -19,6 +22,15 @@ on:
       - 'packaging/**'
       - '.github/actions/**'
       - 'xtask/src/release.rs'
+      - '.github/workflows/test-natron.yaml'
+  push:
+    branches: [main]
+    paths:
+      - 'crates/opendefocus-ofx/**'
+      - 'crates/opendefocus/**'
+      - 'crates/opendefocus-cli/**'
+      - 'test/natron/**'
+      - 'packaging/**'
       - '.github/workflows/test-natron.yaml'
   workflow_dispatch:
 
@@ -142,7 +154,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/natron"
           curl -fsSL -o "$RUNNER_TEMP/natron.zip" "$NATRON_URL"
-          unzip -q "$RUNNER_TEMP/natron.zip" -d "$RUNNER_TEMP/natron"
+          7z x -y -o"$RUNNER_TEMP/natron" "$RUNNER_TEMP/natron.zip" > /dev/null
           renderer=$(find "$RUNNER_TEMP/natron" -name NatronRenderer.exe -type f -print -quit)
           test -n "$renderer"
           echo "NATRON_RENDERER=$renderer" >> "$GITHUB_ENV"
