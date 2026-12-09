@@ -3227,9 +3227,17 @@ fn exact_pixel(position: vec2<u32>) -> vec4<f32> {
     );
 }
 
+// Bits 26 to 29 of a tile class mark the 8 px quadrants of the tile (row-major) that the gather leaves unwritten.
+// Fast sets them to gather only its hard regions exactly; see `SKIPPED_QUADRANTS_SHIFT` in the runner.
+const SKIPPED_QUADRANTS_SHIFT: u32 = 26u;
+
 // Keep the complete source hierarchy but gather only the requested output.
 // An empty region preserves the full-frame low-level diagnostic convention.
 fn output_requested(position: vec2<u32>) -> bool {
+    let cell = (position + settings.tile_origin) / 8u;
+    let tile = cell / 2u;
+    let quadrant = (cell.y % 2u) * 2u + cell.x % 2u;
+    if (tile_classes[tile.y * settings.frame.z + tile.x] & (1u << (SKIPPED_QUADRANTS_SHIFT + quadrant))) != 0u { return false; }
     if any(lens.process_region.zw <= lens.process_region.xy) { return true; }
     let absolute = lens.full_region.xy + vec2<i32>(position);
     return all(absolute >= lens.process_region.xy) && all(absolute < lens.process_region.zw);

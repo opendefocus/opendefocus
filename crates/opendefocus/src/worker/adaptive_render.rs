@@ -14,6 +14,8 @@ mod blocks;
 #[cfg(test)]
 /// Hardware test of highlight energy in Fast's Depth mode.
 mod depth_energy_tests;
+/// Exact full-resolution gather of the regions that Fast's half-size render gets wrong.
+mod exact_regions;
 /// Half-resolution path of the Fast quality.
 mod half;
 /// Preparation of the CoC, aperture and RGBA inputs.
@@ -68,6 +70,8 @@ struct RenderContext<'a> {
     aperture: Option<&'a MipmapBuffer>,
     /// Aperture resolution passed to the lens settings.
     filter_resolution: UVec2,
+    /// 8 px cells of the frame, from its full-region origin, that the gather writes; `None` writes every pixel.
+    gather_cells: Option<&'a Array2<bool>>,
 }
 
 /// Full-frame source data an executor renders from.
@@ -128,7 +132,7 @@ async fn render_with_block_limit(
     }
     let source = SourceFrame { rgba, coc };
     if half::applies(settings, &frame, &source.coc) {
-        return half::render_half(
+        return exact_regions::render_fast(
             runner,
             settings,
             frame,
@@ -178,6 +182,7 @@ async fn render_planned(
         plan: &plan,
         aperture: aperture.as_deref(),
         filter_resolution: aperture_resolution(aperture.as_deref(), settings),
+        gather_cells: None,
     };
     match plan.strategy {
         Strategy::Streamed => render_streamed(&context, image, source).await,

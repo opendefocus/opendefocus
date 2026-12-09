@@ -2,7 +2,8 @@
 use super::{
     FOCUS_REPAIR_HALO, RenderContext, SourceFrame,
     blocks::{AdaptiveBlockPlan, align_down},
-    inputs::gpu_pixel_count,
+    exact_regions::skipped_quadrants,
+    inputs::{bound_coc, gpu_pixel_count},
     region::{copy_region, grow_clamped, origin, region_size, window},
 };
 use crate::{
@@ -14,7 +15,7 @@ use ndarray::{Array3, ArrayViewMut3, s};
 
 /// Returns the `(start, end)` spans along one axis that cover `start..end` in steps of `size`.
 /// Spans are aligned to multiples of `size`, so the first span may begin before `start`.
-fn core_spans(start: i32, end: i32, size: i32) -> Vec<(i32, i32)> {
+pub(super) fn core_spans(start: i32, end: i32, size: i32) -> Vec<(i32, i32)> {
     let mut spans = Vec::new();
     let mut span_start = align_down(start, size);
     while span_start < end {
@@ -71,11 +72,12 @@ pub(super) async fn render_blocks(
 }
 
 /// Renders `block`, a core plus its halo, and returns the result for the whole block: RGBA and the front-layer
-/// transmittance (see [`GATHER_OUTPUT_CHANNELS`]). `render_region` is the part of the block that is kept.
+/// transmittance (see [`GATHER_OUTPUT_CHANNELS`]). `render_region` is the part of the block that is kept. With
+/// [`RenderContext::gather_cells`], pixels outside those cells stay zero.
 ///
 /// # Errors
 /// Returns an error when classification, preparation or the gather fails, or the gather returns an unexpected size.
-async fn render_block(
+pub(super) async fn render_block(
     context: &RenderContext<'_>,
     source: &SourceFrame,
     block: &IVector4,
@@ -87,12 +89,18 @@ async fn render_block(
         .rgba
         .slice(s![rows.clone(), columns.clone(), ..])
         .to_owned();
-    let block_coc = source.coc.slice(s![rows, columns]).to_owned();
+    let block_coc = bound_coc(
+        source.coc.slice(s![rows, columns]).to_owned(),
+        plan.max_radius,
+    );
     let (features, prepared, layers) = context
         .runner
         .classify_and_prepare(&block_rgba, &block_coc, [block.x, block.y], plan.max_radius)
         .await?;
     let (block_width, block_height) = region_size(block)?;
+    let skipped = context
+        .gather_cells
+        .map(|cells| skipped_quadrants(cells, &plan.frame.full, block));
     // The block's absolute bounds are the gather origin, while the lens centre stays at its screen-space position.
     let block_specs = RenderSpecs {
         full_region: *block,
@@ -117,6 +125,7 @@ async fn render_block(
             &lens,
             context.aperture,
             Some(&layers),
+            skipped.as_deref(),
         )
         .await?;
     if output.dim() != (block_height, block_width, GATHER_OUTPUT_CHANNELS) {

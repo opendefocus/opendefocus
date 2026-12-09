@@ -28,6 +28,10 @@ pub(crate) use subpixel::resolve_subpixel_focus_with;
 
 use super::wgpu::TileFeatures;
 
+/// First bit of the four tile-class bits that mark the 8 px quadrants of a tile (row-major) the gather leaves
+/// unwritten; `SKIPPED_QUADRANTS_SHIFT` in the gather shader.
+pub(crate) const SKIPPED_QUADRANTS_SHIFT: u32 = 26;
+
 /// Pack the classifier's blur class and depth-discontinuity bit for the gather.
 /// The high bit is reserved so the kernel can select the edge-only sample tier.
 pub(crate) fn adaptive_gather_tile_class(feature: &TileFeatures) -> u32 {
