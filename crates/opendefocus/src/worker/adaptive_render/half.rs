@@ -160,19 +160,79 @@ struct Inputs<'a> {
     half_source: &'a Array3<f32>,
     /// Half-resolution render: RGBA and the front-layer transmittance in channel [`FRONT_TRANSMITTANCE`].
     half_render: &'a Array3<f32>,
+    /// [`blurriness`] of every half-resolution pixel.
+    half_blur: &'a Array2<f32>,
     /// Region of the full-size frame in global coordinates.
     full: IVector4,
     /// Region of the half-size frame in global coordinates.
     half_full: IVector4,
 }
 
-/// Bilinear sample of a half-size array.
-fn bilinear(array: &Array3<f32>, (ty, tx): (&Tap, &Tap), channel: usize) -> f32 {
-    let row = |y: usize| {
-        array[[y, tx.first, channel]] * (1.0 - tx.weight)
-            + array[[y, tx.second, channel]] * tx.weight
-    };
-    row(ty.first) * (1.0 - ty.weight) + row(ty.second) * ty.weight
+/// Weight a half-size tap keeps when its blur differs completely from the pixel's, so that a pixel whose taps all
+/// differ falls back to plain bilinear weights.
+const BLUR_MISMATCH_WEIGHT: f32 = 1.0e-3;
+
+/// The four half-size neighbours of a full-size pixel and their normalised weights.
+struct Weights {
+    /// Row and column of each neighbour.
+    taps: [(usize, usize); 4],
+    /// Weight of each neighbour; the weights sum to one.
+    weights: [f32; 4],
+}
+
+/// Returns the bilinear weights of the four half-size neighbours, each scaled down by how much its blur
+/// (see [`blurriness`]) differs from the pixel's `blur`. A sharp point or edge then does not spread into the blurred
+/// pixels around it, and a focused pixel does not take colour from a blurred neighbour, which bilinear upsampling of
+/// the half-size render would do.
+fn joint_weights(half_blur: &Array2<f32>, (ty, tx): (&Tap, &Tap), blur: f32) -> Weights {
+    let taps = [
+        (ty.first, tx.first),
+        (ty.first, tx.second),
+        (ty.second, tx.first),
+        (ty.second, tx.second),
+    ];
+    let bilinear = [
+        (1.0 - ty.weight) * (1.0 - tx.weight),
+        (1.0 - ty.weight) * tx.weight,
+        ty.weight * (1.0 - tx.weight),
+        ty.weight * tx.weight,
+    ];
+    let blurs = taps.map(|tap| half_blur[tap]);
+    // Most pixels lie inside one surface, where the joint weights are the bilinear ones.
+    if blurs.iter().all(|&tap| (tap - blur).abs() < f32::EPSILON) {
+        return Weights {
+            taps,
+            weights: bilinear,
+        };
+    }
+    let mut weights = [0.0; 4];
+    for ((weight, bilinear), tap) in weights.iter_mut().zip(bilinear).zip(blurs) {
+        *weight = bilinear * (1.0 - (tap - blur).abs()).max(BLUR_MISMATCH_WEIGHT);
+    }
+    let sum: f32 = weights.iter().sum();
+    if sum > 0.0 {
+        for weight in &mut weights {
+            *weight /= sum;
+        }
+    } else {
+        weights = bilinear;
+    }
+    Weights { taps, weights }
+}
+
+/// Returns how blurred a pixel with CoC `coc` (in full-size pixels) is, from zero in focus to one when blurred.
+fn blurriness(coc: f32) -> f32 {
+    smoothstep(FOCUS_BELOW, BLUR_ABOVE, coc.abs())
+}
+
+/// Weighted sample of `channel` of a half-size array.
+fn sample(array: &Array3<f32>, weights: &Weights, channel: usize) -> f32 {
+    weights
+        .taps
+        .iter()
+        .zip(weights.weights)
+        .map(|(&(y, x), weight)| array[[y, x, channel]] * weight)
+        .sum()
 }
 
 /// Blends the upsampled half-size render with the full-resolution source for one pixel by adding the source detail
@@ -189,22 +249,23 @@ fn blend_pixel(inputs: &Inputs<'_>, (gx, gy): (i32, i32), out: &mut [f32]) {
         &tap(gx, inputs.half_full.x, half_width),
     );
     let (y, x) = ((gy - inputs.full.y) as usize, (gx - inputs.full.x) as usize);
-    let by_focus = smoothstep(FOCUS_BELOW, BLUR_ABOVE, inputs.source.coc[[y, x]].abs());
+    let by_focus = blurriness(inputs.source.coc[[y, x]]);
+    let weights = joint_weights(inputs.half_blur, taps, by_focus);
     let mut render = [0.0; RGBA_CHANNELS];
     for (channel, value) in render.iter_mut().enumerate() {
-        *value = bilinear(inputs.half_render, taps, channel);
+        *value = sample(inputs.half_render, &weights, channel);
     }
     out[..RGBA_CHANNELS].copy_from_slice(&render);
     // Blurred pixels, most of a defocused frame, take the render without the detail terms.
     if by_focus >= 1.0 {
         return;
     }
-    let covered = 1.0 - bilinear(inputs.half_render, taps, FRONT_TRANSMITTANCE).clamp(0.0, 1.0);
+    let covered = 1.0 - sample(inputs.half_render, &weights, FRONT_TRANSMITTANCE).clamp(0.0, 1.0);
     let mut half_source = [0.0; RGBA_CHANNELS];
     let mut change = 0.0_f32;
     let mut brightness = 0.0_f32;
     for channel in 0..RGBA_CHANNELS {
-        half_source[channel] = bilinear(inputs.half_source, taps, channel);
+        half_source[channel] = sample(inputs.half_source, &weights, channel);
         change = change.max((render[channel] - half_source[channel]).abs());
         if channel < COLOR_CHANNELS {
             brightness = brightness.max(half_source[channel].abs());
@@ -321,6 +382,7 @@ pub(super) async fn render_half(
             source: &source,
             half_source: &half_rgba,
             half_render: &half_render,
+            half_blur: &half_coc.mapv(|coc| blurriness(2.0 * coc)),
             full: frame.full,
             half_full,
         },
@@ -424,6 +486,7 @@ mod tests {
                 source: &source,
                 half_source: &half_source,
                 half_render: &with_transmittance(&half_source, 1.0),
+                half_blur: &Array2::zeros((4, 4)),
                 full: region(0, 0, 8, 8),
                 half_full: region(0, 0, 4, 4),
             },
@@ -444,6 +507,7 @@ mod tests {
                 source: &source,
                 half_source: &half_source,
                 half_render: &with_transmittance(&Array3::from_elem((4, 4, 4), 0.75), 0.0),
+                half_blur: &Array2::ones((4, 4)),
                 full: region(0, 0, 8, 8),
                 half_full: region(0, 0, 4, 4),
             },
@@ -466,12 +530,49 @@ mod tests {
                 source: &source,
                 half_source: &half_source,
                 half_render: &with_transmittance(&half_source, 0.0),
+                half_blur: &Array2::zeros((4, 4)),
                 full: region(0, 0, 8, 8),
                 half_full: region(0, 0, 4, 4),
             },
             &region(0, 0, 8, 8),
         );
         assert!(blended.iter().all(|value| (value - 0.4).abs() < 1e-6));
+    }
+
+    #[test]
+    /// A sharp half-size pixel does not spread into the blurred pixels next to it, and a focused pixel does not take
+    /// colour from its blurred neighbours.
+    fn upsampling_keeps_sharp_and_blurred_pixels_apart() {
+        let mut half_render = with_transmittance(&Array3::from_elem((4, 4, 4), 0.1), 1.0);
+        let mut half_blur = Array2::ones((4, 4));
+        half_render[[1, 1, 0]] = 5.0;
+        half_blur[[1, 1]] = 0.0;
+        let mut source = flat_source(8, 8, 0.1, 10.0);
+        source.rgba[[2, 2, 0]] = 5.0;
+        source.coc[[2, 2]] = 0.0;
+        let blended = composite(
+            &Inputs {
+                source: &source,
+                half_source: &half_render.slice(s![.., .., ..4]).to_owned(),
+                half_render: &half_render,
+                half_blur: &half_blur,
+                full: region(0, 0, 8, 8),
+                half_full: region(0, 0, 4, 4),
+            },
+            &region(0, 0, 8, 8),
+        );
+        assert!(
+            (blended[[2, 2, 0]] - 5.0).abs() < 0.01,
+            "{}",
+            blended[[2, 2, 0]]
+        );
+        for (y, x) in [(1, 2), (2, 1), (3, 3), (4, 2)] {
+            assert!(
+                blended[[y, x, 0]] < 0.11,
+                "({x},{y}) {}",
+                blended[[y, x, 0]]
+            );
+        }
     }
 
     /// Renders `source` with 2D defocus of `size` pixels at `quality`, in full or as the stripe `rows` of the frame.
