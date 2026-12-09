@@ -416,8 +416,11 @@ fn compose_layers(@builtin(global_invocation_id) gid: vec3<u32>) {
     let ramp_coc = -min(coc[pixel], max(distance_to_silhouette - 1.0, 0.0));
     var ramp_plate = vec4<f32>(0.0);
     if (ramp > 0.0) { ramp_plate = ramp_color(vec2<i32>(gid.xy), -ramp_coc); }
+    // The continuation fades out towards its reach rather than ending: seen through a thin, blurred near layer,
+    // its end drew a hard line (a step of 0.5 in alpha on the alpha_edges fixture).
+    let reach_fade = 1.0 - smoothstep(BLEND_FADE_START * continuation_reach, continuation_reach, sqrt(dx * dx + dy * dy));
     for (var c = 0u; c < 4u; c += 1u) {
-        prepared[output_i + 4u + c] = mix(blend.color[c], ramp_plate[c], ramp);
+        prepared[output_i + 4u + c] = mix(blend.color[c] * reach_fade, ramp_plate[c], ramp);
     }
     prepared[output_i + 9u] = mix(blend.coc, ramp_coc, ramp);
     prepared[edge_i] = distance_to_silhouette;
