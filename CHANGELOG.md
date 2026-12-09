@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.5](https://github.com/opendefocus/opendefocus/compare/v0.3.4...v0.3.5) - 2026-12-09
+
+### Fixed
+
+- *(opendefocus)* keep the energy of transparent near pixels in Fast's gather ([#231](https://github.com/opendefocus/opendefocus/pull/231))
+- *(opendefocus)* keep Fast's silhouette blocks out of focus ([#227](https://github.com/opendefocus/opendefocus/pull/227))
+- *(opendefocus)* keep the far probe of a focused surface on its own pixel ([#225](https://github.com/opendefocus/opendefocus/pull/225))
+- *(opendefocus)* sample the whole border pixel in Fast's gather ([#223](https://github.com/opendefocus/opendefocus/pull/223))
+- *(opendefocus)* dim Fast highlights behind a blurred foreground instead of cutting them ([#212](https://github.com/opendefocus/opendefocus/pull/212))
+- *(opendefocus)* blend the background continuation behind thin foregrounds ([#209](https://github.com/opendefocus/opendefocus/pull/209))
+
+### Other
+
+- *(opendefocus)* classify and prepare a frame in one submission ([#229](https://github.com/opendefocus/opendefocus/pull/229))
+- *(opendefocus)* fade Fast's restored detail like a disc ([#219](https://github.com/opendefocus/opendefocus/pull/219))
+- *(opendefocus)* upsample Fast by blur similarity ([#216](https://github.com/opendefocus/opendefocus/pull/216))
+- *(opendefocus)* keep small bright points intact in Fast ([#214](https://github.com/opendefocus/opendefocus/pull/214))
+- *(opendefocus)* extract Fast highlights in parallel ([#211](https://github.com/opendefocus/opendefocus/pull/211))
+- *(opendefocus)* cheaper input conversion per frame ([#204](https://github.com/opendefocus/opendefocus/pull/204))
+- *(opendefocus)* keep the aperture texture and bounds on the GPU between frames ([#202](https://github.com/opendefocus/opendefocus/pull/202))
+- *(opendefocus)* reuse the aperture between frames ([#197](https://github.com/opendefocus/opendefocus/pull/197))
+- *(opendefocus)* keep the prepared layers on the GPU for the gather ([#199](https://github.com/opendefocus/opendefocus/pull/199))
+
 ## [0.3.4](https://github.com/opendefocus/opendefocus/compare/v0.3.3...v0.3.4) - 2026-12-07
 
 ### Fixed
