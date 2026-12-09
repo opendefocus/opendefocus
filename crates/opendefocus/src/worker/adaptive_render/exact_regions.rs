@@ -74,24 +74,28 @@ fn tile_stats(coc: &Array2<f32>, max_radius: f32, (oy, ox): GridOffset) -> TileS
     let (height, width) = coc.dim();
     let (tiles_y, tiles_x) = ((height + oy).div_ceil(TILE), (width + ox).div_ceil(TILE));
     let at = |y: usize, x: usize| coc[(y, x)].clamp(-max_radius, max_radius);
-    let cells: Vec<[f32; 3]> = crate::parallel::map_bands(tiles_y, 1, |rows| {
-        let mut out = vec![[f32::MAX, 0.0, 0.0]; rows.len() * tiles_x];
-        for y in (rows.start * TILE).saturating_sub(oy)..(rows.end * TILE - oy).min(height) {
-            for x in 0..width {
-                let value = at(y, x);
-                let cell = &mut out[((y + oy) / TILE - rows.start) * tiles_x + (x + ox) / TILE];
-                cell[0] = cell[0].min(value.abs());
-                cell[1] = cell[1].max(value.abs());
-                let neighbours = [(y, x + 1), (y + 1, x)].into_iter();
-                let steps = neighbours
-                    .filter(|&(ny, nx)| ny < height && nx < width)
-                    .map(|(ny, nx)| edge_step(value, at(ny, nx)));
-                cell[2] = steps.fold(cell[2], f32::max);
+    // Bands count pixels, in whole tile rows, so that the helper's minimum band size, which is in pixels, applies.
+    let row_pixels = TILE * width;
+    let cells: Vec<[f32; 3]> =
+        crate::parallel::map_bands(tiles_y * row_pixels, row_pixels, |band| {
+            let rows = band.start / row_pixels..band.end.div_ceil(row_pixels);
+            let mut out = vec![[f32::MAX, 0.0, 0.0]; rows.len() * tiles_x];
+            for y in (rows.start * TILE).saturating_sub(oy)..(rows.end * TILE - oy).min(height) {
+                for x in 0..width {
+                    let value = at(y, x);
+                    let cell = &mut out[((y + oy) / TILE - rows.start) * tiles_x + (x + ox) / TILE];
+                    cell[0] = cell[0].min(value.abs());
+                    cell[1] = cell[1].max(value.abs());
+                    let neighbours = [(y, x + 1), (y + 1, x)].into_iter();
+                    let steps = neighbours
+                        .filter(|&(ny, nx)| ny < height && nx < width)
+                        .map(|(ny, nx)| edge_step(value, at(ny, nx)));
+                    cell[2] = steps.fold(cell[2], f32::max);
+                }
             }
-        }
-        out
-    })
-    .concat();
+            out
+        })
+        .concat();
     let field = |index: usize| {
         Array2::from_shape_fn((tiles_y, tiles_x), |(y, x)| cells[y * tiles_x + x][index])
     };
