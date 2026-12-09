@@ -16,6 +16,56 @@ impl WgpuRunner {
         origin: [i32; 2],
         max_radius_px: f32,
     ) -> Result<Vec<TileFeatures>> {
+        let (height, width, channels) = rgba.dim();
+        if channels != 4 || coc.dim() != (height, width) || width == 0 || height == 0 {
+            return Err(Error::InvalidDimensions);
+        }
+        validate_adaptive_inputs(None, coc, max_radius_px)?;
+        let input_color = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Adaptive classifier color"),
+                contents: bytemuck::cast_slice(rgba.as_slice().ok_or(Error::NonContiguousArray)?),
+                usage: wgpu::BufferUsages::STORAGE,
+            });
+        let input_coc = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Adaptive classifier CoC"),
+                contents: bytemuck::cast_slice(coc.as_slice().ok_or(Error::NonContiguousArray)?),
+                usage: wgpu::BufferUsages::STORAGE,
+            });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Adaptive classifier encoder"),
+            });
+        let pending = self.encode_classification(
+            &mut encoder,
+            [&input_color, &input_coc],
+            (width, height),
+            origin,
+            max_radius_px,
+        )?;
+        self.queue.submit([encoder.finish()]);
+        self.wait_for_gpu()?;
+        pending.read().await
+    }
+
+    /// Records the classifier and blur-reach propagation passes into `encoder` and the copy of their tile features
+    /// for reading back. `inputs` are the GPU buffers of the RGBA and the CoC of a `size` (width, height) frame; see
+    /// [`Self::classify_tiles`] for the other arguments.
+    ///
+    /// # Errors
+    /// Returns `AdaptiveClassifierUnavailable` when the classifier pipelines were not created.
+    pub(crate) fn encode_classification(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        [input_color, input_coc]: [&wgpu::Buffer; 2],
+        (width, height): (usize, usize),
+        origin: [i32; 2],
+        max_radius_px: f32,
+    ) -> Result<PendingFeatures> {
         /// Tile edge length in pixels used by the classifier dispatch.
         const TILE: u32 = 16;
         let classifier = self
@@ -26,11 +76,6 @@ impl WgpuRunner {
             .adaptive_propagation
             .as_ref()
             .ok_or(Error::AdaptiveClassifierUnavailable)?;
-        let (height, width, channels) = rgba.dim();
-        if channels != 4 || coc.dim() != (height, width) || width == 0 || height == 0 {
-            return Err(Error::InvalidDimensions);
-        }
-        validate_adaptive_inputs(None, coc, max_radius_px)?;
         let tiles_x = (width as u32 + (origin[0].rem_euclid(TILE as i32) as u32))
             .div_ceil(TILE)
             .max(1);
@@ -47,20 +92,6 @@ impl WgpuRunner {
             max_search_tiles: (max_radius_px.max(0.0) / TILE as f32).ceil() as u32 + 1,
             padding: 0,
         };
-        let input_color = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Adaptive classifier color"),
-                contents: bytemuck::cast_slice(rgba.as_slice().ok_or(Error::NonContiguousArray)?),
-                usage: wgpu::BufferUsages::STORAGE,
-            });
-        let input_coc = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Adaptive classifier CoC"),
-                contents: bytemuck::cast_slice(coc.as_slice().ok_or(Error::NonContiguousArray)?),
-                usage: wgpu::BufferUsages::STORAGE,
-            });
         let params_buffer = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -127,11 +158,6 @@ impl WgpuRunner {
                 },
             ],
         });
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Adaptive classifier encoder"),
-            });
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("Adaptive classifier pass"),
@@ -155,13 +181,29 @@ impl WgpuRunner {
         encoder.map_buffer_on_submit(&staging, wgpu::MapMode::Read, .., |result| {
             crate::runners::wgpu::complete_readback(sender, result);
         });
-        self.queue.submit([encoder.finish()]);
-        self.wait_for_gpu()?;
-        receiver.await??;
-        let view = staging.slice(..).get_mapped_range()?;
+        Ok(PendingFeatures { staging, receiver })
+    }
+}
+
+/// Tile features that a recorded classification copies for reading back, available once its submission completes.
+pub(crate) struct PendingFeatures {
+    /// Mappable copy of the propagated tile features.
+    staging: wgpu::Buffer,
+    /// Completes when the copy is mapped.
+    receiver: futures_channel::oneshot::Receiver<std::result::Result<(), wgpu::BufferAsyncError>>,
+}
+
+impl PendingFeatures {
+    /// Waits for the mapping and returns the tile features. The submission that copies them must have been made.
+    ///
+    /// # Errors
+    /// Returns an error when the mapping fails.
+    pub(crate) async fn read(self) -> Result<Vec<TileFeatures>> {
+        self.receiver.await??;
+        let view = self.staging.slice(..).get_mapped_range()?;
         let features = bytemuck::cast_slice::<u8, TileFeatures>(&view).to_vec();
         drop(view);
-        staging.unmap();
+        self.staging.unmap();
         Ok(features)
     }
 }
