@@ -98,20 +98,22 @@ impl WgpuRunner {
             } else {
                 (&self.adaptive_convolution_circle, true, true, false)
             }
-        } else if use_integrals {
+        } else {
+            let cache = if use_integrals {
+                &self.adaptive_convolution_high
+            } else {
+                &self.adaptive_convolution_sampled
+            };
             // A poisoned lock still holds a valid cache: entries are inserted whole.
-            let mut specialized = self
-                .adaptive_convolution_high
+            let mut specialized = cache
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             return specialized
                 .entry(lens)
                 .or_insert_with(|| {
-                    Self::create_gather_pipelines(&self.device, true, false, false, lens)
+                    Self::create_gather_pipelines(&self.device, use_integrals, false, false, lens)
                 })
                 .clone();
-        } else {
-            (&self.adaptive_convolution_sampled, false, false, false)
         };
         cell[usize::from(lens.eclipsed)]
             .get_or_init(|| Self::create_gather_pipelines(&self.device, high, plain, fused, lens))
