@@ -1,11 +1,15 @@
-//! Keeps the last built aperture and its GPU resources on the runner, so frames whose aperture inputs did not change
-//! skip rebuilding and uploading it.
+//! Keeps the last built apertures and their GPU resources on the runner, so frames whose aperture inputs did not
+//! change skip rebuilding and uploading them.
 use super::WgpuRunner;
 use crate::error::Result;
 use crate::renders::{filter::ApertureKey, resize::MipmapBuffer};
 use std::sync::{Arc, PoisonError};
 
-/// The last built aperture, the inputs it was built from, and the GPU resources the gather made from it.
+/// Number of apertures kept. A Fast frame renders its half-size gather and its exact regions with apertures of two
+/// sizes; with one entry they evicted each other, and an image aperture was rebuilt twice per frame.
+pub(super) const CACHED_APERTURES: usize = 2;
+
+/// A built aperture, the inputs it was built from, and the GPU resources the gather made from it.
 #[derive(Debug)]
 pub(super) struct CachedAperture {
     /// Inputs the aperture was built from.
@@ -19,8 +23,8 @@ pub(super) struct CachedAperture {
 }
 
 impl WgpuRunner {
-    /// Returns the aperture built from `key`'s inputs: the cached one when the last aperture had the same inputs,
-    /// otherwise the result of `build`, which then replaces the cached one.
+    /// Returns the aperture built from `key`'s inputs: a cached one with the same inputs, otherwise the result of
+    /// `build`, which then replaces the least recently used of the [`CACHED_APERTURES`].
     ///
     /// # Errors
     /// Returns the error of `build`.
@@ -29,28 +33,33 @@ impl WgpuRunner {
         key: ApertureKey,
         build: impl FnOnce() -> Result<MipmapBuffer>,
     ) -> Result<Arc<MipmapBuffer>> {
-        // A panic while the lock was held cannot leave a half-written entry: it is replaced as a whole.
+        // A panic while the lock was held cannot leave a half-written entry: entries are inserted as a whole.
         let mut cached = self
             .aperture_cache
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if let Some(entry) = cached.as_ref()
-            && entry.key == key
-        {
-            return Ok(Arc::clone(&entry.aperture));
+        if let Some(index) = cached.iter().position(|entry| entry.key == key) {
+            let entry = cached.remove(index);
+            let aperture = Arc::clone(&entry.aperture);
+            cached.insert(0, entry);
+            return Ok(aperture);
         }
         let aperture = Arc::new(build()?);
-        *cached = Some(CachedAperture {
-            key,
-            aperture: Arc::clone(&aperture),
-            textures: [None, None],
-            bounds: None,
-        });
+        cached.insert(
+            0,
+            CachedAperture {
+                key,
+                aperture: Arc::clone(&aperture),
+                textures: [None, None],
+                bounds: None,
+            },
+        );
+        cached.truncate(CACHED_APERTURES);
         Ok(aperture)
     }
 
-    /// Returns the GPU resource of `aperture` that `slot` selects in the cache entry, created by `upload` when the
-    /// entry has none yet. An aperture that is not the cached one is uploaded every time.
+    /// Returns the GPU resource of `aperture` that `slot` selects in its cache entry, created by `upload` when the
+    /// entry has none yet. An aperture that is not cached is uploaded every time.
     ///
     /// # Errors
     /// Returns the error of `upload`.
@@ -64,10 +73,10 @@ impl WgpuRunner {
             .aperture_cache
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        // The entry holds its aperture alive, so no other aperture can share its address.
+        // Each entry holds its aperture alive, so no other aperture can share its address.
         let Some(entry) = cached
-            .as_mut()
-            .filter(|entry| std::ptr::eq(Arc::as_ptr(&entry.aperture), aperture))
+            .iter_mut()
+            .find(|entry| std::ptr::eq(Arc::as_ptr(&entry.aperture), aperture))
         else {
             return upload();
         };
@@ -115,5 +124,33 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(uploads.get(), 3);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an available hardware GPU"]
+    /// Two apertures used in turn, as a Fast frame's half-size gather and exact regions use them, are built once each.
+    async fn hardware_two_apertures_in_turn_are_built_once_each() {
+        let runner = WgpuRunner::new_adaptive().await.unwrap();
+        let builds = Cell::new(0);
+        let mip = || {
+            builds.set(builds.get() + 1);
+            MipmapBuffer::from_vec(vec![Array3::zeros((1, 1, 4))])
+        };
+        for _ in 0..3 {
+            for size in [16, 32] {
+                let key = ApertureKey::new(None, &Settings::default(), size, false);
+                runner.cached_aperture(key, mip).unwrap();
+            }
+        }
+        assert_eq!(builds.get(), 2);
+        let third = ApertureKey::new(None, &Settings::default(), 64, false);
+        runner.cached_aperture(third, mip).unwrap();
+        let first = ApertureKey::new(None, &Settings::default(), 16, false);
+        runner.cached_aperture(first, mip).unwrap();
+        assert_eq!(
+            builds.get(),
+            4,
+            "the least recently used aperture is evicted"
+        );
     }
 }
