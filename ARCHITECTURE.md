@@ -99,7 +99,11 @@ Focus reconstruction reads prepared pixels from the owning source cores across c
   the local layer until it enters the front regime (`CoC` 1 to 2); a far centre
   hands over to the far gather only above the 0.5 px gather inclusion radius;
   lower thresholds leak the occluded far continuation into the first near row
-  and draw a line along the focal plane. Fractional alpha
+  and draw a line along the focal plane. In Fast's sampled gather that source
+  fills only the local layer's geometric gap, and the local layer keeps only
+  its share beside the front share of pixels in the 1 to 2 regime: `over`
+  with layers normalized by their own weight counted a transparent near pixel
+  there up to twice. Opaque content composites as before. Fractional alpha
   is premultiplied coverage, not geometric validity. Restore opaque coverage only
   after proving the original source alpha plane is opaque (`alpha >= 1 - 1e-6`
   everywhere). A single opaque point on transparent black must blur its alpha.
