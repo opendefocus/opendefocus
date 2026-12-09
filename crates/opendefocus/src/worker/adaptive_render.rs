@@ -12,6 +12,9 @@ mod blocked;
 /// Block planning helpers for the adaptive renderer.
 mod blocks;
 #[cfg(test)]
+/// Hardware test of the background continuation's end behind a defocused near layer.
+mod continuation_tests;
+#[cfg(test)]
 /// Hardware test of highlight energy in Fast's Depth mode.
 mod depth_energy_tests;
 /// Exact full-resolution gather of the regions that Fast's half-size render gets wrong.
