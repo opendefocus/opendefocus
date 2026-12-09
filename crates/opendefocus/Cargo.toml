@@ -22,6 +22,8 @@ crate-type = ["staticlib", "dylib", "rlib"]
 serde = ["dep:serde", "dep:serde_json", "bokeh-creator/serde", "circle-of-confusion/serde"]
 default = ["wgpu"]
 wgpu = ["dep:wgpu"]
+# Development only: reads the WGSL shaders from the source tree at run time, so a shader edit needs no rebuild.
+dev-shaders = []
 
 [dependencies]
 bytemuck = { version = "1.25.2", features = ["derive"] }

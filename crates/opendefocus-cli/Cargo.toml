@@ -9,6 +9,8 @@ publish = false
 [features]
 default = ["gpu"]
 gpu = ["opendefocus/wgpu"]
+# Development only: reads the WGSL shaders from the source tree at run time, so a shader edit needs no rebuild.
+dev-shaders = ["opendefocus/dev-shaders"]
 
 [dependencies]
 anyhow = "1.0.104"

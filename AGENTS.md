@@ -146,6 +146,7 @@ Rust 2024 workspace, stable Rust 1.95+. No Protoc, C++ compiler or CMake.
 
 ```sh
 cargo xtask --compile --cli          # or --ui, --gpu (Naga shader validation)
+cargo build --release -p opendefocus-cli --features dev-shaders  # WGSL read at run time: edit, rerun, no rebuild
 cargo xtask --bundle-ofx             # --package-ofx for installers
 cargo fmt --all -- --check
 cargo xtask --clippy
@@ -155,6 +156,7 @@ cargo xtask --test-crates
 uvx pre-commit run --all-files
 ```
 
+`dev-shaders` is for iterating on shaders only; validate and test without it before a PR.
 Run the checks relevant to the change. Image tests need `--release`. Rendering,
 shader and allocation changes also need the hardware gates in
 [TESTING.md](TESTING.md); green unit tests do not establish GPU parity.
