@@ -108,16 +108,27 @@ pub(super) fn build_aperture(
     let single_level = settings.defocus.defocus_mode() == DefocusMode::Twod;
     let key = ApertureKey::new(filter.as_ref(), settings, padding, single_level);
     runner
-        .cached_aperture(key, || {
-            let filter_image = prepare_filter_image(filter, settings, padding, APERTURE_CHANNELS)?;
-            let mips = if single_level {
-                vec![filter_image]
-            } else {
-                create_mipmaps(&filter_image)?
-            };
-            MipmapBuffer::from_vec(mips)
-        })
+        .cached_aperture(key, || aperture_levels(filter, settings))
         .map(Some)
+}
+
+/// Builds the aperture of a filter mode other than the simple disc with its mip chain, uncached: a filter image is
+/// scaled so that its longer side matches the padding of `settings`.
+///
+/// # Errors
+/// Returns an error when the filter image cannot be prepared or its mip chain cannot be built.
+pub(super) fn aperture_levels(
+    filter: Option<Array3<f32>>,
+    settings: &Settings,
+) -> Result<MipmapBuffer> {
+    let padding = settings.defocus.get_padding().max(MIN_APERTURE_PADDING);
+    let filter_image = prepare_filter_image(filter, settings, padding, APERTURE_CHANNELS)?;
+    let mips = if settings.defocus.defocus_mode() == DefocusMode::Twod {
+        vec![filter_image]
+    } else {
+        create_mipmaps(&filter_image)?
+    };
+    MipmapBuffer::from_vec(mips)
 }
 
 /// Returns the aperture resolution in pixels: that of the texture, or the settings' default for the simple disc.

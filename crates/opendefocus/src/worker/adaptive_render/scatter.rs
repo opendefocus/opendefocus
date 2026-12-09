@@ -1,11 +1,13 @@
 //! Highlight scatter of the half-resolution Fast path: small, much brighter than their surroundings pixels are drawn as exact bokeh discs, because a sampled gather only hits them with a few samples and shows spiral ribs.
+/// Aperture image sampling.
+mod aperture;
 /// Eclipse of background highlights by the blurred foreground.
 mod eclipse;
-/// Disc shapes of the lens effects.
+/// Disc shapes of the aperture image and the lens effects.
 mod lens;
 
 use super::{SourceFrame, half::smoothstep};
-use crate::datamodel::{Settings, render::FilterMode};
+pub(super) use aperture::Aperture;
 use eclipse::{Eclipse, FRONT_COC};
 pub(super) use lens::Lens;
 use ndarray::{Array2, Array3, ArrayView2, ArrayViewMut3, Axis};
@@ -32,12 +34,6 @@ const FAR_PROBE_MIN_COC: f32 = 0.5;
 const FAR_BEHIND_SCALE: f32 = 1.25;
 /// Multiple of the probe radius up to which a far pixel blocks fully; its blocking fades out at the probe radius (`FAR_BLOCKED_SCALE`).
 const FAR_BLOCKED_SCALE: f32 = 0.8;
-
-/// Returns whether highlights are scattered: the scatter draws a disc, squeezed by the pixel aspect and shaped by the
-/// lens effects ([`Lens`]), so a filter image leaves the highlights to the gather.
-pub(super) fn scatters(settings: &Settings) -> bool {
-    settings.render.filter.mode() == FilterMode::Simple
-}
 
 /// Returns the factors (x, y) that map pixel offsets into the round lens space at `pixel_aspect`, as `pixel_aspect_scale` in the gather: the disc is squeezed along the wide axis of the pixels.
 pub(super) fn pixel_aspect_scale(pixel_aspect: f32) -> [f32; 2] {
@@ -298,7 +294,7 @@ pub(super) struct Canvas<'a> {
     /// Factors (x, y) that pixel offsets are multiplied by before they are compared with the radius, which squeezes
     /// the disc into an ellipse inside it ([`pixel_aspect_scale`]).
     pub(super) scale: [f32; 2],
-    /// Lens effects that shape the discs; `None` draws plain discs.
+    /// Aperture image and lens effects that shape the discs; `None` draws plain discs.
     pub(super) lens: Option<&'a Lens>,
 }
 
