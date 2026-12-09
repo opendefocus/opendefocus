@@ -6,6 +6,9 @@ mod aperture_aspect_tests;
 /// Hardware test of Fast highlights behind a generated aperture.
 mod aperture_highlight_tests;
 #[cfg(test)]
+/// Hardware test of axial aberration on a uniform surface crossing focus.
+mod axial_flat_tests;
+#[cfg(test)]
 mod block_tests;
 /// Block-wise executor: cores with halo, rendered one after the other.
 mod blocked;
