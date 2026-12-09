@@ -2,13 +2,10 @@
 /// Eclipse of background highlights by the blurred foreground.
 mod eclipse;
 
-use super::{
-    SourceFrame,
-    half::{FRONT_TRANSMITTANCE, smoothstep},
-};
+use super::{SourceFrame, half::smoothstep};
 use crate::datamodel::{Settings, render::FilterMode};
 use eclipse::{Eclipse, FRONT_COC};
-use ndarray::{Array2, Array3, ArrayViewMut3, Axis};
+use ndarray::{Array2, Array3, ArrayView2, ArrayViewMut3, Axis};
 
 /// Rows per band of [`splat`].
 const SPLAT_BAND_ROWS: usize = 8;
@@ -357,9 +354,15 @@ impl<'h> Disc<'h> {
 
 /// Adds every highlight to `render`, the part of the frame from `canvas.origin` on, as a disc with a one pixel feather
 /// whose total weight over the frame is one, so that every stripe of a frame draws the same disc. A disc is hidden where
-/// a nearer surface covers it and dimmed by the front transmittance of `render`, see [`visibility`]. Bands of rows are
+/// a nearer surface covers it and dimmed by `transmittance`, the front-layer transmittance of each pixel of `render`,
+/// see [`visibility`]. Bands of rows are
 /// dealt out to the threads in turn, because highlights gather in a few parts of a frame.
-pub(super) fn splat(render: &mut Array3<f32>, canvas: &Canvas<'_>, highlights: &[Highlight]) {
+pub(super) fn splat(
+    mut render: ArrayViewMut3<'_, f32>,
+    transmittance: &ArrayView2<'_, f32>,
+    canvas: &Canvas<'_>,
+    highlights: &[Highlight],
+) {
     let eclipse = canvas
         .eclipsed
         .then(|| Eclipse::new(canvas.coc, canvas.unit));
@@ -382,7 +385,7 @@ pub(super) fn splat(render: &mut Array3<f32>, canvas: &Canvas<'_>, highlights: &
             .map(|bands| {
                 move || {
                     for (first_row, band) in bands {
-                        splat_band(band, first_row, canvas, discs, eclipse);
+                        splat_band(band, first_row, transmittance, canvas, discs, eclipse);
                     }
                 }
             })
@@ -394,13 +397,15 @@ pub(super) fn splat(render: &mut Array3<f32>, canvas: &Canvas<'_>, highlights: &
 fn splat_band(
     mut band: ArrayViewMut3<'_, f32>,
     first_row: usize,
+    transmittance: &ArrayView2<'_, f32>,
     canvas: &Canvas<'_>,
     discs: &[Disc<'_>],
     eclipse: Option<&Eclipse<'_>>,
 ) {
     let (frame_height, frame_width) = canvas.coc.dim();
-    let (rows, columns, _) = band.dim();
-    let left = canvas.origin[1];
+    let (rows, columns, channels) = band.dim();
+    let channels = channels.min(4);
+    let [top, left] = canvas.origin;
     let last_row = (first_row + rows).min(frame_height) as i64 - 1;
     let last_column = (left + columns).min(frame_width) as i64 - 1;
     for disc in discs {
@@ -418,7 +423,7 @@ fn splat_band(
                 }
                 let (y, x) = (y as usize, x as usize);
                 let pixel = [y - first_row, x - left];
-                let transmittance = band[[pixel[0], pixel[1], FRONT_TRANSMITTANCE]];
+                let transmittance = transmittance[[y - top, x - left]];
                 let mut seen =
                     weight * visibility(canvas, (y, x), highlight, transmittance) / disc.total;
                 if let (Some(eclipse), Some(range)) = (eclipse, disc.front)
@@ -428,7 +433,7 @@ fn splat_band(
                         .map(|(pixel, source)| (pixel as f32 - source as f32) / highlight.radius);
                     seen *= 1.0 - eclipse.hidden((y, x), ray, range);
                 }
-                for channel in 0..4 {
+                for channel in 0..channels {
                     band[[pixel[0], pixel[1], channel]] += highlight.rgba[channel] * seen;
                 }
             }
@@ -440,6 +445,7 @@ fn splat_band(
 /// Tests for highlight extraction and the disc splat.
 mod tests {
     use super::*;
+    use crate::worker::adaptive_render::half::FRONT_TRANSMITTANCE;
 
     /// Scale of square pixels: the disc stays round.
     const ROUND: [f32; 2] = [1.0, 1.0];
@@ -453,6 +459,17 @@ mod tests {
             eclipsed,
             scale,
         }
+    }
+
+    /// Splats `highlights` into the RGBA channels of `render`, dimmed by the transmittance in its last channel.
+    fn splat_into(render: &mut Array3<f32>, canvas: &Canvas<'_>, highlights: &[Highlight]) {
+        let transmittance = render.index_axis(Axis(2), FRONT_TRANSMITTANCE).to_owned();
+        splat(
+            render.slice_mut(ndarray::s![.., .., ..FRONT_TRANSMITTANCE]),
+            &transmittance.view(),
+            canvas,
+            highlights,
+        );
     }
 
     /// A black 40x40 half render whose front layer lets everything through: RGBA and the transmittance.
@@ -492,7 +509,7 @@ mod tests {
         let highlights = extract(&mut rgba, &coc, 32.0);
         assert_eq!(highlights.len(), 1);
         assert!(total(&rgba).abs() < 1e-3);
-        splat(&mut rgba, &canvas(&coc, false, ROUND), &highlights);
+        splat_into(&mut rgba, &canvas(&coc, false, ROUND), &highlights);
         assert!((total(&rgba) - before).abs() < 1e-2);
         assert!(rgba[[20, 20, 0]] > 0.0 && rgba[[20, 26, 0]] > 0.0 && rgba[[20, 30, 0]] == 0.0);
     }
@@ -528,7 +545,7 @@ mod tests {
         let (mut rgba, coc) = frame(8.0, 40.0);
         let before = total(&rgba);
         let highlights = extract(&mut rgba, &coc, 32.0);
-        splat(
+        splat_into(
             &mut rgba,
             &canvas(&coc, false, pixel_aspect_scale(2.0)),
             &highlights,
@@ -572,14 +589,14 @@ mod tests {
         let (mut rgba, mut coc) = frame(6.0, 40.0);
         let highlights = extract(&mut rgba, &coc, 32.0);
         let mut open = open_render();
-        splat(&mut open, &canvas(&coc, false, ROUND), &highlights);
+        splat_into(&mut open, &canvas(&coc, false, ROUND), &highlights);
         for y in 22..40 {
             for x in 0..40 {
                 coc[[y, x]] = 10.0;
             }
         }
         let mut covered = open_render();
-        splat(&mut covered, &canvas(&coc, false, ROUND), &highlights);
+        splat_into(&mut covered, &canvas(&coc, false, ROUND), &highlights);
         assert!((total(&covered) - total(&open)).abs() < 1e-4);
     }
 
@@ -590,7 +607,7 @@ mod tests {
         let (mut rgba, mut coc) = frame(-12.0, 40.0);
         let highlights = extract(&mut rgba, &coc, 32.0);
         let mut open = open_render();
-        splat(&mut open, &canvas(&coc, false, ROUND), &highlights);
+        splat_into(&mut open, &canvas(&coc, false, ROUND), &highlights);
         for (surface, hidden) in [(-2.0, true), (-10.0, false)] {
             for y in 0..40 {
                 for x in 0..20 {
@@ -598,7 +615,7 @@ mod tests {
                 }
             }
             let mut render = open_render();
-            splat(&mut render, &canvas(&coc, false, ROUND), &highlights);
+            splat_into(&mut render, &canvas(&coc, false, ROUND), &highlights);
             let left = |image: &Array3<f32>| -> f32 {
                 (0..40)
                     .flat_map(|y| (8..16).map(move |x| (y, x)))
@@ -619,14 +636,14 @@ mod tests {
             columns.map(|x| render[[20, x, 0]]).sum()
         };
         let mut open = open_render();
-        splat(&mut open, &canvas(&coc, false, ROUND), &highlights);
+        splat_into(&mut open, &canvas(&coc, false, ROUND), &highlights);
         for x in 22..40 {
             for y in 0..40 {
                 coc[[y, x]] = 0.0;
             }
         }
         let mut sharp = open_render();
-        splat(&mut sharp, &canvas(&coc, false, ROUND), &highlights);
+        splat_into(&mut sharp, &canvas(&coc, false, ROUND), &highlights);
         assert!(sum(&sharp, 23..40) < 1e-3 && sum(&sharp, 14..22) > 0.0);
         for x in 22..40 {
             for y in 0..40 {
@@ -634,7 +651,7 @@ mod tests {
             }
         }
         let mut blurred = open_render();
-        splat(&mut blurred, &canvas(&coc, false, ROUND), &highlights);
+        splat_into(&mut blurred, &canvas(&coc, false, ROUND), &highlights);
         assert!((sum(&blurred, 14..27) - sum(&open, 14..27)).abs() < 1e-4);
     }
 
@@ -644,7 +661,7 @@ mod tests {
         let (mut rgba, mut coc) = frame(-6.0, 40.0);
         let highlights = extract(&mut rgba, &coc, 32.0);
         let mut open = open_render();
-        splat(&mut open, &canvas(&coc, false, ROUND), &highlights);
+        splat_into(&mut open, &canvas(&coc, false, ROUND), &highlights);
         let mut render = open_render();
         for y in 0..40 {
             for x in 22..40 {
@@ -652,7 +669,7 @@ mod tests {
                 render[[y, x, FRONT_TRANSMITTANCE]] = 0.25;
             }
         }
-        splat(&mut render, &canvas(&coc, false, ROUND), &highlights);
+        splat_into(&mut render, &canvas(&coc, false, ROUND), &highlights);
         let sum = |image: &Array3<f32>| -> f32 { (23..27).map(|x| image[[20, x, 0]]).sum() };
         assert!(sum(&open) > 0.0);
         assert!((sum(&render) - 0.25 * sum(&open)).abs() < 1e-4 * sum(&open));
