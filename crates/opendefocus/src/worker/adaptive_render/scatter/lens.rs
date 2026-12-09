@@ -1,6 +1,7 @@
-//! Bokeh shape of the lens effects for scattered highlights: catseye, barndoors, astigmatism and axial aberration,
-//! ported from the gather's `non_uniform_parts`, `axial_radii` and `aperture_sample` so that a scattered disc has the
-//! shape the gather gives the pixels around it.
+//! Bokeh shape of scattered highlights with an aperture image or lens effects (catseye, barndoors, astigmatism and
+//! axial aberration), ported from the gather's `non_uniform_parts`, `axial_radii` and `aperture_sample` so that a
+//! scattered disc has the shape the gather gives the pixels around it.
+use super::aperture::Aperture;
 use crate::convolve_settings::{ConvolveSettings, GlobalFlags, NonUniformFlags};
 
 /// Value of the barndoor edge function at which the cut lies (`BARNDOOR_EDGE`).
@@ -16,6 +17,8 @@ const EFFECT_FULL_COC: f32 = 5.0;
 pub(in crate::worker::adaptive_render) struct Lens {
     /// The gather's uniform for the full-size frame.
     settings: ConvolveSettings,
+    /// Aperture image, `None` for a disc.
+    aperture: Option<Aperture>,
 }
 
 /// Returns `value` raised to `exponent` with its sign kept.
@@ -24,11 +27,56 @@ fn signed_pow(value: f32, exponent: f32) -> f32 {
 }
 
 impl Lens {
-    /// Wraps the uniform of the full-size frame; `None` when it has no lens effect, as the plain disc is drawn then.
-    pub(in crate::worker::adaptive_render) fn new(settings: ConvolveSettings) -> Option<Self> {
+    /// Wraps the uniform of the full-size frame, whose filter resolution must be that of `aperture`, the aperture
+    /// image or `None` for a disc. Returns `None` for a disc without lens effects, which is drawn plain.
+    pub(in crate::worker::adaptive_render) fn new(
+        settings: ConvolveSettings,
+        aperture: Option<Aperture>,
+    ) -> Option<Self> {
         let flags = GlobalFlags::from_bits_truncate(settings.flags);
-        (flags.intersects(GlobalFlags::USE_NON_UNIFORM | GlobalFlags::AXIAL_ABERRATION_ENABLE))
-            .then_some(Self { settings })
+        (aperture.is_some()
+            || flags
+                .intersects(GlobalFlags::USE_NON_UNIFORM | GlobalFlags::AXIAL_ABERRATION_ENABLE))
+        .then_some(Self { settings, aperture })
+    }
+
+    /// Returns the RGBA kernel of a disc of signed `radius` at the offset `distance` (x, y) from its source, with a
+    /// one pixel feather (`aperture_sample` with a unit footprint).
+    fn kernel(&self, radius: f32, distance: [f32; 2]) -> [f32; 4] {
+        let lens = &self.settings;
+        let aspect = self.aspect();
+        let resolution = [
+            lens.filter_resolution.x as f32,
+            lens.filter_resolution.y as f32,
+        ];
+        let inverted = radius > 0.0
+            && GlobalFlags::from_bits_truncate(lens.flags)
+                .contains(GlobalFlags::INVERSE_FOREGROUND_BOKEH_SHAPE);
+        let Some(aperture) = &self.aperture else {
+            let support = radius.abs().max(0.5);
+            let mut sample = [distance[0] * aspect[0], distance[1] * aspect[1]];
+            if inverted && resolution[0] > 0.0 && resolution[1] > 0.0 {
+                sample = [0, 1].map(|axis| sample[axis] + 2.0 * support / resolution[axis]);
+            }
+            return [(support - sample[0].hypot(sample[1]) + 0.5).clamp(0.0, 1.0); 4];
+        };
+        let extent = [
+            lens.filter_aspect_ratio.min(1.0),
+            lens.filter_aspect_ratio_normalizer.min(1.0),
+        ];
+        let diameter = extent.map(|share| (radius.abs() * 2.0).max(1.0) * share);
+        let uv: [f32; 2] = std::array::from_fn(|axis| {
+            let coordinate = -(distance[axis] * aspect[axis]) * (resolution[axis] / diameter[axis])
+                + resolution[axis] * 0.5;
+            (coordinate - if inverted { 1.0 } else { 0.0 }) / resolution[axis]
+        });
+        let normalized = uv.map(|value| (value - 0.5) * 2.0);
+        if normalized[0] * normalized[0] + normalized[1] * normalized[1] >= 1.0 {
+            return [0.0; 4];
+        }
+        let max_scale = (diameter[0] / (resolution[0] * aspect[0]))
+            .max(diameter[1] / (resolution[1] * aspect[1]));
+        aperture.sample(uv, (1.0 / max_scale).log2().max(0.0))
     }
 
     /// Returns the factors (x, y) from pixel offsets to the round lens space (`pixel_aspect_scale`).
@@ -309,12 +357,19 @@ impl Lens {
         if opacity <= 0.0 {
             return [0.0; 4];
         }
-        let length =
-            ((distance[0] + offset[0]) * aspect[0]).hypot((distance[1] + offset[1]) * aspect[1]);
-        // shortcut: the sub-pixel phase that an inverted foreground shape gets from the aperture resolution is
-        // left out; it moves a disc by a fraction of a pixel.
-        self.radii(coc)
-            .map(|radius| (radius.abs().max(0.5) - length + 0.5).clamp(0.0, 1.0) * opacity)
+        let transformed = [distance[0] + offset[0], distance[1] + offset[1]];
+        let radii = self.radii(coc);
+        let mut result = [0.0; 4];
+        let mut previous: Option<(f32, [f32; 4])> = None;
+        for (channel, radius) in radii.into_iter().enumerate() {
+            let kernel = match previous {
+                Some((last, kernel)) if last.to_bits() == radius.to_bits() => kernel,
+                _ => self.kernel(radius, transformed),
+            };
+            previous = Some((radius, kernel));
+            result[channel] = kernel[channel] * opacity;
+        }
+        result
     }
 }
 
@@ -354,12 +409,10 @@ mod tests {
             full_region: full,
             render_region: full,
         };
-        Lens::new(settings_to_convolve_settings(
-            &settings,
-            &specs,
-            UVec2::ZERO,
-            0,
-        ))
+        Lens::new(
+            settings_to_convolve_settings(&settings, &specs, UVec2::ZERO, 0),
+            None,
+        )
         .expect("an effect is on")
     }
 

@@ -1,20 +1,23 @@
 //! Half-resolution path of the Fast quality: the frame is rendered at half size and upsampled, and the source detail
 //! the half size lost is added back to pixels that are in focus and not under a blurred foreground.
 use super::{
-    SourceFrame, inputs::validated_max_radius, plan::FrameGeometry, region::origin, render_planned,
-    scatter,
+    SourceFrame,
+    inputs::{aperture_levels, aperture_resolution, build_aperture, validated_max_radius},
+    plan::FrameGeometry,
+    region::origin,
+    render_planned, scatter,
 };
 use crate::datamodel::{
     IVector4, Settings, UVector2, Vector2,
-    render::{Quality, RenderSpecs},
+    render::{FilterMode, Quality, RenderSpecs},
     settings_to_convolve_settings,
 };
 use crate::{
     error::Result,
     runners::{GATHER_OUTPUT_CHANNELS, WgpuRunner},
 };
-use glam::UVec2;
 use ndarray::{Array2, Array3, ArrayViewMut2, ArrayViewMut3, Axis, s};
+use std::sync::Arc;
 
 /// Smallest side in pixels of the frame buffer that is worth rendering at half size. The frame, not the requested region, decides so that every stripe or tile of one image takes the same path.
 const MIN_SIDE: i32 = 64;
@@ -403,14 +406,17 @@ pub(super) async fn render_half(
     let half_settings = half_settings(settings);
     let mut half_render = Array3::zeros((half_dim.0, half_dim.1, GATHER_OUTPUT_CHANNELS));
     let mut gather_rgba = half_rgba.clone();
-    let highlights = if scatter::scatters(&half_settings) {
-        scatter::extract(
-            &mut gather_rgba,
-            &half_coc,
-            validated_max_radius(&half_settings)?,
-        )
+    let highlights = scatter::extract(
+        &mut gather_rgba,
+        &half_coc,
+        validated_max_radius(&half_settings)?,
+    );
+    // A generated aperture does not depend on the size, so the scatter shares the half-size gather's cached one. A
+    // filter image is scaled to the padding, which is half as large there and softened its texture.
+    let aperture = if settings.render.filter.mode() == FilterMode::Image {
+        Some(Arc::new(aperture_levels(filter.clone(), settings)?))
     } else {
-        Vec::new()
+        build_aperture(runner, filter.clone(), &half_settings)?
     };
     render_planned(
         runner,
@@ -448,16 +454,18 @@ pub(super) async fn render_half(
         i64::from(2 * half_full.y - frame.full.y),
         i64::from(2 * half_full.x - frame.full.x),
     ];
-    // The aperture resolution only moves an inverted foreground shape by a fraction of a pixel; see `Lens::weights`.
-    let lens = scatter::Lens::new(settings_to_convolve_settings(
-        settings,
-        &RenderSpecs {
-            full_region: frame.full,
-            render_region: frame.requested,
-        },
-        UVec2::ZERO,
-        0,
-    ));
+    let lens = scatter::Lens::new(
+        settings_to_convolve_settings(
+            settings,
+            &RenderSpecs {
+                full_region: frame.full,
+                render_region: frame.requested,
+            },
+            aperture_resolution(aperture.as_deref(), &half_settings),
+            0,
+        ),
+        aperture.as_deref().map(scatter::Aperture::new),
+    );
     scatter::splat(
         target,
         &transmittance.view(),
