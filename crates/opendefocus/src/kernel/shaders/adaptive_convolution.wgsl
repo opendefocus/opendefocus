@@ -180,10 +180,11 @@ const GLOBAL_USE_NON_UNIFORM: u32 = 0x08u;
 const GLOBAL_INVERSE_FOREGROUND: u32 = 0x10u;
 const GLOBAL_AXIAL_ABERRATION: u32 = 0x20u;
 const GLOBAL_INVERSE_Y: u32 = 0x40u;
+const GLOBAL_MONOCHROME_APERTURE: u32 = 0x100u;
 const NON_UNIFORM_BARNDOORS: u32 = 0x20u;
 
-// Simple disc, non-uniform effects and axial aberration.
-const SPECIALIZED_LENS_BITS: u32 = 0x2au;
+// Simple disc, non-uniform effects, axial aberration and monochrome apertures.
+const SPECIALIZED_LENS_BITS: u32 = 0x12au;
 // Catseye, astigmatism and barndoors enabled.
 const SPECIALIZED_NON_UNIFORM_BITS: u32 = 0x31u;
 
@@ -3469,11 +3470,12 @@ fn sampled_weight(destination: vec2<u32>, distance: vec2<f32>, coc: f32, search_
     }
     return aperture_weight_with_footprint(destination, distance, coc, search_radius, footprint);
 }
-// Whether the sampled weights differ per channel: under axial aberration, whose radii do, or with an aperture image,
-// whose channels may. Catseye, barndoors and astigmatism weigh every channel alike, and a scalar weight lets the
+// Whether the sampled weights differ per channel: under axial aberration, whose radii do, or with an aperture image
+// whose channels do. Catseye, barndoors and astigmatism weigh every channel alike, and a scalar weight lets the
 // compiler drop three of four lanes of every weight sum: computed per channel, they cost 12 % of a frame with them.
 fn per_channel_weights() -> bool {
-    return (lens_flags() & GLOBAL_AXIAL_ABERRATION) != 0u || (lens_flags() & GLOBAL_SIMPLE_DISC) == 0u;
+    return (lens_flags() & GLOBAL_AXIAL_ABERRATION) != 0u
+        || (lens_flags() & (GLOBAL_SIMPLE_DISC | GLOBAL_MONOCHROME_APERTURE)) == 0u;
 }
 // Sampled counterpart of `far_cover` over the smooth pattern of the budget:
 // each in-frame sample of the far layer inside the probe disc counts once.

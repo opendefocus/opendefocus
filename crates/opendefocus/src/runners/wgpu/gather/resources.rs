@@ -1,6 +1,7 @@
 //! Small GPU resources shared by the adaptive gather: storage buffers, the source texture, the sampler and the lens uniform.
 use super::super::WgpuRunner;
 use crate::convolve_settings::{ConvolveSettings, GlobalFlags};
+use crate::renders::resize::MipmapBuffer;
 
 /// Bytes of one RGBA32F texel.
 const RGBA32F_TEXEL_BYTES: u32 = 16;
@@ -12,7 +13,7 @@ pub(super) fn native_lens(
     width: u32,
     height: u32,
     max_radius_px: f32,
-    use_aperture: bool,
+    aperture: Option<&MipmapBuffer>,
 ) -> ConvolveSettings {
     let mut native = lens.copied().unwrap_or_else(|| ConvolveSettings {
         full_region: glam::IVec4::new(0, 0, width as i32, height as i32),
@@ -25,8 +26,12 @@ pub(super) fn native_lens(
         max_size: max_radius_px,
         ..Default::default()
     });
-    if !use_aperture {
-        native.flags |= GlobalFlags::SIMPLE_DISC.bits();
+    match aperture {
+        None => native.flags |= GlobalFlags::SIMPLE_DISC.bits(),
+        Some(aperture) if aperture.is_monochrome() => {
+            native.flags |= GlobalFlags::MONOCHROME_APERTURE.bits();
+        }
+        Some(_) => {}
     }
     native
 }

@@ -47,6 +47,8 @@ bitflags! {
         const INVERSE_Y                                     = 0b01000000;
         /// Let the blurred foreground cut into the bokeh of the background
         const ECLIPSED_BOKEH                                = 0b10000000;
+        /// The aperture image holds the same value in every channel, so it weighs every channel alike
+        const MONOCHROME_APERTURE                           = 0b1_00000000;
 
     }
 
