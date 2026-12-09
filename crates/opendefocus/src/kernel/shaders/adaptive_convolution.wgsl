@@ -3533,6 +3533,8 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
     var occupied_support = vec4<f32>(0.0);
     var front_sum = vec4<f32>(0.0);
     var front_weight = vec4<f32>(0.0);
+    var split_front_sum = vec4<f32>(0.0);
+    var split_front_weight = vec4<f32>(0.0);
     var occupied_area = vec4<f32>(0.0);
     var available_area = vec4<f32>(0.0);
     let axis_count = select(1.0, select(8.0, 16.0, count >= 256u), count >= 64u);
@@ -3573,6 +3575,10 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
                 local_weight += local;
                 front_sum += sample.color * front;
                 front_weight += front;
+                if front_fraction < 1.0 {
+                    split_front_sum += sample.color * front;
+                    split_front_weight += front;
+                }
             }
         }
     }
@@ -3589,12 +3595,15 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
         far_weight = vec4<f32>(far_weight.w);
     }
     var local_result = vec4<f32>(0.0);
+    var local_cover = 0.0;
     if local_weight.w > 0.0 && support_weight.w > 0.0 {
         let coverage = clamp(local_weight / max(support_weight, vec4<f32>(1.0e-6)), vec4<f32>(0.0), vec4<f32>(1.0));
         let occupancy = clamp(occupied_support / max(support_weight, vec4<f32>(1.0e-6)), vec4<f32>(0.0), vec4<f32>(1.0));
         var fill: vec4<f32>;
         for (var channel = 0u; channel < 4u; channel++) { fill[channel] = smoothstep(0.99, 1.0, occupancy[channel]); }
-        local_result = local_sum / max(local_weight, vec4<f32>(1.0e-6)) * (coverage * (vec4<f32>(1.0) - fill) + fill);
+        let cover = coverage * (vec4<f32>(1.0) - fill) + fill;
+        local_cover = cover.w;
+        local_result = local_sum / max(local_weight, vec4<f32>(1.0e-6)) * cover;
         if local_result.w > 1.0 { local_result /= local_result.w; }
         local_result.w = clamp(local_result.w, 0.0, 1.0);
     }
@@ -3604,8 +3613,16 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
         let fill = front_interior_blend(occupancy);
         let denominator = available_area * (vec4<f32>(1.0) - fill) + front_weight * fill;
         front_result = front_sum / max(denominator, vec4<f32>(1.0e-6));
-        if front_result.w > 1.0 { front_result /= front_result.w; }
+        var renormal = 1.0;
+        if front_result.w > 1.0 { renormal = 1.0 / front_result.w; front_result /= front_result.w; }
         front_result.w = clamp(front_result.w, 0.0, 1.0);
+        // A pixel of optical radius 1 to 2 is split between the local and the front layer. The local result is
+        // normalised by its own share and so carries the whole pixel; under `over` the front then added its share
+        // again wherever the pixel is transparent. Keep only the local share beside the front share of the same
+        // pixels: `split_cover` is their geometric front share and `split_alpha` its alpha, equal when opaque.
+        let split_cover = clamp(split_front_weight.w / max(denominator.w, 1.0e-6) * renormal, 0.0, 1.0);
+        let split_alpha = clamp(split_front_sum.w / max(denominator.w, 1.0e-6) * renormal, 0.0, split_cover);
+        local_result *= (1.0 - split_cover) / max(1.0 - split_alpha, 1.0e-3);
     }
     var far_background = vec4<f32>(0.0);
     if far_weight.w > 0.0 { far_background = far_sum / max(far_weight, vec4<f32>(1.0e-6)); }
@@ -3614,8 +3631,11 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
         let unhidden = far.unhidden_sum / max(far.unhidden_weight, vec4<f32>(1.0e-6));
         far_background = eclipsed_far_color(far_background, unhidden, far_weight / max(far.unhidden_weight, vec4<f32>(1.0e-6)), front_result.w);
     }
-    let background = source_value * (1.0 - center_blur) + far_background * center_blur;
-    let under = local_result + background * (1.0 - local_result.w);
+    // A centre that the local layer gathers is in it already: its own source fills only the local layer's geometric
+    // gap, not the gap its transparency leaves, which counted a transparent pixel twice. Opaque content is unchanged.
+    var source_gap = 1.0 - local_result.w;
+    if center_near.valid > 0.0 && abs(center_near.coc) > GATHER_MIN_COC { source_gap = 1.0 - local_cover; }
+    let under = local_result + source_value * ((1.0 - center_blur) * source_gap) + far_background * (center_blur * (1.0 - local_result.w));
     let color = preserve_source_alpha_coverage(
         front_result + under * (1.0 - front_result.w), source_value,
     );
