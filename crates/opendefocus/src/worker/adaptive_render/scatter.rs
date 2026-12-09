@@ -656,6 +656,33 @@ mod tests {
     }
 
     #[test]
+    /// Two stripes of a frame, each splatted from its own origin, draw exactly the disc that the whole frame draws.
+    fn stripes_draw_the_same_disc_as_the_frame() {
+        let (mut rgba, coc) = frame(-6.0, 40.0);
+        let highlights = extract(&mut rgba, &coc, 32.0);
+        assert!(!highlights.is_empty());
+        let mut whole = open_render();
+        splat_into(&mut whole, &canvas(&coc, false, ROUND), &highlights);
+        let mut stripes = open_render();
+        for rows in [0..17, 17..40] {
+            let mut stripe = stripes.slice(ndarray::s![rows.clone(), .., ..]).to_owned();
+            let stripe_canvas = Canvas {
+                origin: [rows.start, 0],
+                ..canvas(&coc, false, ROUND)
+            };
+            splat_into(&mut stripe, &stripe_canvas, &highlights);
+            stripes.slice_mut(ndarray::s![rows, .., ..]).assign(&stripe);
+        }
+        assert!(
+            whole
+                .iter()
+                .zip(stripes.iter())
+                .all(|(a, b)| (a - b).abs() < 1e-6),
+            "a stripe drew a different disc"
+        );
+    }
+
+    #[test]
     /// A background highlight behind a blurred foreground is dimmed by the front transmittance, not cut along its silhouette.
     fn a_blurred_foreground_dims_a_background_highlight() {
         let (mut rgba, mut coc) = frame(-6.0, 40.0);
