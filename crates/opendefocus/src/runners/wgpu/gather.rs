@@ -18,8 +18,8 @@ use crate::convolve_settings::{ConvolveSettings, GlobalFlags};
 use crate::error::{Error, Result};
 use crate::renders::resize::MipmapBuffer;
 use crate::runners::adaptive::{
-    EMPTY_TOPOLOGY, NearMap, NearMapPart, PreparedLayers, adaptive_gather_tile_class,
-    adaptive_layer_search_radii, gather_integral_topology,
+    EMPTY_TOPOLOGY, NearMap, NearMapPart, PreparedLayers, SKIPPED_QUADRANTS_SHIFT,
+    adaptive_gather_tile_class, adaptive_layer_search_radii, gather_integral_topology,
 };
 pub(super) use aperture::APERTURE_VIEW;
 use aperture::aperture_is_grouped;
@@ -140,6 +140,8 @@ impl WgpuRunner {
 
     /// Gathers a frame with the lens `lens` and an optional aperture mip chain, and returns all
     /// [`GATHER_OUTPUT_CHANNELS`] channels: RGBA and the sampled front-layer transmittance.
+    /// `skipped_quadrants` holds one value per tile of `features`, whose low four bits mark the 8 px quadrants
+    /// (row-major) the gather leaves unwritten; `None` gathers every pixel.
     /// # Errors
     /// Returns an error when the inputs are invalid or GPU work fails.
     pub(crate) async fn gather_adaptive_frame_with_transmittance(
@@ -152,12 +154,14 @@ impl WgpuRunner {
         lens: &ConvolveSettings,
         aperture: Option<&MipmapBuffer>,
         layers: Option<&wgpu::Buffer>,
+        skipped_quadrants: Option<&[u32]>,
     ) -> Result<Array3<f32>> {
         let request = GatherRequest {
             lens: Some(lens),
             aperture,
             fused_capped_circle: true,
             layers,
+            skipped_quadrants,
         };
         self.gather_all_channels(
             source,
@@ -189,6 +193,7 @@ impl WgpuRunner {
             aperture,
             fused_capped_circle,
             layers: None,
+            skipped_quadrants: None,
         };
         let gathered = self
             .gather_all_channels(
@@ -221,7 +226,11 @@ impl WgpuRunner {
             aperture,
             fused_capped_circle,
             layers,
+            skipped_quadrants,
         } = request;
+        if skipped_quadrants.is_some_and(|skipped| skipped.len() != features.len()) {
+            return Err(Error::InvalidDimensions);
+        }
         let use_integrals = sample_budget
             == AdaptiveSampleBudget::for_quality(crate::datamodel::render::Quality::Accurate);
         let sample_offsets = self
@@ -301,7 +310,7 @@ impl WgpuRunner {
             view_of(&far_metadata_texture),
         );
         let sampler = self.gather_sampler(aperture.is_some(), max_mip.max(aperture_max_mip));
-        let classes: Vec<u32> = features.iter().map(adaptive_gather_tile_class).collect();
+        let classes = tile_classes(features, skipped_quadrants);
         let classes_buffer = self.storage_buffer(
             "Adaptive gather tile classes",
             bytemuck::cast_slice(&classes),
@@ -489,4 +498,20 @@ struct GatherRequest<'a> {
     fused_capped_circle: bool,
     /// GPU buffer that already holds the prepared layer pixels, from [`WgpuRunner::prepare_resident_layers`].
     layers: Option<&'a wgpu::Buffer>,
+    /// Quadrants per tile that the gather leaves unwritten; see
+    /// [`WgpuRunner::gather_adaptive_frame_with_transmittance`].
+    skipped_quadrants: Option<&'a [u32]>,
+}
+
+/// Returns the gather's class of every tile of `features`, with the tile's skipped quadrants (see
+/// [`WgpuRunner::gather_adaptive_frame_with_transmittance`]) in its [`SKIPPED_QUADRANTS_SHIFT`] bits.
+fn tile_classes(features: &[TileFeatures], skipped_quadrants: Option<&[u32]>) -> Vec<u32> {
+    features
+        .iter()
+        .enumerate()
+        .map(|(index, feature)| {
+            let skipped = skipped_quadrants.map_or(0, |skipped| skipped[index]);
+            adaptive_gather_tile_class(feature) | (skipped << SKIPPED_QUADRANTS_SHIFT)
+        })
+        .collect()
 }

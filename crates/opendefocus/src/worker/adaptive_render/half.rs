@@ -376,7 +376,7 @@ pub(super) async fn render_half(
     settings: &Settings,
     frame: FrameGeometry,
     image: &mut ArrayViewMut3<'_, f32>,
-    source: SourceFrame,
+    source: &SourceFrame,
     filter: Option<Array3<f32>>,
     max_block_pixels: usize,
 ) -> Result<()> {
@@ -387,7 +387,7 @@ pub(super) async fn render_half(
     .scale(0.5);
     let half_full = specs.full_region;
     let half_requested = grow_by_one(&specs.render_region, &half_full);
-    let (half_rgba, half_coc) = downsample(&source, &frame.full, &half_full);
+    let (half_rgba, half_coc) = downsample(source, &frame.full, &half_full);
     let half_dim = half_rgba.dim();
     let mut half_frame = FrameGeometry::new(
         &RenderSpecs {
@@ -431,7 +431,7 @@ pub(super) async fn render_half(
     let mut target = image.slice_mut(s![rows.clone(), columns.clone(), ..frame.channels]);
     let transmittance = composite_into(
         &Inputs {
-            source: &source,
+            source,
             half_source: &half_rgba,
             half_render: &half_render,
             half_blur: &half_coc.mapv(|coc| blurriness(2.0 * coc)),
@@ -456,7 +456,7 @@ pub(super) async fn render_half(
             eclipsed: settings.non_uniform.eclipsed_bokeh,
             scale: scatter::pixel_aspect_scale(settings.defocus.circle_of_confusion.pixel_aspect),
         },
-        &scatter::at_full_size(highlights, &source, offset, validated_max_radius(settings)?),
+        &scatter::at_full_size(highlights, source, offset, validated_max_radius(settings)?),
     );
     Ok(())
 }
