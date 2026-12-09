@@ -24,6 +24,15 @@ fn uniform_frames_have_no_hard_tiles() {
 }
 
 #[test]
+/// A uniform blur too small for the half-size render makes every tile hard.
+fn small_blur_is_hard() {
+    for coc in [1.5, 3.0, -4.5] {
+        let hard = hard_tiles(&Array2::from_elem((SIZE, SIZE), coc), MAX_RADIUS, (0, 0));
+        assert!(hard.iter().all(|&is_hard| is_hard), "CoC {coc}");
+    }
+}
+
+#[test]
 /// A depth edge with a sharp side makes the tile that holds it hard, and in-focus tiles beyond the blur's reach
 /// stay with the half-size render.
 fn sharp_depth_edge_is_hard() {
@@ -34,10 +43,13 @@ fn sharp_depth_edge_is_hard() {
 }
 
 #[test]
-/// In-focus tiles that the blurred half cannot reach stay with the half-size render.
+/// In-focus tiles that the blurred half cannot reach stay with the half-size render; the blurred half is small enough
+/// to be exact.
 fn unreached_focus_is_not_hard() {
     let hard = hard_tiles(&split(0.0, 1.8), MAX_RADIUS, (0, 0));
-    assert!(hard.iter().all(|&is_hard| !is_hard));
+    for ((_, x), &is_hard) in hard.indexed_iter() {
+        assert_eq!(is_hard, x >= SIZE / TILE / 2, "tile column {x}");
+    }
 }
 
 #[test]

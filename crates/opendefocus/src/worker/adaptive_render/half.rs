@@ -19,7 +19,9 @@ use crate::{
 use ndarray::{Array2, Array3, ArrayViewMut2, ArrayViewMut3, Axis, s};
 use std::sync::Arc;
 
-/// Smallest side in pixels of the frame buffer that is worth rendering at half size. The frame, not the requested region, decides so that every stripe or tile of one image takes the same path.
+/// Smallest side in pixels of the image that is worth rendering at half size. The whole image decides, not the buffer
+/// of a stripe or tile, so that every stripe or tile of one image takes the same path: a tile under this size took
+/// the full-size sampled gather while the whole frame took the half-size one, and differed by up to 0.65 near HDR dots.
 const MIN_SIDE: i32 = 64;
 /// CoC magnitude in pixels below which a pixel is considered in focus.
 const FOCUS_BELOW: f32 = 0.5;
@@ -42,11 +44,18 @@ const COC_WEIGHT_FLOOR: f32 = 1.0e-3;
 /// Channel of the half-size render that holds the front-layer transmittance of the sampled gather.
 pub(super) const FRONT_TRANSMITTANCE: usize = 4;
 
-/// Returns whether the frame should be rendered at half size: Fast quality, a large enough frame, and some pixel that is out of focus.
+/// Returns whether the frame should be rendered at half size: Fast quality, a large enough image, and some pixel that
+/// is out of focus. The image is `settings.render.resolution`, or the frame buffer when the resolution is unset.
 pub(super) fn applies(settings: &Settings, frame: &FrameGeometry, coc: &Array2<f32>) -> bool {
+    let resolution = settings.render.resolution;
+    let (width, height) = if resolution.x > 0 && resolution.y > 0 {
+        (resolution.x as usize, resolution.y as usize)
+    } else {
+        (frame.width, frame.height)
+    };
     settings.render.get_quality() == Quality::Unified
-        && frame.width >= MIN_SIDE as usize
-        && frame.height >= MIN_SIDE as usize
+        && width >= MIN_SIDE as usize
+        && height >= MIN_SIDE as usize
         && coc.iter().any(|value| value.abs() > FOCUS_BELOW)
 }
 

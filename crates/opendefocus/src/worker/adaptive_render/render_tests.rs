@@ -14,12 +14,13 @@ use crate::{
 use blocks::pixels_per_budget;
 use ndarray::s;
 
-/// Runs the cropped render comparison with offset tiles and asserts it matches the full frame.
-async fn check_cropped_render_matches_full_frame_with_offset_tiles() {
+/// Runs the cropped render comparison with offset tiles at `quality` and asserts it matches the full frame. The crop
+/// is smaller than the smallest frame Fast renders at half size, and must still take the whole frame's path.
+async fn check_cropped_render_matches_full_frame_with_offset_tiles(quality: Quality) {
     let mut settings = Settings::default();
     settings.render.resolution = UVector2 { x: 80, y: 64 };
     settings.render.gui = true;
-    settings.render.quality = Quality::Accurate as i32;
+    settings.render.quality = quality as i32;
     settings.defocus.set_defocus_mode(DefocusMode::Twod);
     settings.defocus.circle_of_confusion.size = 4.0;
     let source = Array3::from_shape_fn((64, 80, 4), |(y, x, channel)| {
@@ -64,7 +65,7 @@ async fn check_cropped_render_matches_full_frame_with_offset_tiles() {
             for channel in 0..4 {
                 assert!(
                     (full[[y, x, channel]] - crop[[y - 7, x - 11, channel]]).abs() < 1e-5,
-                    "crop mismatch at ({x},{y},{channel})"
+                    "{quality:?}: crop mismatch at ({x},{y},{channel})"
                 );
             }
         }
@@ -78,9 +79,11 @@ async fn check_cropped_render_matches_full_frame_with_offset_tiles() {
 
 #[tokio::test]
 #[ignore = "requires a WGPU adapter; run with the shared validation lock outside sandbox"]
-/// Hardware check that a cropped render with offset tiles matches the full frame.
+/// Hardware check that a cropped render with offset tiles matches the full frame in both qualities.
 async fn cropped_render_matches_full_frame_with_offset_tiles() {
-    check_cropped_render_matches_full_frame_with_offset_tiles().await;
+    for quality in [Quality::Accurate, Quality::Unified] {
+        check_cropped_render_matches_full_frame_with_offset_tiles(quality).await;
+    }
 }
 
 #[tokio::test]
@@ -245,7 +248,8 @@ async fn check_depth_blocks_preserve_focus_edges_and_hdr_across_boundaries(eclip
 #[ignore = "requires a hardware GPU"]
 /// Hardware check that ROI and block renders match the full frame.
 async fn hardware_roi_and_block_renders_match_full_frame() {
-    check_cropped_render_matches_full_frame_with_offset_tiles().await;
+    check_cropped_render_matches_full_frame_with_offset_tiles(Quality::Accurate).await;
+    check_cropped_render_matches_full_frame_with_offset_tiles(Quality::Unified).await;
     check_forced_adaptive_blocks_match_single_pass().await;
     check_depth_blocks_preserve_focus_edges_and_hdr_across_boundaries(false).await;
     check_depth_blocks_preserve_focus_edges_and_hdr_across_boundaries(true).await;

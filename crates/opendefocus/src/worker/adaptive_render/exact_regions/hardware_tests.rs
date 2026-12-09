@@ -1,5 +1,5 @@
 //! Hardware tests that Fast's exact regions bring it to Accurate at a sharp occlusion edge, and that stripes and ROIs
-//! of a Fast frame with exact regions match the whole frame.
+//! of a Fast frame with exact regions match the whole frame, and that a small blur keeps a point in place.
 use ndarray::{Array2, Array3};
 
 use crate::{
@@ -47,22 +47,42 @@ fn scene() -> (Array3<f32>, Array2<f32>) {
     (image, coc)
 }
 
+/// CoC of the point scene, too small a disc for the half-size render.
+const POINT_COC: f32 = 3.0;
+/// Position `(y, x)` of the point, on an even pixel, so that a half-size render would move it to its 2x2 block's centre.
+const POINT: (usize, usize) = (52, 20);
+/// Largest distance in pixels of the blurred point's centroid from the point.
+const CENTROID_TOLERANCE: f64 = 0.1;
+
 /// Renders the scene at `quality`, whole or only `region` (x, y, z, w) of it.
 async fn render(quality: Quality, region: Option<[i32; 4]>) -> Array3<f32> {
+    let (image, coc) = scene();
+    render_frame(quality, region, image, coc, BACKGROUND_COC.abs()).await
+}
+
+/// Renders `image` with the CoC `coc` and largest CoC `max_size` at `quality`, whole or only `region` (x, y, z, w)
+/// of it.
+async fn render_frame(
+    quality: Quality,
+    region: Option<[i32; 4]>,
+    mut image: Array3<f32>,
+    coc: Array2<f32>,
+    max_size: f32,
+) -> Array3<f32> {
+    let (height, width, _) = image.dim();
     let mut settings = Settings::default();
     settings.render.resolution = UVector2 {
-        x: WIDTH as u32,
-        y: HEIGHT as u32,
+        x: width as u32,
+        y: height as u32,
     };
     settings.render.gui = false;
     settings.render.set_quality(quality);
     settings.render.set_farm_quality(quality);
     settings.defocus.set_defocus_mode(DefocusMode::Depth);
     settings.defocus.use_direct_math = true;
-    settings.defocus.circle_of_confusion.max_size = BACKGROUND_COC.abs();
+    settings.defocus.circle_of_confusion.max_size = max_size;
     let renderer = OpenDefocusRenderer::new(&mut settings).await.unwrap();
-    let (mut image, coc) = scene();
-    let full = glam::IVec4::new(0, 0, WIDTH as i32, HEIGHT as i32);
+    let full = glam::IVec4::new(0, 0, width as i32, height as i32);
     let requested = region.map_or(full, glam::IVec4::from_array);
     renderer
         .render_stripe(
@@ -109,4 +129,30 @@ async fn hardware_fast_exact_regions_match_accurate_and_join() {
             }
         }
     }
+}
+
+#[tokio::test]
+#[ignore = "requires a hardware GPU"]
+/// A single pixel blurred by a few pixels stays where it is in Fast, as in Accurate. The half-size render moved it to
+/// the centre of its 2x2 block, half a pixel off on both axes.
+async fn hardware_fast_keeps_a_slightly_blurred_point_in_place() {
+    let mut image = Array3::zeros((HEIGHT, WIDTH, 4));
+    for channel in 0..4 {
+        image[[POINT.0, POINT.1, channel]] = 1.0;
+    }
+    let coc = Array2::from_elem((HEIGHT, WIDTH), POINT_COC);
+    let fast = render_frame(Quality::Unified, None, image, coc, POINT_COC).await;
+    let (mut energy, mut y, mut x) = (0.0_f64, 0.0_f64, 0.0_f64);
+    for ((py, px, channel), &value) in fast.indexed_iter() {
+        if channel == 0 {
+            energy += f64::from(value);
+            y += f64::from(value) * py as f64;
+            x += f64::from(value) * px as f64;
+        }
+    }
+    let centroid = (y / energy - POINT.0 as f64, x / energy - POINT.1 as f64);
+    assert!(
+        centroid.0.abs() <= CENTROID_TOLERANCE && centroid.1.abs() <= CENTROID_TOLERANCE,
+        "centroid off by {centroid:?}"
+    );
 }
