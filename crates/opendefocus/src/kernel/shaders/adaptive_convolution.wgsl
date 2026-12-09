@@ -2476,8 +2476,16 @@ fn far_unoccluded() -> FarOcclusion {
     return FarOcclusion(FAR_UNOCCLUDED, 0.0, 0.0, 0.0, vec2<f32>(0.0), 0.0, 0.0, 0.0, vec2<f32>(0.0));
 }
 
+// Smallest far CoC the probe is scaled from. A ray from a far source of CoC r
+// crosses the depth of CoC t within t pixels of the destination, so a focused
+// far surface decides alone; a floor of GATHER_MIN_COC made the probe reach
+// the neighbouring pixel, where a focused surface of the near layer leaves the
+// far layer open, and drew the far surface behind it as a sharp line along
+// the side of a blurred foreground.
+const FAR_PROBE_MIN_COC: f32 = 0.25;
+
 fn far_probe_radius(center_far: LayerSample) -> f32 {
-    return FAR_PROBE_SCALE * max(abs(center_far.coc), GATHER_MIN_COC);
+    return FAR_PROBE_SCALE * max(abs(center_far.coc), FAR_PROBE_MIN_COC);
 }
 
 // Whether a far source behind the probed surface can reach a pixel whose far
