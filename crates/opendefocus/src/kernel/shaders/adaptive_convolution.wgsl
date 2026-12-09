@@ -3233,6 +3233,24 @@ fn exact_pixel(position: vec2<u32>) -> vec4<f32> {
 // Bits 26 to 29 of a tile class mark the 8 px quadrants of the tile (row-major) that the gather leaves unwritten.
 // Fast sets them to gather only its hard regions exactly; see `SKIPPED_QUADRANTS_SHIFT` in the runner.
 const SKIPPED_QUADRANTS_SHIFT: u32 = 26u;
+// Bit 30 of a tile class has the exact gather write only the tile's pixels at even coordinates of the tile grid;
+// Fast interpolates the others where it fades the exact render out. See `SPARSE_TILE` in the runner.
+const SPARSE_TILE_BIT: u32 = 30u;
+
+// Returns the pixel that the exact gather's invocation `gid` writes, and whether it writes one. In a sparse tile the
+// invocations of its first quadrant take the tile's even pixels and the others idle: every SIMD group that works is
+// full, where skipping the odd pixels in place left three of four lanes idle at the same cost.
+fn exact_position(gid: vec2<u32>) -> vec3<u32> {
+    let grid = gid + settings.tile_origin;
+    let tile = grid / 16u;
+    if any(tile >= settings.frame.zw) || (tile_classes[tile.y * settings.frame.z + tile.x] & (1u << SPARSE_TILE_BIT)) == 0u {
+        return vec3<u32>(gid, 1u);
+    }
+    let local = grid % 16u;
+    let even = tile * 16u + local * 2u;
+    if any(local >= vec2<u32>(8u)) || any(even < settings.tile_origin) { return vec3<u32>(gid, 0u); }
+    return vec3<u32>(even - settings.tile_origin, 1u);
+}
 
 // Keep the complete source hierarchy but gather only the requested output.
 // An empty region preserves the full-frame low-level diagnostic convention.
@@ -3309,7 +3327,8 @@ fn adaptive_convolution_high(
     @builtin(workgroup_id) group: vec3<u32>,
     @builtin(local_invocation_index) local_index: u32,
 ) {
-    exact_gather_pixel(gid.xy);
+    let pixel = exact_position(gid.xy);
+    if pixel.z != 0u { exact_gather_pixel(pixel.xy); }
     mark_completed(group.xy, local_index, COMPLETION_GATHER);
 }
 
@@ -3400,7 +3419,8 @@ fn adaptive_far_occlusion(
     @builtin(workgroup_id) group: vec3<u32>,
     @builtin(local_invocation_index) local_index: u32,
 ) {
-    far_occlusion_pixel(gid.xy);
+    let pixel = exact_position(gid.xy);
+    if pixel.z != 0u { far_occlusion_pixel(pixel.xy); }
     mark_completed(group.xy, local_index, COMPLETION_FAR_OCCLUSION);
 }
 

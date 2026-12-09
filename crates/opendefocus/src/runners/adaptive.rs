@@ -31,6 +31,9 @@ use super::wgpu::TileFeatures;
 /// First bit of the four tile-class bits that mark the 8 px quadrants of a tile (row-major) the gather leaves
 /// unwritten; `SKIPPED_QUADRANTS_SHIFT` in the gather shader.
 pub(crate) const SKIPPED_QUADRANTS_SHIFT: u32 = 26;
+/// Bit of a tile's skipped-quadrant mask that has the gather write only the pixels of the tile at even coordinates
+/// of the tile grid, and so of the frame; `SPARSE_TILE_BIT` in the gather shader.
+pub(crate) const SPARSE_TILE: u32 = 1 << 4;
 
 /// Pack the classifier's blur class and depth-discontinuity bit for the gather.
 /// The high bit is reserved so the kernel can select the edge-only sample tier.

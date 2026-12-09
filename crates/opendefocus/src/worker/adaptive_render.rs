@@ -77,7 +77,7 @@ struct RenderContext<'a> {
     /// Aperture resolution passed to the lens settings.
     filter_resolution: UVec2,
     /// 8 px cells of the frame, from its full-region origin, that the gather writes; `None` writes every pixel.
-    gather_cells: Option<&'a Array2<bool>>,
+    gather_cells: Option<&'a exact_regions::GatherCells>,
 }
 
 /// Full-frame source data an executor renders from.
