@@ -7,7 +7,9 @@ name: Test Natron
 # both renders its Metal adapter and the Windows runner uses the WARP software adapter.
 
 # Pull requests run it only when the plugin side changes: the plugin and the CLI share the renderer, so a
-# renderer-only change cannot make them disagree. Pushes to main also run it for renderer changes.
+# renderer-only change cannot make them disagree. Settings and CLI changes run Linux only; macOS and Windows
+# run for the plugin, its packaging and these tests, which is where the platforms differ. Pushes to main also
+# run it for renderer changes, on all three.
 on:
   pull_request:
     paths:
@@ -42,6 +44,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      platforms: ${{ github.event_name != 'pull_request' || steps.filter.outputs.platforms == 'true' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dorny/paths-filter@v4
+        id: filter
+        with:
+          filters: |
+            platforms:
+              - 'crates/opendefocus-ofx/**'
+              - 'test/natron/**'
+              - 'test/images/scenes/occlusion/**'
+              - 'xtask/src/natron.rs'
+              - 'xtask/src/installer_test.rs'
+              - 'xtask/src/package.rs'
+              - 'xtask/src/release.rs'
+              - 'packaging/**'
+              - '.github/actions/**'
+              - '.github/workflows/test-natron.yaml'
+
   natron:
     name: Natron 2.5.0 (Linux x86_64)
     runs-on: ubuntu-24.04
@@ -80,6 +107,8 @@ jobs:
           if-no-files-found: ignore
 
   natron-macos:
+    needs: changes
+    if: needs.changes.outputs.platforms == 'true'
     name: Natron 2.6 alpha (macOS arm64)
     runs-on: macos-15
     timeout-minutes: 45
@@ -119,6 +148,8 @@ jobs:
           if-no-files-found: ignore
 
   natron-windows:
+    needs: changes
+    if: needs.changes.outputs.platforms == 'true'
     name: Natron 2.5.0 (Windows x86_64)
     runs-on: windows-2025
     timeout-minutes: 45

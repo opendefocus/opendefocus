@@ -2,13 +2,13 @@ name: Test installer
 
 # Builds the OFX installer on each platform, installs it into a scratch folder, checks the
 # installed bundle, loads the plugin library and uninstalls it (cargo xtask --test-installer).
-# The macOS package is expanded instead of installed.
+# The macOS package is expanded instead of installed. Renderer changes do not run it: they do not change
+# what is packaged or how it installs, and Cargo.lock changes (releases, dependency updates) still do.
 
 on:
   pull_request:
     paths:
       - 'crates/opendefocus-ofx/**'
-      - 'crates/opendefocus/**'
       - 'packaging/**'
       - 'xtask/src/installer_test.rs'
       - 'xtask/src/package.rs'
