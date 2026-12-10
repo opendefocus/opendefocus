@@ -3487,20 +3487,7 @@ fn sampled_weight(destination: vec2<u32>, distance: vec2<f32>, coc: f32, search_
         let coverage = clamp((radius - length(shifted)) / footprint + 0.5, 0.0, 1.0);
         return vec4<f32>(search_radius * search_radius / max(radius * radius, 0.25) * coverage);
     }
-    if !per_channel_weights() {
-        let value = non_uniform(destination, distance, coc);
-        let radius = abs(coc);
-        let kernel = aperture_sample(coc, distance + value.offset, footprint).w;
-        return vec4<f32>(kernel * search_radius * search_radius / max(radius * radius, 0.25) * value.opacity);
-    }
     return aperture_weight_with_footprint(destination, distance, coc, search_radius, footprint);
-}
-// Whether the sampled weights differ per channel: under axial aberration, whose radii do, or with an aperture image
-// whose channels do. Catseye, barndoors and astigmatism weigh every channel alike, and a scalar weight lets the
-// compiler drop three of four lanes of every weight sum: computed per channel, they cost 12 % of a frame with them.
-fn per_channel_weights() -> bool {
-    return (lens_flags() & GLOBAL_AXIAL_ABERRATION) != 0u
-        || (lens_flags() & (GLOBAL_SIMPLE_DISC | GLOBAL_MONOCHROME_APERTURE)) == 0u;
 }
 // Sampled counterpart of `far_cover` over the smooth pattern of the budget:
 // each in-frame sample of the far layer inside the probe disc counts once.
@@ -3590,7 +3577,7 @@ struct SampledColor {
 
 fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_radius: f32, far_radius: f32, source_value: vec4<f32>, center_near: LayerSample, center_far: LayerSample) -> SampledColor {
     let center = vec2<f32>(destination) + vec2<f32>(0.5);
-    let per_channel = per_channel_weights();
+    let lens_active = (lens_flags() & (GLOBAL_USE_NON_UNIFORM | GLOBAL_AXIAL_ABERRATION)) != 0u || (lens_flags() & GLOBAL_SIMPLE_DISC) == 0u;
     var local_sum = vec4<f32>(0.0);
     var local_weight = vec4<f32>(0.0);
     var support_weight = vec4<f32>(0.0);
@@ -3649,7 +3636,7 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
     let far = sampled_far_gather(destination, count, offset_base, far_radius, probe, occlusion);
     let far_sum = far.sum;
     var far_weight = far.weight;
-    if !per_channel {
+    if !lens_active {
         local_weight = vec4<f32>(local_weight.w);
         support_weight = vec4<f32>(support_weight.w);
         occupied_support = vec4<f32>(occupied_support.w);
