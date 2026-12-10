@@ -254,7 +254,10 @@ mod tests {
         };
         assert_eq!(settings(0)["non_uniform"], json!({}));
         assert_eq!(settings(1)["non_uniform"]["catseye"]["enable"], true);
-        assert_eq!(settings(5)["non_uniform"]["spherical_aberration"]["enable"], true);
+        assert_eq!(
+            settings(5)["non_uniform"]["spherical_aberration"]["enable"],
+            true
+        );
         assert_eq!(settings(6)["non_uniform"]["eclipsed_bokeh"], true);
         assert!(
             workloads
