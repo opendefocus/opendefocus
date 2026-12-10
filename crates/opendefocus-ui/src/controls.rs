@@ -1,5 +1,5 @@
 //! Control panel of the viewer: a side panel on wide windows or a bottom sheet on phones, with
-//! the defocus, bokeh and non-uniform settings tabs and the render row.
+//! the defocus, bokeh, non-uniform and post settings tabs and the render row.
 
 use super::{DefocusMode, FilterMode, FilterType, Quality, ResultMode, Viewer, choose, egui};
 use crate::{
@@ -123,10 +123,15 @@ impl Viewer {
             });
         });
         ui.add_space(10.0);
-        tabs(ui, &mut self.tab, &["Defocus", "Bokeh", "Non-uniform"]);
+        tabs(
+            ui,
+            &mut self.tab,
+            &["Defocus", "Bokeh", "Non-uniform", "Post"],
+        );
         changed |= match self.tab {
             1 => self.bokeh_controls(ui),
             2 => self.non_uniform_controls(ui),
+            3 => self.post_controls(ui),
             _ => self.defocus_controls(ui),
         };
         if changed {
@@ -436,6 +441,37 @@ impl Viewer {
             changed |= slider(ui, &mut bokeh.aspect_ratio, 0.0..=2.0, "aspect ratio");
         });
 
+        changed
+    }
+
+    /// Draws the post tab: diffusion and bloom.
+    ///
+    /// Returns true if any setting changed.
+    fn post_controls(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut changed = false;
+        let post = &mut self.settings.post;
+        section(ui, "Diffusion");
+        changed |= ui
+            .checkbox(&mut post.diffusion.enable, "Enable diffusion")
+            .changed();
+        ui.add_enabled_ui(post.diffusion.enable, |ui| {
+            changed |= slider(
+                ui,
+                &mut post.diffusion.amount,
+                0.0..=1.0,
+                "diffusion amount",
+            );
+            changed |= slider(ui, &mut post.diffusion.size, 0.0..=0.2, "diffusion size");
+        });
+        section(ui, "Bloom");
+        changed |= ui
+            .checkbox(&mut post.bloom.enable, "Enable bloom")
+            .changed();
+        ui.add_enabled_ui(post.bloom.enable, |ui| {
+            changed |= slider(ui, &mut post.bloom.amount, 0.0..=1.0, "bloom amount");
+            changed |= slider(ui, &mut post.bloom.size, 0.0..=0.2, "bloom size");
+            changed |= slider_unclamped(ui, &mut post.bloom.threshold, 0.0..=10.0, "threshold");
+        });
         changed
     }
 

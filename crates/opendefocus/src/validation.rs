@@ -108,7 +108,27 @@ pub fn validate_adaptive_settings(settings: &datamodel::Settings) -> Result<()> 
     if !settings.render.center.x.is_finite() || !settings.render.center.y.is_finite() {
         return reject("lens center must be finite");
     }
-    validate_lens_effects(&settings.non_uniform)
+    validate_lens_effects(&settings.non_uniform)?;
+    validate_post_effects(&settings.post)
+}
+
+/// Rejects diffusion and bloom parameters that are non-finite or outside their range: amounts from 0 to 1, sizes from
+/// 0 to 1 of the frame width, and a nonnegative threshold. Disabled effects are not checked.
+///
+/// # Errors
+/// Returns [`Error::AdaptiveSettingsUnsupported`] naming the rejected setting.
+fn validate_post_effects(post: &datamodel::post::Settings) -> Result<()> {
+    let unit = |value: f32| (0.0..=1.0).contains(&value);
+    if post.diffusion.enable && !(unit(post.diffusion.amount) && unit(post.diffusion.size)) {
+        return reject("diffusion amount and size must be between 0 and 1");
+    }
+    if post.bloom.enable && !(unit(post.bloom.amount) && unit(post.bloom.size)) {
+        return reject("bloom amount and size must be between 0 and 1");
+    }
+    if post.bloom.enable && !(post.bloom.threshold.is_finite() && post.bloom.threshold >= 0.0) {
+        return reject("bloom threshold must be finite and nonnegative");
+    }
+    Ok(())
 }
 
 /// Rejects an unknown CoC depth math or an invalid physical camera.

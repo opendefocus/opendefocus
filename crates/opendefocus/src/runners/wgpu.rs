@@ -17,6 +17,8 @@ mod integral_trees;
 mod near_map;
 /// Compute pipeline creation for the adaptive shaders.
 mod pipelines;
+/// Diffusion and bloom scatter dispatch.
+mod post;
 /// Layer preparation dispatch: near and far initialization, jump flooding and composition.
 mod prepare;
 /// Focal and bokeh preview dispatch.
@@ -119,6 +121,18 @@ struct PyramidParams {
 
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
+/// Uniform parameters of one post pass dispatch.
+struct PostParams {
+    /// Source width and height, then target width and height, in texels.
+    sizes: [u32; 4],
+    /// Weight of the target level, weight of the coarser level, and the scattered share.
+    weights: [f32; 4],
+    /// Bloom threshold, knee, and 1 when only the light above the threshold scatters.
+    bloom: [f32; 4],
+}
+
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
 /// Uniform parameters of one gather dispatch.
 struct GatherParams {
     /// Frame dimensions and origin, packed into four words as the gather shader reads them.
@@ -202,6 +216,8 @@ pub struct WgpuRunner {
     adaptive_stream_compact: std::sync::OnceLock<wgpu::ComputePipeline>,
     /// Focal and bokeh preview pipeline, built on first use.
     adaptive_preview: std::sync::OnceLock<wgpu::ComputePipeline>,
+    /// Diffusion and bloom pipelines, built on first use.
+    post: std::sync::OnceLock<post::PostPipelines>,
     /// Sample offset table buffer, created by `new_adaptive`.
     adaptive_sample_offsets: Option<wgpu::Buffer>,
     /// Name of the graphics backend, such as Metal.
@@ -479,6 +495,7 @@ impl WgpuRunner {
             adaptive_convolution_stream_high: std::sync::Arc::default(),
             adaptive_stream_compact: std::sync::OnceLock::new(),
             adaptive_preview: std::sync::OnceLock::new(),
+            post: std::sync::OnceLock::new(),
             adaptive_sample_offsets: None,
             backend_name,
             adapter_name,

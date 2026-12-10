@@ -66,7 +66,7 @@ preview path. Disc and Bladed previews use the same resolution/aspect format as
 Nuke and can be rendered without loading a source or depth image.
 A cropped custom filter image can also be loaded. Non-uniform controls expose
 catseye, astigmatism, barndoors, axial aberration, their inversions, and the
-screen-space center. The quality choice is Fast (sampled gather: fastest, approximate) or Accurate (exact source-pixel integration: slowest, highest precision) and applies to all groups; the viewer starts on Accurate. The viewer renders through WGPU.
+screen-space center. The Post tab exposes diffusion and bloom. The quality choice is Fast (sampled gather: fastest, approximate) or Accurate (exact source-pixel integration: slowest, highest precision) and applies to all groups; the viewer starts on Accurate. The viewer renders through WGPU.
 
 Rendering updates the viewer progressively as each horizontal stripe completes.
 During rendering, a thin white line marks the bottom of the latest completed

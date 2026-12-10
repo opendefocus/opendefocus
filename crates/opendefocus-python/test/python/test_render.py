@@ -111,6 +111,20 @@ def test_lens_effects_are_centred_on_the_image(renderer: opendefocus.Renderer) -
     assert np.allclose(alpha, alpha[:, ::-1], atol=0.005), "bokeh not mirrored"
 
 
+def test_diffusion_and_bloom_scatter_light(renderer: opendefocus.Renderer) -> None:
+    """Diffusion and bloom spread a highlight into a halo and keep light and alpha."""
+    image = np.zeros((SIZE, SIZE, 4), dtype=np.float32)
+    image[SIZE // 2, SIZE // 2] = 100.0
+    settings = opendefocus.Settings()
+    plain = renderer.render(image, settings=settings)
+    settings.post.diffusion.enable = True
+    settings.post.bloom.enable = True
+    result = renderer.render(image, settings=settings)
+    assert not np.allclose(result[..., :3], plain[..., :3])
+    assert np.isclose(result[..., :3].sum(), plain[..., :3].sum(), rtol=1e-3)
+    assert np.array_equal(result[..., 3], plain[..., 3])
+
+
 def test_unknown_setting_is_an_error(renderer: opendefocus.Renderer) -> None:
     """An unknown setting raises `Error` naming its path."""
     with pytest.raises(
