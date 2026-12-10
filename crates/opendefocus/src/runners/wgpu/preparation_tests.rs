@@ -628,8 +628,9 @@ async fn hardware_far_layer_uses_uncontaminated_color_at_depth_edges() {
 
 #[tokio::test]
 #[ignore = "requires an available hardware GPU"]
-/// Hardware check that the pyramid preserves layer energy and odd edges.
-async fn hardware_pyramid_preserves_layers_energy_and_odd_edges() {
+/// Hardware check that the pyramid keeps the layers apart and weighs an odd 3x3 source with the [1 3 3 1] tent: the
+/// corner pixel carries 3 x 3 of the 7 x 7 the cell's taps inside the source sum to.
+async fn hardware_pyramid_tent_weights_layers_at_odd_edges() {
     let runner = WgpuRunner::new_adaptive()
         .await
         .expect("hardware GPU required");
@@ -660,12 +661,12 @@ async fn hardware_pyramid_preserves_layers_energy_and_odd_edges() {
         [(3, 3), (1, 1)]
     );
     let mixed = pyramid.levels[1].pixels[0];
-    assert!((mixed.near_rgba[0] - 4.0 / 9.0).abs() < 1e-6);
+    assert!((mixed.near_rgba[0] - 4.0 * 9.0 / 49.0).abs() < 1e-6);
     assert_eq!(mixed.near_coc, -4.0);
-    assert!((mixed.near_valid - 1.0 / 9.0).abs() < 1e-6);
-    assert!((mixed.far_rgba[2] - 0.4 * 8.0 / 9.0).abs() < 1e-6);
+    assert!((mixed.near_valid - 9.0 / 49.0).abs() < 1e-6);
+    assert!((mixed.far_rgba[2] - 0.4 * 40.0 / 49.0).abs() < 1e-6);
     assert_eq!(mixed.far_coc, 2.0);
-    assert!((mixed.far_valid - 8.0 / 9.0).abs() < 1e-6);
+    assert!((mixed.far_valid - 40.0 / 49.0).abs() < 1e-6);
     assert!(pyramid.levels.iter().flat_map(|l| &l.pixels).all(|pixel| {
         pixel
             .near_rgba

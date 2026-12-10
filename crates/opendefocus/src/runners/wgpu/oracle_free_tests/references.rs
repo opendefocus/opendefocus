@@ -175,8 +175,9 @@ pub(super) fn moments(image: &Array3<f32>, channel: usize) -> (f64, f64, f64, f6
 }
 
 /// One pyramid reduction step in f64 (see `adaptive_pyramid.wgsl`): colours are
-/// the mean over the cell, `CoC`s the valid-weighted mean, valid the mean; the
-/// last row and column absorb an odd source edge.
+/// the [1 3 3 1] tent-weighted mean of the four rows and columns from one before
+/// the cell on, `CoC`s the valid-weighted mean, valid the mean; taps beyond the
+/// source drop out.
 pub(super) fn reduce_reference(
     source: &[AdaptiveLayerPixel],
     (sw, sh): (usize, usize),
@@ -185,33 +186,31 @@ pub(super) fn reduce_reference(
     let mut out = Vec::with_capacity(tw * th);
     for ty in 0..th {
         for tx in 0..tw {
-            let x1 = if tx + 1 == tw {
-                sw
-            } else {
-                (tx * 2 + 2).min(sw)
-            };
-            let y1 = if ty + 1 == th {
-                sh
-            } else {
-                (ty * 2 + 2).min(sh)
-            };
             let mut color = [0.0f64; 8];
             let (mut near_coc, mut far_coc, mut near_valid, mut far_valid, mut count) =
                 (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
-            for y in ty * 2..y1 {
-                for x in tx * 2..x1 {
+            let tent = [1.0f64, 3.0, 3.0, 1.0];
+            for (dy, wy) in tent.iter().enumerate() {
+                let Some(y) = (ty * 2 + dy).checked_sub(1).filter(|&y| y < sh) else {
+                    continue;
+                };
+                for (dx, wx) in tent.iter().enumerate() {
+                    let Some(x) = (tx * 2 + dx).checked_sub(1).filter(|&x| x < sw) else {
+                        continue;
+                    };
+                    let w = wx * wy;
                     let p = source[y * sw + x];
-                    let nv = p.near_valid.clamp(0.0, 1.0) as f64;
-                    let fv = p.far_valid.clamp(0.0, 1.0) as f64;
+                    let nv = p.near_valid.clamp(0.0, 1.0) as f64 * w;
+                    let fv = p.far_valid.clamp(0.0, 1.0) as f64 * w;
                     for c in 0..4 {
-                        color[c] += p.near_rgba[c] as f64;
-                        color[4 + c] += p.far_rgba[c] as f64;
+                        color[c] += p.near_rgba[c] as f64 * w;
+                        color[4 + c] += p.far_rgba[c] as f64 * w;
                     }
                     near_coc += p.near_coc as f64 * nv;
                     far_coc += p.far_coc as f64 * fv;
                     near_valid += nv;
                     far_valid += fv;
-                    count += 1.0;
+                    count += w;
                 }
             }
             let color = color.map(|v| (v / count) as f32);
@@ -296,13 +295,14 @@ fn pyramid_reference_follows_the_odd_edge_rule() {
     };
     let reduced = reduce_reference(&pixels, (3, 3), (1, 1));
     let mixed = reduced[0];
-    assert!((mixed.near_rgba[0] - 4.0 / 9.0).abs() < 1e-6);
+    // The corner pixel carries tent weight 3 x 3 of the 7 x 7 that the 3x3 source gives the cell.
+    assert!((mixed.near_rgba[0] - 4.0 * 9.0 / 49.0).abs() < 1e-6);
     assert_eq!(mixed.near_coc, -4.0);
-    assert!((mixed.near_valid - 1.0 / 9.0).abs() < 1e-6);
-    assert!((mixed.far_rgba[2] - 0.4 * 8.0 / 9.0).abs() < 1e-6);
+    assert!((mixed.near_valid - 9.0 / 49.0).abs() < 1e-6);
+    assert!((mixed.far_rgba[2] - 0.4 * 40.0 / 49.0).abs() < 1e-6);
     assert_eq!(mixed.far_coc, 2.0);
-    assert!((mixed.far_valid - 8.0 / 9.0).abs() < 1e-6);
-    // 5 -> 2 columns: the second cell spans three source columns.
+    assert!((mixed.far_valid - 40.0 / 49.0).abs() < 1e-6);
+    // 5 -> 2 columns: the first cell weighs columns 0..=2 by 3, 3, 1, the second columns 1..=4 by 1, 3, 3, 1.
     let row = (0..5)
         .map(|x| AdaptiveLayerPixel {
             far_rgba: [x as f32; 4],
@@ -311,6 +311,6 @@ fn pyramid_reference_follows_the_odd_edge_rule() {
         })
         .collect::<Vec<_>>();
     let reduced = reduce_reference(&row, (5, 1), (2, 1));
-    assert_eq!(reduced[0].far_rgba[0], 0.5);
-    assert_eq!(reduced[1].far_rgba[0], 3.0);
+    assert!((reduced[0].far_rgba[0] - 5.0 / 7.0).abs() < 1e-6);
+    assert!((reduced[1].far_rgba[0] - 2.5).abs() < 1e-6);
 }

@@ -250,11 +250,11 @@ fn texture_uv(position: vec2<f32>) -> vec2<f32> {
     return position / vec2<f32>(settings.frame.xy);
 }
 
-// Coordinates of frame `position` in layer mip `level`. A mip texel averages
-// the 2^level frame pixels from its corner on, the last texel of an odd side
-// the leftover row too, so the mip spans its texels times 2^level pixels, not
-// the frame: frame coordinates drifted up to 12 pixels off at the bottom of a
-// 540-row frame's fourth mip.
+// Coordinates of frame `position` in layer mip `level`. A mip texel is centred
+// on the 2^level frame pixels from its corner on, and the last texel of an odd
+// side reaches over the leftover row, so the mip spans its texels times 2^level
+// pixels, not the frame: frame coordinates drifted up to 12 pixels off at the
+// bottom of a 540-row frame's fourth mip.
 fn level_uv(position: vec2<f32>, level: f32) -> vec2<f32> {
     let texels = vec2<f32>(textureDimensions(near_color, u32(level)));
     return position / (texels * exp2(level));
@@ -3600,6 +3600,9 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
         occlusion = far_occlusion_from_cover(probe, sampled_far_cover(center, probe));
     }
     if center_blur > 0.0 { occlusion.eclipse = near_eclipse_range(destination); }
+    // A foreground disc lies shifted by its phase (`disc_phase`); a pattern centred on the destination left part of
+    // it unsampled and drew the near blur up to a pixel off Accurate's.
+    let near_phase = disc_phase(1.0) * near_radius / pixel_aspect_scale();
     let astigmatic = !PLAIN_CIRCLE && (lens_flags() & GLOBAL_USE_NON_UNIFORM) != 0u && (non_uniform_flags() & 0x10u) != 0u;
     for (var i = 0u; i < count; i++) {
         let offset_index = offset_base + i * 2u;
@@ -3607,7 +3610,7 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
         if near_radius > 0.5 {
             let pattern_radius = length(offset);
             let area_weight = 2.0 * pattern_radius * pattern_radius;
-            let near_offset = offset * (near_radius * pattern_radius) * extent;
+            let near_offset = offset * (near_radius * pattern_radius) * extent - near_phase;
             let position = center + near_offset;
             let sample_radius = near_radius * pattern_radius * 1.41421356237;
             let footprint = sample_radius / axis_count;

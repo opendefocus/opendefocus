@@ -102,16 +102,15 @@ async fn hardware_gather_matches_brute_force_disc_mean_on_gradients() {
     }
 }
 
-/// Plan item 3, pyramid part. The GPU mip chain must equal the box-mean
-/// reference in [`reduce_reference`] (which copies the odd-edge rule of
-/// `adaptive_pyramid.wgsl` and the removed stage test: the last row/column
-/// absorbs an odd source edge, colours are cell means, `CoC` is the
-/// valid-weighted mean, valid is the mean). Level 0 must be the input. The
+/// Plan item 3, pyramid part. The GPU mip chain must equal the tent-filtered
+/// reference in [`reduce_reference`] (which copies `adaptive_pyramid.wgsl`:
+/// colours are [1 3 3 1] tent-weighted means with taps beyond the source
+/// dropped, `CoC` is the valid-weighted mean, valid is the mean). Level 0 must be the input. The
 /// mixed validity/CoC scene keeps the near and far layers separate.
 /// Tolerance 1e-5 relative (measured 2e-6).
 #[tokio::test]
 #[ignore = "requires an available hardware GPU"]
-async fn hardware_pyramid_matches_box_mean_reference() {
+async fn hardware_pyramid_matches_tent_reference() {
     let runner = runner().await;
     for (w, h) in [
         (16, 16),
