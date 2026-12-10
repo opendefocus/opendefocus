@@ -351,10 +351,41 @@ fn prepared_far_metadata_reaches_focused_output_tiles() {
         pixels,
         near_edge_distance: vec![-1.0; 64 * 16],
     };
-    let packed = adaptive_layer_search_radii(&prepared, 105.0, glam::UVec2::ZERO);
+    let packed = adaptive_layer_search_radii(&prepared, 105.0, glam::UVec2::ZERO, None);
 
     assert_eq!(&packed[..4], &[0.0; 4]);
     assert_eq!(packed[4 + 2], 40.0);
+}
+
+#[test]
+/// Verifies astigmatism widens the search: a near source at the frame corner reaches a tile beyond its CoC by its
+/// astigmatic reach, which a plain disc does not.
+fn astigmatic_search_reaches_beyond_the_coc() {
+    let mut pixels = vec![AdaptiveLayerPixel::zeroed(); 64 * 16];
+    pixels[0].near_coc = 20.0;
+    pixels[0].near_valid = 1.0;
+    let prepared = PreparedLayers {
+        width: 64,
+        height: 16,
+        pixels,
+        near_edge_distance: vec![-1.0; 64 * 16],
+    };
+    let lens = crate::convolve_settings::ConvolveSettings {
+        flags: crate::convolve_settings::GlobalFlags::USE_NON_UNIFORM.bits(),
+        non_uniform_flags: crate::convolve_settings::NonUniformFlags::ASTIGMATISM_ENABLED.bits(),
+        resolution: glam::UVec2::new(64, 16),
+        center: glam::Vec2::new(32.0, 8.0),
+        astigmatism_amount: 0.5,
+        astigmatism_gamma: 1.0,
+        pixel_aspect: 1.0,
+        ..Default::default()
+    };
+    // Tile 2 starts 32 px from the source's tile: 16 px of gap, so a CoC of 20 reaches it, tile 3 at 32 px only
+    // through the warp.
+    let plain = adaptive_layer_search_radii(&prepared, 105.0, glam::UVec2::ZERO, None);
+    let astigmatic = adaptive_layer_search_radii(&prepared, 105.0, glam::UVec2::ZERO, Some(&lens));
+    assert_eq!(&plain[..4], &[20.0, 20.0, 20.0, 0.0]);
+    assert_eq!(&astigmatic[..4], &[20.0; 4]);
 }
 
 #[test]
@@ -371,7 +402,7 @@ fn layer_search_radii_preserve_offset_classifier_tiles() {
         pixels,
         near_edge_distance: vec![-1.0; 32],
     };
-    let radii = adaptive_layer_search_radii(&prepared, 1.0, glam::UVec2::new(15, 0));
+    let radii = adaptive_layer_search_radii(&prepared, 1.0, glam::UVec2::new(15, 0), None);
     assert_eq!(radii.len(), 6);
     assert_eq!(radii[0], 1.0);
     assert_eq!(radii[3 + 2], 1.0);
