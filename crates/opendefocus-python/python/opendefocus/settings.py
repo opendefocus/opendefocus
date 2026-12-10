@@ -417,7 +417,7 @@ class NonUniform:
 
 @dataclass
 class Diffusion:
-    """Diffusion filter or veiling glare: a share of all light scatters into a wide, soft halo.
+    """Diffusion filter or veiling glare: a share of all light scatters into a halo.
 
     The total light stays the same and alpha does not scatter.
 
@@ -436,7 +436,7 @@ class Diffusion:
 
 @dataclass
 class Bloom:
-    """Bloom: the light above a threshold scatters into a wide, soft halo around highlights.
+    """Bloom: the light above a threshold scatters into a soft halo around highlights.
 
     The total light stays the same and alpha does not scatter.
 
@@ -459,7 +459,7 @@ class Bloom:
 
 @dataclass
 class Post:
-    """Effects that scatter light across the rendered frame; diffusion runs before bloom.
+    """Effects that scatter light across the frame; diffusion runs before bloom.
 
     Attributes:
         diffusion: Diffusion filter.

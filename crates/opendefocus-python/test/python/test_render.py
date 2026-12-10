@@ -112,7 +112,7 @@ def test_lens_effects_are_centred_on_the_image(renderer: opendefocus.Renderer) -
 
 
 def test_diffusion_and_bloom_scatter_light(renderer: opendefocus.Renderer) -> None:
-    """Diffusion and bloom spread a highlight into a halo and keep the total light and the alpha."""
+    """Diffusion and bloom spread a highlight into a halo and keep light and alpha."""
     image = np.zeros((SIZE, SIZE, 4), dtype=np.float32)
     image[SIZE // 2, SIZE // 2] = 100.0
     settings = opendefocus.Settings()
