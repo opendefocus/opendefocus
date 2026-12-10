@@ -346,7 +346,7 @@ class AxialAberration:
 
 @dataclass
 class SphericalAberration:
-    """Spherical aberration: discs with a bright rim behind the focus plane and a bright core in front of it.
+    """Spherical aberration: a bright rim behind focus and a bright core in front.
 
     See
     https://opendefocus.github.io/opendefocus/detailed/non_uniform/spherical_aberration.html.
@@ -427,7 +427,9 @@ class NonUniform:
 
     catseye: Catseye = field(default_factory=Catseye)
     axial_aberration: AxialAberration = field(default_factory=AxialAberration)
-    spherical_aberration: SphericalAberration = field(default_factory=SphericalAberration)
+    spherical_aberration: SphericalAberration = field(
+        default_factory=SphericalAberration,
+    )
     astigmatism: Astigmatism = field(default_factory=Astigmatism)
     barndoors: Barndoors = field(default_factory=Barndoors)
     inverse_foreground: bool = True
