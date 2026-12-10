@@ -1,5 +1,6 @@
 //! Conservative per-tile gather radii: how far each 16x16 output tile must look for contributing near and far source tiles.
 use super::PreparedLayers;
+use crate::convolve_settings::ConvolveSettings;
 use crate::runners::wgpu::TileFeatures;
 
 /// Compute a conservative near-layer gather radius for each 16x16 output tile.
@@ -13,9 +14,13 @@ pub fn adaptive_near_search_radii(
     tiles_y: usize,
     max_radius_px: f32,
 ) -> Vec<f32> {
-    adaptive_search_radii(features, tiles_x, tiles_y, max_radius_px, |feature| {
-        feature.values[0].max(feature.values[1]).max(0.0)
-    })
+    adaptive_search_radii(
+        features,
+        (tiles_x, tiles_y),
+        max_radius_px,
+        &|_| 1.0,
+        |feature| feature.values[0].max(feature.values[1]).max(0.0),
+    )
 }
 
 /// Compute a conservative far-layer gather radius for every 16x16 output tile.
@@ -28,17 +33,22 @@ pub fn adaptive_far_search_radii(
     tiles_y: usize,
     max_radius_px: f32,
 ) -> Vec<f32> {
-    adaptive_search_radii(features, tiles_x, tiles_y, max_radius_px, |feature| {
-        (-feature.values[0].min(feature.values[1])).max(0.0)
-    })
+    adaptive_search_radii(
+        features,
+        (tiles_x, tiles_y),
+        max_radius_px,
+        &|_| 1.0,
+        |feature| (-feature.values[0].min(feature.values[1])).max(0.0),
+    )
 }
 
-/// Return tile reaches in kernel buffer order: N near radii followed by N far radii.
+/// Returns the gather radius of every tile of a `tiles` (columns, rows) grid: the largest radius of the source tiles
+/// that reach it within `max_radius_px`. A source tile of radius `r` reaches `r` times `reach(index)` pixels.
 pub(crate) fn adaptive_search_radii(
     features: &[TileFeatures],
-    tiles_x: usize,
-    tiles_y: usize,
+    (tiles_x, tiles_y): (usize, usize),
     max_radius_px: f32,
+    reach: &dyn Fn(usize) -> f32,
     radius_from_feature: impl Fn(&TileFeatures) -> f32,
 ) -> Vec<f32> {
     /// Tile edge length in pixels, used to turn tile gaps into pixel distances.
@@ -59,12 +69,14 @@ pub(crate) fn adaptive_search_radii(
             for source_y in start_y..end_y {
                 let gap_y = source_y.abs_diff(tile_y).saturating_sub(1) * TILE_SIZE;
                 for source_x in start_x..end_x {
-                    let source_radius = source_radii[source_y * tiles_x + source_x];
+                    let source = source_y * tiles_x + source_x;
+                    let source_radius = source_radii[source];
                     if source_radius <= 0.5 {
                         continue;
                     }
                     let gap_x = source_x.abs_diff(tile_x).saturating_sub(1) * TILE_SIZE;
-                    if gap_x as f32 <= source_radius && gap_y as f32 <= source_radius {
+                    let source_reach = source_radius * reach(source);
+                    if gap_x as f32 <= source_reach && gap_y as f32 <= source_reach {
                         radius = radius.max(source_radius);
                     }
                 }
@@ -120,12 +132,14 @@ fn layer_tile_bounds(
 
 /// Derive reach from the canonical layer metadata so preparation polarity and
 /// classifier sign conventions cannot disagree during gather.
-/// Returns per-tile gather radii derived from the prepared layers, offset by `tile_origin`.
-/// Each tile's extreme CoC comes from its valid pixels, so the reach follows the canonical sign convention.
+/// Returns per-tile gather radii derived from the prepared layers, offset by `tile_origin`: the near radii, then the
+/// far radii. Each tile's extreme CoC comes from its valid pixels, so the reach follows the canonical sign
+/// convention. With `lens`, a source tile reaches as far as its astigmatic warp lets it (`astigmatic_reach`).
 pub(crate) fn adaptive_layer_search_radii(
     prepared: &PreparedLayers,
     max_radius_px: f32,
     tile_origin: glam::UVec2,
+    lens: Option<&ConvolveSettings>,
 ) -> Vec<f32> {
     let tiles_x = (prepared.width + tile_origin.x as usize).div_ceil(16);
     let tiles_y = (prepared.height + tile_origin.y as usize).div_ceil(16);
@@ -141,5 +155,27 @@ pub(crate) fn adaptive_layer_search_radii(
             })
             .collect(),
     );
-    adaptive_near_far_search_radii(&bounds, tiles_x, tiles_y, max_radius_px)
+    let reach = |index: usize| {
+        lens.map_or(1.0, |lens| {
+            let corner = glam::Vec2::new((index % tiles_x) as f32, (index / tiles_x) as f32) * 16.0
+                - tile_origin.as_vec2()
+                + glam::Vec2::new(lens.full_region.x as f32, lens.full_region.y as f32);
+            lens.astigmatic_reach(corner, corner + 15.0)
+        })
+    };
+    let mut radii = adaptive_search_radii(
+        &bounds,
+        (tiles_x, tiles_y),
+        max_radius_px,
+        &reach,
+        |feature| feature.values[0].max(feature.values[1]).max(0.0),
+    );
+    radii.extend(adaptive_search_radii(
+        &bounds,
+        (tiles_x, tiles_y),
+        max_radius_px,
+        &reach,
+        |feature| (-feature.values[0].min(feature.values[1])).max(0.0),
+    ));
+    radii
 }

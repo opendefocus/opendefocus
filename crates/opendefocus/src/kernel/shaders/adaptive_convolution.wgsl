@@ -487,6 +487,20 @@ fn set_astigmatism_rotation(position: vec2<u32>) {
     astigmatism_rotation = rotation;
 }
 
+// Share of a source's distance by which the astigmatic warp moves it per unit of amount: `0.4` times the kernel's `2`.
+const ASTIGMATIC_WARP: f32 = 0.8;
+// Smallest share of a source's distance the warp may leave before `astigmatic_reach` gives up.
+const MIN_ASTIGMATIC_SQUEEZE: f32 = 0.1;
+
+// `ConvolveSettings::astigmatic_reach`: how many times its CoC a source in the frame rectangle from `low` to `high`
+// can reach through the astigmatic warp, or the largest float where the warp may fold distant sources in.
+fn astigmatic_reach(low: vec2<f32>, high: vec2<f32>) -> f32 {
+    if lens.pixel_aspect != 1.0 { return 3.402823e38; }
+    let screen = pow(max(abs(low - lens.center), abs(high - lens.center)) / screen_normalizer(), vec2<f32>(1.0 / lens.astigmatism_gamma));
+    let squeeze = 1.0 - ASTIGMATIC_WARP * abs(lens.astigmatism_amount) * length(screen);
+    return select(1.0 / squeeze, 3.402823e38, squeeze < MIN_ASTIGMATIC_SQUEEZE);
+}
+
 // Offset the astigmatism adds to the distance of a source at `distance` from `position`. It does not depend on the
 // CoC, so a caller weighing one source at several radii takes it once.
 fn astigmatic_offset(position: vec2<u32>, distance: vec2<f32>) -> vec2<f32> {
@@ -495,7 +509,7 @@ fn astigmatic_offset(position: vec2<u32>, distance: vec2<f32>) -> vec2<f32> {
     let screen = lens_screen(position, corrected_distance);
     if all(real_position - screen == vec2<f32>(0.0)) { return vec2<f32>(0.0); }
     let rotation = astigmatism_rotation;
-    let warp = corrected_distance * (0.8 * lens.astigmatism_amount);
+    let warp = corrected_distance * (ASTIGMATIC_WARP * lens.astigmatism_amount);
     let rotated = vec2<f32>(
         warp.x * rotation.y + warp.y * rotation.x,
         -warp.x * rotation.z + warp.y * rotation.w,
@@ -3748,8 +3762,12 @@ fn sampled_pixel(position: vec2<u32>) -> SampledColor {
     if arrayLength(&near_search_radii) >= tile_count * 2u { far_radius = max(tile_radius(position.x, position.y, tile_count), far_radius); }
     far_radius = clamp(far_radius, 0.0, settings.radius.x);
     if (lens_flags() & GLOBAL_USE_NON_UNIFORM) != 0u && (non_uniform_flags() & 0x10u) != 0u {
-        near_radius = settings.radius.x;
-        far_radius = max(settings.radius.x, 1.0);
+        // The search radii reach as far as the warp lets each source (`astigmatic_reach` on the CPU); the samples
+        // must cover that reach from here, within the largest radius.
+        let real = vec2<f32>(lens.full_region.xy) + center;
+        let reach = astigmatic_reach(real - settings.radius.x, real + settings.radius.x);
+        near_radius = select(settings.radius.x, min(near_radius * reach, settings.radius.x), reach < 3.0e38);
+        far_radius = select(max(settings.radius.x, 1.0), min(far_radius * reach, max(settings.radius.x, 1.0)), reach < 3.0e38);
     }
     // Every tile takes the detail pattern. Over a wide blur the smooth pattern's samples lie a fifth of the radius
     // apart, and texture the classifier calls smooth aliased into blotches up to 13 % off the exact render.

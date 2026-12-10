@@ -184,6 +184,13 @@ pub(crate) fn is_square_pixel_aspect(pixel_aspect: f32) -> bool {
     pixel_aspect.total_cmp(&1.0).is_eq()
 }
 
+/// Share of a source's distance by which the astigmatic warp moves it per unit of amount (`0.4` times the
+/// kernel's `2` in the gather).
+pub const ASTIGMATIC_WARP: f32 = 0.8;
+/// Smallest share of a source's distance the astigmatic warp may leave, below which `astigmatic_reach` gives up:
+/// a reach of ten times the CoC is the whole search anyway.
+pub const MIN_ASTIGMATIC_SQUEEZE: f32 = 0.1;
+
 impl ConvolveSettings {
     /// Returns the weight of one sample for a CoC radius in pixels.
     /// The ring point counts are summed until the radius is covered, and the result is `1 / total_points`, capped at `LARGEST_WEIGHT`.
@@ -224,6 +231,47 @@ impl ConvolveSettings {
             (self.full_region.x as u32) + coordinates.x,
             (self.full_region.y as u32) + coordinates.y,
         )
+    }
+
+    /// Returns how many times its CoC a source in the frame rectangle from `low` to `high` (frame positions, x and
+    /// y) can reach through the astigmatic warp, 1 without astigmatism. The warp moves a source at distance `d` by
+    /// `ASTIGMATIC_WARP * amount * d` scaled per axis by the source's screen position, along rows of a rotation that
+    /// may be parallel, so it shortens `d` by at most that times the length of the scaled screen position. Infinite
+    /// where the warp may fold a distant source onto the destination.
+    #[must_use]
+    pub fn astigmatic_reach(&self, low: Vec2, high: Vec2) -> f32 {
+        let lens_effects =
+            GlobalFlags::from_bits_truncate(self.flags).contains(GlobalFlags::USE_NON_UNIFORM);
+        let astigmatic = NonUniformFlags::from_bits_truncate(self.non_uniform_flags)
+            .contains(NonUniformFlags::ASTIGMATISM_ENABLED);
+        if !lens_effects || !astigmatic || self.astigmatism_amount == 0.0 {
+            return 1.0;
+        }
+        // shortcut: anamorphic pixels warp an aspect-corrected distance, which this bound leaves out; it keeps
+        // the full reach there until someone needs astigmatism with a pixel aspect faster.
+        if (self.pixel_aspect - 1.0).abs() > f32::EPSILON {
+            return f32::INFINITY;
+        }
+        let normalizer = Vec2::new(
+            if self.center.x == 0.0 {
+                self.resolution.x as f32 * 0.5
+            } else {
+                self.center.x
+            },
+            if self.center.y == 0.0 {
+                self.resolution.y as f32 * 0.5
+            } else {
+                self.center.y
+            },
+        );
+        let screen = ((low - self.center).abs().max((high - self.center).abs()) / normalizer)
+            .powf(1.0 / self.astigmatism_gamma);
+        let squeeze = 1.0 - ASTIGMATIC_WARP * self.astigmatism_amount.abs() * screen.length();
+        if squeeze < MIN_ASTIGMATIC_SQUEEZE {
+            f32::INFINITY
+        } else {
+            1.0 / squeeze
+        }
     }
 
     /// Returns the radius of each channel (red, green, blue, alpha) of a disc of signed `coc` under axial
@@ -432,5 +480,48 @@ mod tests {
         let plain = ConvolveSettings::default().with_axial_scales();
         assert_eq!(plain.axial_near_scale, Vec4::ONE);
         assert_eq!(plain.axial_far_scale, Vec4::ONE);
+    }
+
+    #[test]
+    /// Verifies the astigmatic reach: none at the lens centre, the bound `1 / (1 - 0.8 * amount * |screen|)` at the
+    /// corner, unbounded where the warp folds and for anamorphic pixels, and 1 without astigmatism.
+    fn astigmatic_reach_bounds_the_warp() {
+        let lens = ConvolveSettings {
+            flags: GlobalFlags::USE_NON_UNIFORM.bits(),
+            non_uniform_flags: NonUniformFlags::ASTIGMATISM_ENABLED.bits(),
+            resolution: UVec2::new(200, 100),
+            center: Vec2::new(100.0, 50.0),
+            astigmatism_amount: 0.5,
+            astigmatism_gamma: 1.0,
+            pixel_aspect: 1.0,
+            ..Default::default()
+        };
+        assert_eq!(lens.astigmatic_reach(lens.center, lens.center), 1.0);
+        let corner = lens.astigmatic_reach(Vec2::ZERO, Vec2::ZERO);
+        assert!(
+            (corner - 1.0 / (1.0 - 0.4 * 2.0f32.sqrt())).abs() < 1.0e-5,
+            "{corner}"
+        );
+        let folding = ConvolveSettings {
+            astigmatism_amount: 2.0,
+            ..lens
+        };
+        assert_eq!(
+            folding.astigmatic_reach(Vec2::ZERO, Vec2::ZERO),
+            f32::INFINITY
+        );
+        let anamorphic = ConvolveSettings {
+            pixel_aspect: 2.0,
+            ..lens
+        };
+        assert_eq!(
+            anamorphic.astigmatic_reach(lens.center, lens.center),
+            f32::INFINITY
+        );
+        let plain = ConvolveSettings {
+            non_uniform_flags: 0,
+            ..lens
+        };
+        assert_eq!(plain.astigmatic_reach(Vec2::ZERO, Vec2::ZERO), 1.0);
     }
 }

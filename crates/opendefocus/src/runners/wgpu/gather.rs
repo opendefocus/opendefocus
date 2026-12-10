@@ -389,7 +389,8 @@ impl WgpuRunner {
         tile_origin: glam::UVec2,
         max_radius_px: f32,
     ) -> Result<(Vec<f32>, Option<wgpu::TextureView>)> {
-        let mut search_radii = adaptive_layer_search_radii(prepared, max_radius_px, tile_origin);
+        let mut search_radii =
+            adaptive_layer_search_radii(prepared, max_radius_px, tile_origin, lens);
         if !lens.is_some_and(eclipses_bokeh) {
             return Ok((search_radii, None));
         }
