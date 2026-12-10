@@ -42,6 +42,8 @@ struct ConvolveSettings {
     axial_aberration_amount: f32,
     axial_aberration_type: i32,
     _padding: u32,
+    axial_near_scale: vec4<f32>,
+    axial_far_scale: vec4<f32>,
 };
 
 // Stored sums of a tree node. Where it lies is in `topology`, which the near
@@ -306,35 +308,14 @@ fn sample_layer(position: vec2<f32>, sample_radius: f32, sample_count: u32, near
     return LayerSample(color_value / valid, metadata_value.x / valid, valid);
 }
 
+// Radius of each channel of a disc of signed `coc` under axial aberration. The CPU derives the channel scales of
+// each CoC sign once (`ConvolveSettings::axial_radii`): choosing the offsets here for every source cost a fifth of
+// a unified frame with axial aberration.
 fn axial_radii(coc: f32) -> vec4<f32> {
     if PLAIN_CIRCLE || (lens_flags() & GLOBAL_AXIAL_ABERRATION) == 0u {
         return vec4<f32>(coc);
     }
-    let amount = lens.axial_aberration_amount;
-    let corrected = abs(amount * 0.25);
-    let polarity = select(-1.0, 1.0, coc < 0.0);
-    var offsets = vec3<f32>(0.0);
-    switch lens.axial_aberration_type {
-        case 1: {
-            if polarity * amount > 0.0 { offsets.x = corrected; }
-            offsets.y = corrected * 0.5;
-            if polarity * amount < 0.0 { offsets.z = corrected; }
-        }
-        case 2: {
-            if polarity * amount < 0.0 { offsets.x = corrected; offsets.y = corrected; }
-            if polarity * amount > 0.0 { offsets.z = corrected; }
-        }
-        case 3: {
-            if polarity * amount > 0.0 { offsets.x = corrected; offsets.z = corrected; }
-            if polarity * amount < 0.0 { offsets.y = corrected * 0.5; }
-        }
-        default: {
-            if polarity * amount > 0.0 { offsets.x = corrected; }
-            offsets.y = corrected * 0.5;
-            if polarity * amount < 0.0 { offsets.z = corrected; }
-        }
-    }
-    return vec4<f32>(coc * (1.0 - offsets), coc);
+    return coc * select(lens.axial_near_scale, lens.axial_far_scale, coc < 0.0);
 }
 
 fn axial_scale(coc_sign: f32, channel: u32) -> f32 {
@@ -3592,6 +3573,11 @@ struct SampledColor {
     front_transmittance: f32,
 };
 
+// Pixels from the destination, in aspect-corrected distance, beyond which the support disc of CoC 2 weighs nothing:
+// its radius, half the footprint of 1 and the inverse-foreground phase, far below a pixel. Only astigmatism moves
+// sources further; weighing every sample against it cost 4 % of a catseye frame.
+const SUPPORT_REACH: f32 = 4.0;
+
 fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_radius: f32, far_radius: f32, source_value: vec4<f32>, center_near: LayerSample, center_far: LayerSample) -> SampledColor {
     let center = vec2<f32>(destination) + vec2<f32>(0.5);
     let lens_active = (lens_flags() & (GLOBAL_USE_NON_UNIFORM | GLOBAL_AXIAL_ABERRATION)) != 0u || (lens_flags() & GLOBAL_SIMPLE_DISC) == 0u;
@@ -3614,6 +3600,7 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
         occlusion = far_occlusion_from_cover(probe, sampled_far_cover(center, probe));
     }
     if center_blur > 0.0 { occlusion.eclipse = near_eclipse_range(destination); }
+    let astigmatic = !PLAIN_CIRCLE && (lens_flags() & GLOBAL_USE_NON_UNIFORM) != 0u && (non_uniform_flags() & 0x10u) != 0u;
     for (var i = 0u; i < count; i++) {
         let offset_index = offset_base + i * 2u;
         let offset = vec2<f32>(sample_offsets[offset_index], sample_offsets[offset_index + 1u]);
@@ -3631,9 +3618,11 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
                 let potential = sampled_weight(destination, near_offset, near_radius, near_radius, footprint) * area_weight;
                 available_area += potential;
                 occupied_area += potential * (sample.valid * front_fraction);
-                let support = sampled_weight(destination, near_offset, 2.0, near_radius, 1.0) * area_weight;
-                support_weight += support;
-                occupied_support += support * sample.valid;
+                if astigmatic || length(near_offset * pixel_aspect_scale()) <= SUPPORT_REACH {
+                    let support = sampled_weight(destination, near_offset, 2.0, near_radius, 1.0) * area_weight;
+                    support_weight += support;
+                    occupied_support += support * sample.valid;
+                }
             }
             if sample.valid > 0.0 && optical_radius > 0.5 {
                 let weight = sampled_weight(destination, near_offset, sample.coc, near_radius, footprint) * (sample.valid * area_weight);

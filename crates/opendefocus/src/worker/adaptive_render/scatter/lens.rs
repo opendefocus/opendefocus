@@ -161,55 +161,6 @@ impl Lens {
             .max(MIN_ASTIGMATIC_SQUEEZE)
     }
 
-    /// Returns the per-channel radii of a disc of signed `coc` (`axial_radii`).
-    fn radii(&self, coc: f32) -> [f32; 4] {
-        let lens = &self.settings;
-        if !GlobalFlags::from_bits_truncate(lens.flags)
-            .contains(GlobalFlags::AXIAL_ABERRATION_ENABLE)
-        {
-            return [coc; 4];
-        }
-        let amount = lens.axial_aberration_amount;
-        let corrected = (amount * 0.25).abs();
-        let polarity = if coc < 0.0 { 1.0 } else { -1.0 } * amount;
-        let mut offsets = [0.0; 3];
-        match lens.axial_aberration_type {
-            2 => {
-                if polarity < 0.0 {
-                    offsets[0] = corrected;
-                    offsets[1] = corrected;
-                }
-                if polarity > 0.0 {
-                    offsets[2] = corrected;
-                }
-            }
-            3 => {
-                if polarity > 0.0 {
-                    offsets[0] = corrected;
-                    offsets[2] = corrected;
-                }
-                if polarity < 0.0 {
-                    offsets[1] = corrected * 0.5;
-                }
-            }
-            _ => {
-                if polarity > 0.0 {
-                    offsets[0] = corrected;
-                }
-                offsets[1] = corrected * 0.5;
-                if polarity < 0.0 {
-                    offsets[2] = corrected;
-                }
-            }
-        }
-        [
-            coc * (1.0 - offsets[0]),
-            coc * (1.0 - offsets[1]),
-            coc * (1.0 - offsets[2]),
-            coc,
-        ]
-    }
-
     /// Returns whether the barndoors leave open the sample at `corrected` (aspect-corrected distance) from the
     /// destination, whose source lies at `screen` (`barndoor_cut`).
     fn barndoors_open(&self, screen: [f32; 2], kernel: [f32; 2], coc: f32) -> bool {
@@ -358,7 +309,7 @@ impl Lens {
             return [0.0; 4];
         }
         let transformed = [distance[0] + offset[0], distance[1] + offset[1]];
-        let radii = self.radii(coc);
+        let radii = self.settings.axial_radii(coc);
         let mut result = [0.0; 4];
         let mut previous: Option<(f32, [f32; 4])> = None;
         for (channel, radius) in radii.into_iter().enumerate() {
