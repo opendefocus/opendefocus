@@ -417,7 +417,7 @@ class NonUniform:
 
 @dataclass
 class LateralChromaticAberration:
-    """Lateral chromatic aberration: red and blue magnified differently about the centre.
+    """Lateral chromatic aberration: red and blue magnified differently.
 
     Colour fringes grow towards the frame edge on sharp and blurred detail alike. Green
     and alpha stay. The centre is `render.center`.
