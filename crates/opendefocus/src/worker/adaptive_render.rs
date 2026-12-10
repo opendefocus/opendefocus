@@ -34,6 +34,9 @@ mod region;
 /// Tests for the adaptive render path.
 mod render_tests;
 mod scatter;
+#[cfg(test)]
+/// Hardware tests of spherical aberration.
+mod spherical_tests;
 /// Streamed executor for astigmatic frames that exceed the block limits.
 mod streamed;
 

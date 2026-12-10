@@ -16,39 +16,8 @@ impl core::fmt::Display for UnknownEnumValue {
 
 impl std::error::Error for UnknownEnumValue {}
 
-/// Vector containing 4 i32's
-#[derive(Clone, Debug, Copy, PartialEq, Eq, Hash, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct IVector4 {
-    /// x
-    pub x: i32,
-    /// y
-    pub y: i32,
-    /// z
-    pub z: i32,
-    /// w
-    pub w: i32,
-}
-
-/// Vector containing 2 u32's
-#[derive(Clone, Debug, Copy, PartialEq, Eq, Hash, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct UVector2 {
-    /// x
-    pub x: u32,
-    /// y
-    pub y: u32,
-}
-
-/// Vector containing 2 floats
-#[derive(Clone, Debug, Copy, PartialEq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct Vector2 {
-    /// x
-    pub x: f32,
-    /// y
-    pub y: f32,
-}
+mod vectors;
+pub use vectors::{IVector4, UVector2, Vector2};
 
 #[derive(Clone, Debug, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -332,6 +301,27 @@ pub mod non_uniform {
         }
     }
 
+    /// Artifact that gives defocused discs a radial brightness profile that differs in front of and behind the
+    /// focus plane. A positive amount is an undercorrected lens: far discs get a bright rim, near discs a bright
+    /// core; a negative amount swaps the sides.
+    #[derive(Clone, Debug, Copy, PartialEq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+    pub struct SphericalAberration {
+        /// Flag indicating whether spherical aberration is enabled
+        pub enable: bool,
+        /// Amount of the effect, from -1 to 1
+        pub amount: f32,
+    }
+
+    impl Default for SphericalAberration {
+        fn default() -> Self {
+            Self {
+                enable: false,
+                amount: 0.5,
+            }
+        }
+    }
+
     /// Combination struct of all non uniform settings.
     ///
     /// These artifacts replicate unique artifacts,
@@ -347,6 +337,9 @@ pub mod non_uniform {
         pub astigmatism: Astigmatism,
         /// Barndoors settings
         pub barndoors: Barndoors,
+        /// Spherical aberration settings
+        #[cfg_attr(feature = "serde", serde(default))]
+        pub spherical_aberration: SphericalAberration,
         /// Flag indicating whether to invert effects for foreground
         pub inverse_foreground: bool,
         /// Whether the blurred foreground cuts into the bokeh of the background, as in a real lens. Off by default, and
@@ -362,6 +355,7 @@ pub mod non_uniform {
                 axial_aberration: AxialAberration::default(),
                 astigmatism: Astigmatism::default(),
                 barndoors: Barndoors::default(),
+                spherical_aberration: SphericalAberration::default(),
                 inverse_foreground: true,
                 eclipsed_bokeh: false,
             }

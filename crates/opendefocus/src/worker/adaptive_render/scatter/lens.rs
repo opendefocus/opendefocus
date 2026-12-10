@@ -3,6 +3,7 @@
 //! scattered disc has the shape the gather gives the pixels around it.
 use super::aperture::Aperture;
 use crate::convolve_settings::{ConvolveSettings, GlobalFlags, NonUniformFlags};
+use crate::spherical;
 
 /// Value of the barndoor edge function at which the cut lies (`BARNDOOR_EDGE`).
 const BARNDOOR_EDGE: f32 = 1.0e-5;
@@ -40,6 +41,17 @@ impl Lens {
         .then_some(Self { settings, aperture })
     }
 
+    /// Returns the spherical aberration profile of a disc of signed `radius` at the share `u` of its radius, one
+    /// without the effect (`spherical_weight`).
+    fn spherical(&self, u: f32, radius: f32) -> f32 {
+        if !self.effects().contains(NonUniformFlags::SPHERICAL_ENABLED) {
+            return 1.0;
+        }
+        let lens = &self.settings;
+        let k = spherical::coefficient(lens.spherical_amount, radius, lens.full_size_scale);
+        spherical::profile(spherical::pixel_share(u, radius.abs().max(0.5)), k)
+    }
+
     /// Returns the RGBA kernel of a disc of signed `radius` at the offset `distance` (x, y) from its source, with a
     /// one pixel feather (`aperture_sample` with a unit footprint).
     fn kernel(&self, radius: f32, distance: [f32; 2]) -> [f32; 4] {
@@ -58,7 +70,9 @@ impl Lens {
             if inverted && resolution[0] > 0.0 && resolution[1] > 0.0 {
                 sample = [0, 1].map(|axis| sample[axis] + 2.0 * support / resolution[axis]);
             }
-            return [(support - sample[0].hypot(sample[1]) + 0.5).clamp(0.0, 1.0); 4];
+            let reach = sample[0].hypot(sample[1]);
+            let coverage = (support - reach + 0.5).clamp(0.0, 1.0);
+            return [coverage * self.spherical(reach / support, radius); 4];
         };
         let extent = [
             lens.filter_aspect_ratio.min(1.0),
@@ -76,7 +90,10 @@ impl Lens {
         }
         let max_scale = (diameter[0] / (resolution[0] * aspect[0]))
             .max(diameter[1] / (resolution[1] * aspect[1]));
-        aperture.sample(uv, (1.0 / max_scale).log2().max(0.0))
+        let profile = self.spherical(normalized[0].hypot(normalized[1]), radius);
+        aperture
+            .sample(uv, (1.0 / max_scale).log2().max(0.0))
+            .map(|weight| weight * profile)
     }
 
     /// Returns the factors (x, y) from pixel offsets to the round lens space (`pixel_aspect_scale`).
@@ -418,6 +435,27 @@ mod tests {
         assert!(
             red.min(green).min(blue) < 0.95 * alpha,
             "{red} {green} {blue} {alpha}"
+        );
+    }
+
+    #[test]
+    /// Spherical aberration reshapes the disc: a bright rim behind the focus plane, a bright core in front of it. The
+    /// splat normalises each disc by its own total, so only the shape matters here.
+    fn spherical_aberration_reshapes_the_disc() {
+        let lens = lens(|settings| {
+            settings.non_uniform.spherical_aberration.enable = true;
+            settings.non_uniform.spherical_aberration.amount = 1.0;
+        });
+        let source = [100.0, 200.0];
+        let at =
+            |coc: f32, along: f32| lens.weights([source[0], source[1] + along], source, coc)[3];
+        assert!(
+            at(COC, 10.5) > 2.0 * at(COC, 0.0),
+            "rim behind the focus plane"
+        );
+        assert!(
+            at(-COC, 0.0) > 1.3 * at(-COC, 10.5),
+            "core in front of the focus plane"
         );
     }
 

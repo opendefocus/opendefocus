@@ -1,7 +1,7 @@
 //! Input validation, device-limit checks and CPU-side decisions made before the adaptive gather allocates GPU resources.
 use super::super::{TileFeatures, WgpuRunner};
 use crate::abort::get_aborted;
-use crate::convolve_settings::ConvolveSettings;
+use crate::convolve_settings::{ConvolveSettings, NonUniformFlags};
 use crate::error::{Error, Result};
 use crate::runners::adaptive::{AdaptiveLayerPixel, PreparedLayers};
 use ndarray::Array3;
@@ -140,6 +140,26 @@ pub(super) fn reaches_edge_groups(features: &[TileFeatures]) -> bool {
             .iter()
             .any(|coc| coc.abs() >= EDGE_GROUP_MIN_RADIUS_PX)
     })
+}
+
+/// Whether the integral trees carry the deviation of their colours: unless an aperture image decides, when some disc
+/// reaches the edge groups, or the spherical aberration weighs nodes by that deviation (it is on and some tile holds a
+/// disc large enough to show the profile, `SPHERICAL_FADE_FROM` of the shader).
+pub(super) fn needs_node_deviations(
+    circular: bool,
+    features: &[TileFeatures],
+    lens: Option<&ConvolveSettings>,
+) -> bool {
+    let spherical = lens.is_some_and(|lens| {
+        NonUniformFlags::from_bits_retain(lens.non_uniform_flags)
+            .contains(NonUniformFlags::SPHERICAL_ENABLED)
+            && features.iter().any(|tile| {
+                tile.values[..2].iter().any(|coc| {
+                    coc.abs() * lens.full_size_scale >= crate::spherical::SPHERICAL_FADE_FROM
+                })
+            })
+    });
+    (circular && reaches_edge_groups(features)) || spherical
 }
 
 /// Returns true when most valid near pixels sit at the radius cap, where the fused capped-circle

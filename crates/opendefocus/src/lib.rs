@@ -18,6 +18,8 @@ mod renderer;
 mod renders;
 /// Render backends: the WGPU runner and the adaptive pipeline stages.
 mod runners;
+/// Radial brightness profile of defocused discs under spherical aberration.
+mod spherical;
 #[cfg(test)]
 /// Test modules for the crate.
 mod tests;

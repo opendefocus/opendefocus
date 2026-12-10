@@ -187,6 +187,9 @@ fn validate_lens_effects(lens: &datamodel::non_uniform::Settings) -> Result<()> 
     {
         return reject("astigmatism gamma must be positive");
     }
+    if lens.spherical_aberration.enable && !lens.spherical_aberration.amount.is_finite() {
+        return reject("spherical aberration amount must be finite");
+    }
     if lens.axial_aberration.enable {
         if !lens.axial_aberration.amount.is_finite() {
             return reject("axial aberration amount must be finite");

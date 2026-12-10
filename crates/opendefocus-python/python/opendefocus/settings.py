@@ -345,6 +345,23 @@ class AxialAberration:
 
 
 @dataclass
+class SphericalAberration:
+    """Spherical aberration: discs with a bright rim behind the focus plane and a bright core in front of it.
+
+    See
+    https://opendefocus.github.io/opendefocus/detailed/non_uniform/spherical_aberration.html.
+
+    Attributes:
+        enable: Turn the effect on.
+        amount: Strength of the effect, -1 to 1. Negative values swap the sides of
+            focus.
+    """
+
+    enable: bool = False
+    amount: float = 0.5
+
+
+@dataclass
 class Astigmatism:
     """Astigmatism: bokeh stretched towards the image edges.
 
@@ -400,6 +417,7 @@ class NonUniform:
     Attributes:
         catseye: Catseye.
         axial_aberration: Axial aberration.
+        spherical_aberration: Spherical aberration.
         astigmatism: Astigmatism.
         barndoors: Barndoors.
         inverse_foreground: Apply the effects inverted in the foreground.
@@ -409,6 +427,7 @@ class NonUniform:
 
     catseye: Catseye = field(default_factory=Catseye)
     axial_aberration: AxialAberration = field(default_factory=AxialAberration)
+    spherical_aberration: SphericalAberration = field(default_factory=SphericalAberration)
     astigmatism: Astigmatism = field(default_factory=Astigmatism)
     barndoors: Barndoors = field(default_factory=Barndoors)
     inverse_foreground: bool = True
