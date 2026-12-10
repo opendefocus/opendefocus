@@ -70,12 +70,11 @@ fn darkest_pair_mean(a: f32, b: f32, c: f32, d: f32) -> f32 {
     f32::midpoint(low_ab.min(low_cd), second)
 }
 
-/// Removes the scattered share of every highlight pixel from `rgba` and returns the highlights. A pixel whose luma exceeds the mean of its two darkest neighbours by [`START_DIFF`] or more is scattered, with a ramp up to twice that, when its disc is at least [`MIN_RADIUS`] wide. Every pixel is compared with the unmodified frame, so rows are searched in parallel bands. `plain` says the discs are drawn plain, which lets them cross the frame edge (see [`frame_share`]).
+/// Removes the scattered share of every highlight pixel from `rgba` and returns the highlights. A pixel whose luma exceeds the mean of its two darkest neighbours by [`START_DIFF`] or more is scattered, with a ramp up to twice that, when its disc is at least [`MIN_RADIUS`] wide. Every pixel is compared with the unmodified frame, so rows are searched in parallel bands.
 pub(super) fn extract(
     rgba: &mut Array3<f32>,
     coc: &Array2<f32>,
     max_radius: f32,
-    plain: bool,
 ) -> Vec<Highlight> {
     let (height, width, _) = rgba.dim();
     let source = &*rgba;
@@ -84,7 +83,7 @@ pub(super) fn extract(
             (pixels.start / width).max(1)..(pixels.end / width).min(height.saturating_sub(1));
         rows.flat_map(|y| {
             (1..width.saturating_sub(1))
-                .filter_map(move |x| highlight_at(source, coc, max_radius, plain, y, x))
+                .filter_map(move |x| highlight_at(source, coc, max_radius, y, x))
         })
         .collect::<Vec<_>>()
     })
@@ -162,21 +161,11 @@ fn highlight_at(
     rgba: &Array3<f32>,
     coc: &Array2<f32>,
     max_radius: f32,
-    plain: bool,
     y: usize,
     x: usize,
 ) -> Option<Highlight> {
-    let (height, width, _) = rgba.dim();
     let radius = coc[[y, x]].abs().min(max_radius);
-    // shortcut: a lens-shaped disc that crosses the frame edge stays with the gather, whose 256-point pattern shows
-    // grain on it; renormalise it by its own shape's share (as `frame_share` does a plain disc's) when that matters.
-    let reach = radius + 1.0;
-    let inside = plain
-        || (y as f32 >= reach
-            && x as f32 >= reach
-            && (y as f32) + reach < height as f32
-            && (x as f32) + reach < width as f32);
-    if radius < MIN_RADIUS || !inside {
+    if radius < MIN_RADIUS {
         return None;
     }
     let here = luma(rgba, y, x);
@@ -330,8 +319,12 @@ struct Disc<'h> {
     stencil: Vec<[f32; 4]>,
     /// Foreground CoC range of an eclipsed background highlight.
     front: Option<[f32; 2]>,
-    /// Whether a plain disc has pixels whose own disc crosses the frame edge, which [`frame_share`] renormalises.
+    /// Whether the disc has pixels whose own disc crosses the frame edge, which [`frame_share`] or `edge_table`
+    /// renormalises.
     near_edge: bool,
+    /// Summed-area table of a lens-shaped `stencil` near the frame edge, of side `2 * reach + 2`, for
+    /// [`Disc::stencil_share`]; empty otherwise.
+    edge_table: Vec<[f32; 4]>,
 }
 
 /// Returns the shift (x, y) in the squeezed space of `canvas.scale` that moves `highlight`'s plain disc away from its
@@ -424,16 +417,9 @@ impl<'h> Disc<'h> {
             stencil.resize((side * side) as usize, [0.0; 4]);
         }
         let mut total = [0.0; 4];
-        // A plain disc's weights outside the frame count too: `frame_share` renormalises it there, as the gather does.
-        let (first, last_y, last_x) = match canvas.lens {
-            Some(_) => (0, height as i64 - 1, width as i64 - 1),
-            None => (i64::MIN, i64::MAX, i64::MAX),
-        };
-        for y in (highlight.y as i64 - reach).max(first)..=(highlight.y as i64 + reach).min(last_y)
-        {
-            for x in
-                (highlight.x as i64 - reach).max(first)..=(highlight.x as i64 + reach).min(last_x)
-            {
+        // The weights outside the frame count too: the splat renormalises the disc there, as the gather does.
+        for y in highlight.y as i64 - reach..=highlight.y as i64 + reach {
+            for x in highlight.x as i64 - reach..=highlight.x as i64 + reach {
                 let weight = weights(highlight, canvas, (y, x));
                 for (sum, value) in total.iter_mut().zip(weight) {
                     *sum += value;
@@ -450,11 +436,15 @@ impl<'h> Disc<'h> {
             .filter(|_| highlight.coc < 0.0)
             .and_then(|eclipse| eclipse.range(highlight.y, highlight.x, highlight.radius));
         let (centre_y, centre_x, margin) = (highlight.y as i64, highlight.x as i64, 2 * reach);
-        let near_edge = canvas.lens.is_none()
-            && (centre_y < margin
-                || centre_x < margin
-                || centre_y + margin >= height as i64
-                || centre_x + margin >= width as i64);
+        let near_edge = centre_y < margin
+            || centre_x < margin
+            || centre_y + margin >= height as i64
+            || centre_x + margin >= width as i64;
+        let edge_table = if near_edge {
+            summed_area(&stencil, side as usize)
+        } else {
+            Vec::new()
+        };
         Self {
             highlight,
             reach,
@@ -462,8 +452,61 @@ impl<'h> Disc<'h> {
             stencil,
             front,
             near_edge,
+            edge_table,
         }
     }
+
+    /// Returns the per-channel share of a lens-shaped disc's weight that the gather's normaliser at frame pixel
+    /// `(y, x)` keeps in a frame of `height` by `width`: the stencil's sum over the offsets whose source lies inside the
+    /// frame, as around a highlight among sources of its own shape. `frame_share` is the plain disc's analytic form.
+    fn stencil_share(&self, (y, x): (i64, i64), (height, width): (usize, usize)) -> [f32; 4] {
+        let reach = self.reach;
+        let side = (2 * reach + 2) as usize;
+        // Stencil offsets `o` (destination minus source) whose source `(y, x) - o` lies inside the frame, as the table's
+        // bounds: the first index is the offset plus `reach`, the last one past it.
+        let span = |pixel: i64, size: usize| {
+            let low = (pixel - size as i64 + 1).max(-reach) + reach;
+            let high = (pixel.min(reach) + reach + 1).max(low);
+            (low as usize, high as usize)
+        };
+        let (top, bottom) = span(y, height);
+        let (left, right) = span(x, width);
+        let cell = |row: usize, column: usize| self.edge_table[row * side + column];
+        let (below_right, above_right) = (cell(bottom, right), cell(top, right));
+        let (below_left, above_left) = (cell(bottom, left), cell(top, left));
+        std::array::from_fn(|channel| {
+            let inside = below_right[channel] - above_right[channel] - below_left[channel]
+                + above_left[channel];
+            if self.total[channel] > 0.0 && inside > 0.0 {
+                (inside / self.total[channel]).min(1.0)
+            } else {
+                1.0
+            }
+        })
+    }
+}
+
+/// Returns the summed-area table of `stencil`, a square of `side` cells row by row, with a zero first row and column:
+/// cell `(row, column)` of side `side + 1` holds the sum of the stencil's cells above and left of it. Empty for an
+/// empty stencil.
+fn summed_area(stencil: &[[f32; 4]], side: usize) -> Vec<[f32; 4]> {
+    if stencil.is_empty() {
+        return Vec::new();
+    }
+    let wide = side + 1;
+    let mut table = vec![[0.0f32; 4]; wide * wide];
+    for row in 0..side {
+        let mut running = [0.0f32; 4];
+        for column in 0..side {
+            let value = stencil[row * side + column];
+            for channel in 0..4 {
+                running[channel] += value[channel];
+                table[(row + 1) * wide + column + 1][channel] =
+                    table[row * wide + column + 1][channel] + running[channel];
+            }
+        }
+    }
+    table
 }
 
 /// Adds every highlight to `render`, the part of the frame from `canvas.origin` on, as a disc with a one pixel feather
@@ -554,8 +597,13 @@ fn splat_band(
                     continue;
                 }
                 if disc.near_edge {
-                    let share = frame_share(highlight, canvas, (y, x));
-                    weight = weight.map(|value| value / share);
+                    if disc.edge_table.is_empty() {
+                        let share = frame_share(highlight, canvas, (y, x));
+                        weight = weight.map(|value| value / share);
+                    } else {
+                        let share = disc.stencil_share((y, x), (frame_height, frame_width));
+                        weight = std::array::from_fn(|channel| weight[channel] / share[channel]);
+                    }
                 }
                 let (y, x) = (y as usize, x as usize);
                 let pixel = [y - first_row, x - left];

@@ -436,7 +436,6 @@ pub(super) async fn render_half(
         &mut gather_rgba,
         &half_coc,
         validated_max_radius(&half_settings)?,
-        lens.is_none(),
     );
     render_planned(
         runner,
