@@ -355,7 +355,9 @@ pub fn settings_to_convolve_settings(
         render_scale: 1_u32,
         image_elements,
         _padding: 0,
+        ..Default::default()
     }
+    .with_axial_scales()
 }
 
 #[cfg(test)]

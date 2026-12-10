@@ -3,7 +3,7 @@
 use bitflags::bitflags;
 use bytemuck::{Pod, Zeroable};
 use core::f32::consts::PI;
-use glam::{IVec4, UVec2, Vec2};
+use glam::{IVec4, UVec2, Vec2, Vec4};
 /// Upper bound on one sample weight, 2/pi. `compute_sample_weight` never returns more than this.
 const LARGEST_WEIGHT: f32 = 1.0 / (PI * 0.5);
 
@@ -167,8 +167,13 @@ pub struct ConvolveSettings {
         clippy::pub_underscore_fields,
         reason = "explicit GPU uniform padding that must stay public to keep the layout"
     )]
-    /// Explicit padding that keeps the struct at the 160-byte size the WGSL uniform expects.
+    /// Explicit padding that aligns the axial scales to 16 bytes, as the WGSL uniform lays them out.
     pub _padding: u32,
+    /// Radius of each channel (red, green, blue, alpha) of a near disc of CoC one under axial aberration, from
+    /// `with_axial_scales`.
+    pub axial_near_scale: Vec4,
+    /// Radius of each channel of a far disc of CoC minus one under axial aberration, made positive.
+    pub axial_far_scale: Vec4,
 }
 
 /// Returns whether `pixel_aspect` is exactly one, the only value at which the
@@ -221,6 +226,66 @@ impl ConvolveSettings {
         )
     }
 
+    /// Returns the radius of each channel (red, green, blue, alpha) of a disc of signed `coc` under axial
+    /// aberration: the paired channels shrink by up to a quarter of the amount, on the side its sign and the CoC's
+    /// choose. Every channel keeps `coc` without axial aberration.
+    #[must_use]
+    pub fn axial_radii(&self, coc: f32) -> [f32; 4] {
+        if !GlobalFlags::from_bits_truncate(self.flags)
+            .contains(GlobalFlags::AXIAL_ABERRATION_ENABLE)
+        {
+            return [coc; 4];
+        }
+        let amount = self.axial_aberration_amount;
+        let corrected = (amount * 0.25).abs();
+        let polarity = if coc < 0.0 { 1.0 } else { -1.0 } * amount;
+        let mut offsets = [0.0; 3];
+        match self.axial_aberration_type {
+            2 => {
+                if polarity < 0.0 {
+                    offsets[0] = corrected;
+                    offsets[1] = corrected;
+                }
+                if polarity > 0.0 {
+                    offsets[2] = corrected;
+                }
+            }
+            3 => {
+                if polarity > 0.0 {
+                    offsets[0] = corrected;
+                    offsets[2] = corrected;
+                }
+                if polarity < 0.0 {
+                    offsets[1] = corrected * 0.5;
+                }
+            }
+            _ => {
+                if polarity > 0.0 {
+                    offsets[0] = corrected;
+                }
+                offsets[1] = corrected * 0.5;
+                if polarity < 0.0 {
+                    offsets[2] = corrected;
+                }
+            }
+        }
+        [
+            coc * (1.0 - offsets[0]),
+            coc * (1.0 - offsets[1]),
+            coc * (1.0 - offsets[2]),
+            coc,
+        ]
+    }
+
+    /// Returns the settings with `axial_near_scale` and `axial_far_scale` derived from the axial aberration fields,
+    /// so that the shader scales a CoC instead of choosing the channel offsets for every source.
+    #[must_use]
+    pub fn with_axial_scales(mut self) -> Self {
+        self.axial_near_scale = Vec4::from_array(self.axial_radii(1.0));
+        self.axial_far_scale = -Vec4::from_array(self.axial_radii(-1.0));
+        self
+    }
+
     /// Decodes the axial aberration fields. `enable` is read from the `AXIAL_ABERRATION_ENABLE` bit of `flags`,
     /// and unknown colour types map to red-blue.
     pub fn get_axial_aberration_settings(&self) -> AxialAberration {
@@ -245,7 +310,7 @@ mod tests {
     /// Struct size must stay aligned with the WGSL uniform layout
     #[test]
     fn test_struct_size() {
-        assert_eq!(core::mem::size_of::<ConvolveSettings>(), 160);
+        assert_eq!(core::mem::size_of::<ConvolveSettings>(), 192);
     }
 
     #[test]
@@ -337,5 +402,35 @@ mod tests {
 
         settings.flags = GlobalFlags::IS_2D.bits();
         assert!(!settings.get_axial_aberration_settings().enable);
+    }
+
+    #[test]
+    /// Verifies the uniform's axial scales reproduce `axial_radii` for both CoC signs and every colour pairing, so
+    /// the shader's `coc * scale` matches the CPU scatter.
+    fn axial_scales_reproduce_axial_radii() {
+        for (kind, amount) in [(1, 0.75), (2, -1.5), (3, 8.0)] {
+            let settings = ConvolveSettings {
+                flags: GlobalFlags::AXIAL_ABERRATION_ENABLE.bits(),
+                axial_aberration_amount: amount,
+                axial_aberration_type: kind,
+                ..Default::default()
+            }
+            .with_axial_scales();
+            for coc in [6.5, -6.5] {
+                let scale = if coc < 0.0 {
+                    settings.axial_far_scale
+                } else {
+                    settings.axial_near_scale
+                };
+                let expected = Vec4::from_array(settings.axial_radii(coc));
+                assert!(
+                    (scale * coc - expected).abs().max_element() < 1.0e-5,
+                    "{kind} {amount} {coc}"
+                );
+            }
+        }
+        let plain = ConvolveSettings::default().with_axial_scales();
+        assert_eq!(plain.axial_near_scale, Vec4::ONE);
+        assert_eq!(plain.axial_far_scale, Vec4::ONE);
     }
 }

@@ -41,7 +41,7 @@ fn native_adaptive_shaders_validate() {
     assert_eq!(std::mem::size_of::<super::integral_trees::TreeParams>(), 32);
     assert_eq!(
         std::mem::size_of::<crate::convolve_settings::ConvolveSettings>(),
-        160
+        192
     );
 }
 
