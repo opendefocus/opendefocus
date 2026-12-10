@@ -112,7 +112,7 @@ def test_lens_effects_are_centred_on_the_image(renderer: opendefocus.Renderer) -
 
 
 def test_diffusion_and_bloom_scatter_light(renderer: opendefocus.Renderer) -> None:
-    """Diffusion and bloom spread a highlight into a halo and keep the total light and the alpha."""
+    """Diffusion and bloom spread a highlight into a halo and keep light and alpha."""
     image = np.zeros((SIZE, SIZE, 4), dtype=np.float32)
     image[SIZE // 2, SIZE // 2] = 100.0
     settings = opendefocus.Settings()
@@ -128,7 +128,7 @@ def test_diffusion_and_bloom_scatter_light(renderer: opendefocus.Renderer) -> No
 def test_lateral_chromatic_aberration_moves_red_and_blue_apart(
     renderer: opendefocus.Renderer,
 ) -> None:
-    """Red and blue of an off-centre point move in opposite directions; green and alpha stay."""
+    """Red and blue of an off-centre point move apart; green and alpha stay."""
     image = np.zeros((SIZE, SIZE, 4), dtype=np.float32)
     image[..., 3] = 1.0
     y, x = SIZE // 2, SIZE - 8

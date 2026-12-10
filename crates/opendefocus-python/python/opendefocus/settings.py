@@ -417,7 +417,7 @@ class NonUniform:
 
 @dataclass
 class LateralChromaticAberration:
-    """Lateral chromatic aberration: the lens magnifies red and blue differently about its centre.
+    """Lateral chromatic aberration: red and blue magnified differently about the centre.
 
     Colour fringes grow towards the frame edge on sharp and blurred detail alike. Green
     and alpha stay. The centre is `render.center`.
@@ -439,7 +439,7 @@ class LateralChromaticAberration:
 
 @dataclass
 class Diffusion:
-    """Diffusion filter or veiling glare: a share of all light scatters into a wide, soft halo.
+    """Diffusion filter or veiling glare: a share of all light scatters into a halo.
 
     The total light stays the same and alpha does not scatter.
 
@@ -458,7 +458,7 @@ class Diffusion:
 
 @dataclass
 class Bloom:
-    """Bloom: the light above a threshold scatters into a wide, soft halo around highlights.
+    """Bloom: the light above a threshold scatters into a soft halo around highlights.
 
     The total light stays the same and alpha does not scatter.
 
@@ -481,7 +481,7 @@ class Bloom:
 
 @dataclass
 class Post:
-    """Effects on the image the lens forms: lateral chromatic aberration, then diffusion, then bloom.
+    """Effects on the formed image: lateral chromatic aberration, diffusion, bloom.
 
     Attributes:
         lateral_chromatic_aberration: Lateral chromatic aberration.
@@ -490,7 +490,7 @@ class Post:
     """
 
     lateral_chromatic_aberration: LateralChromaticAberration = field(
-        default_factory=LateralChromaticAberration
+        default_factory=LateralChromaticAberration,
     )
     diffusion: Diffusion = field(default_factory=Diffusion)
     bloom: Bloom = field(default_factory=Bloom)
