@@ -306,10 +306,10 @@ pub const PARAMS: &[ParamDef] = &[
     ParamDef {
         name: "bokehRadius",
         label: "Radius",
-        hint: "Radius of the bokeh kernel",
+        hint: "Radius of the bokeh shape within its kernel, where 1 fills it",
         kind: ParamKind::Double {
-            min: 0.0,
-            max: 100.0,
+            min: 0.1,
+            max: 1.0,
             default: 1.0,
         },
         group: "bokeh",
@@ -418,7 +418,7 @@ pub const PARAMS: &[ParamDef] = &[
         kind: ParamKind::Double {
             // The renderer accepts 0 (BokehCreator filter), so the hard range includes it.
             min: 0.0,
-            max: 10.0,
+            max: 2.0,
             default: 1.0,
         },
         group: "bokeh",
@@ -537,8 +537,8 @@ pub const PARAMS: &[ParamDef] = &[
         label: "Amount",
         hint: "Strength of the axial aberration",
         kind: ParamKind::Double {
-            min: -10.0,
-            max: 10.0,
+            min: -4.0,
+            max: 4.0,
             default: 0.5,
         },
         group: "axialAberration",
@@ -599,10 +599,10 @@ pub const PARAMS: &[ParamDef] = &[
     ParamDef {
         name: "barndoorsAmount",
         label: "Amount",
-        hint: "Strength of the barndoors",
+        hint: "Strength of the barndoors: 1 cuts the bokeh to a sliver at the frame edge, negative cuts it from the other side",
         kind: ParamKind::Double {
-            min: -10.0,
-            max: 10.0,
+            min: -1.0,
+            max: 1.0,
             default: 0.5,
         },
         group: "barndoors",
@@ -634,7 +634,7 @@ pub const PARAMS: &[ParamDef] = &[
         hint: "Position of the top barndoor",
         kind: ParamKind::Double {
             min: 0.0,
-            max: 1000.0,
+            max: 100.0,
             default: 100.0,
         },
         group: "barndoors",
@@ -646,7 +646,7 @@ pub const PARAMS: &[ParamDef] = &[
         hint: "Position of the bottom barndoor",
         kind: ParamKind::Double {
             min: 0.0,
-            max: 1000.0,
+            max: 100.0,
             default: 100.0,
         },
         group: "barndoors",
@@ -658,7 +658,7 @@ pub const PARAMS: &[ParamDef] = &[
         hint: "Position of the left barndoor",
         kind: ParamKind::Double {
             min: 0.0,
-            max: 1000.0,
+            max: 100.0,
             default: 100.0,
         },
         group: "barndoors",
@@ -670,7 +670,7 @@ pub const PARAMS: &[ParamDef] = &[
         hint: "Position of the right barndoor",
         kind: ParamKind::Double {
             min: 0.0,
-            max: 1000.0,
+            max: 100.0,
             default: 100.0,
         },
         group: "barndoors",
