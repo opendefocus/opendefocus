@@ -248,6 +248,16 @@ fn texture_uv(position: vec2<f32>) -> vec2<f32> {
     return position / vec2<f32>(settings.frame.xy);
 }
 
+// Coordinates of frame `position` in layer mip `level`. A mip texel averages
+// the 2^level frame pixels from its corner on, the last texel of an odd side
+// the leftover row too, so the mip spans its texels times 2^level pixels, not
+// the frame: frame coordinates drifted up to 12 pixels off at the bottom of a
+// 540-row frame's fourth mip.
+fn level_uv(position: vec2<f32>, level: f32) -> vec2<f32> {
+    let texels = vec2<f32>(textureDimensions(near_color, u32(level)));
+    return position / (texels * exp2(level));
+}
+
 // Whether a sample position lies on a frame pixel. The whole pixel area
 // counts: the clamping sampler returns the border pixel itself in its outer
 // half, and dropping that half lost up to 13% of a blurred border strip.
@@ -272,20 +282,22 @@ fn sample_layer(position: vec2<f32>, sample_radius: f32, sample_count: u32, near
     if lower_lod == 0.0 && lod_fraction == 0.0 && clamp(base_meta.y, 0.0, 1.0) <= 0.0 {
         return LayerSample(vec4<f32>(0.0), 0.0, 0.0);
     }
+    let lower_uv = level_uv(position, lower_lod);
+    let upper_uv = level_uv(position, upper_lod);
     var lower_color: vec4<f32>;
     var upper_color: vec4<f32>;
     var lower_meta: vec4<f32>;
     var upper_meta: vec4<f32>;
     if near {
-        lower_color = textureSampleLevel(near_color, linear_sampler, uv, lower_lod);
-        upper_color = textureSampleLevel(near_color, linear_sampler, uv, upper_lod);
-        lower_meta = textureSampleLevel(near_metadata, linear_sampler, uv, lower_lod);
-        upper_meta = textureSampleLevel(near_metadata, linear_sampler, uv, upper_lod);
+        lower_color = textureSampleLevel(near_color, linear_sampler, lower_uv, lower_lod);
+        upper_color = textureSampleLevel(near_color, linear_sampler, upper_uv, upper_lod);
+        lower_meta = textureSampleLevel(near_metadata, linear_sampler, lower_uv, lower_lod);
+        upper_meta = textureSampleLevel(near_metadata, linear_sampler, upper_uv, upper_lod);
     } else {
-        lower_color = textureSampleLevel(far_color, linear_sampler, uv, lower_lod);
-        upper_color = textureSampleLevel(far_color, linear_sampler, uv, upper_lod);
-        lower_meta = textureSampleLevel(far_metadata, linear_sampler, uv, lower_lod);
-        upper_meta = textureSampleLevel(far_metadata, linear_sampler, uv, upper_lod);
+        lower_color = textureSampleLevel(far_color, linear_sampler, lower_uv, lower_lod);
+        upper_color = textureSampleLevel(far_color, linear_sampler, upper_uv, upper_lod);
+        lower_meta = textureSampleLevel(far_metadata, linear_sampler, lower_uv, lower_lod);
+        upper_meta = textureSampleLevel(far_metadata, linear_sampler, upper_uv, upper_lod);
     }
     let color_value = mix(lower_color, upper_color, lod_fraction);
     let metadata_value = mix(lower_meta, upper_meta, lod_fraction);
