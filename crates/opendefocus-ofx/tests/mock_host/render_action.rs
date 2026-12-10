@@ -323,7 +323,7 @@ fn read_settings_maps_each_group_from_the_param_set() {
     session.set_param_value("astigmatismAmount", Value::Double(0.75));
     session.set_param_value("astigmatismGamma", Value::Double(1.25));
     session.set_param_value("barndoorsEnable", Value::Int(1));
-    session.set_param_value("barndoorsAmount", Value::Double(3.0));
+    session.set_param_value("barndoorsAmount", Value::Double(0.75));
     session.set_param_value("barndoorsGamma", Value::Double(0.5));
     session.set_param_value("barndoorsInverse", Value::Int(1));
     session.set_param_value("barndoorsTop", Value::Double(10.0));
@@ -331,7 +331,7 @@ fn read_settings_maps_each_group_from_the_param_set() {
     session.set_param_value("barndoorsLeft", Value::Double(30.0));
     session.set_param_value("barndoorsRight", Value::Double(40.0));
     session.set_param_value("bokehFilterType", Value::Int(2));
-    session.set_param_value("bokehRadius", Value::Double(2.0));
+    session.set_param_value("bokehRadius", Value::Double(0.5));
     session.set_param_value("bokehRingColor", Value::Double(0.5));
     session.set_param_value("bokehInnerColor", Value::Double(0.25));
     session.set_param_value("bokehRingSize", Value::Double(0.2));
@@ -389,7 +389,7 @@ fn read_settings_maps_each_group_from_the_param_set() {
     non_uniform.astigmatism.amount = 0.75;
     non_uniform.astigmatism.gamma = 1.25;
     non_uniform.barndoors.enable = true;
-    non_uniform.barndoors.amount = 3.0;
+    non_uniform.barndoors.amount = 0.75;
     non_uniform.barndoors.gamma = 0.5;
     non_uniform.barndoors.inverse = true;
     non_uniform.barndoors.top = 10.0;
@@ -400,7 +400,7 @@ fn read_settings_maps_each_group_from_the_param_set() {
     expected.render.filter.set_mode(FilterMode::BokehCreator);
     let bokeh = &mut expected.bokeh;
     bokeh.filter_type = FilterType::Blade as i32;
-    bokeh.radius = 2.0;
+    bokeh.radius = 0.5;
     bokeh.ring_color = 0.5;
     bokeh.inner_color = 0.25;
     bokeh.ring_size = 0.2;

@@ -433,7 +433,7 @@ impl Viewer {
         });
         section(ui, "Aspect");
         ui.add_enabled_ui(filter.0 != FilterMode::Image, |ui| {
-            changed |= slider_unclamped(ui, &mut bokeh.aspect_ratio, 0.0..=2.0, "aspect ratio");
+            changed |= slider(ui, &mut bokeh.aspect_ratio, 0.0..=2.0, "aspect ratio");
         });
 
         changed
@@ -474,7 +474,7 @@ impl Viewer {
             .checkbox(&mut barndoors.enable, "Enable barndoors")
             .changed();
         ui.add_enabled_ui(barndoors.enable, |ui| {
-            changed |= slider(ui, &mut barndoors.amount, -2.0..=2.0, "barndoors amount");
+            changed |= slider(ui, &mut barndoors.amount, -1.0..=1.0, "barndoors amount");
             changed |= ui
                 .checkbox(&mut barndoors.inverse, "Inverse barndoors")
                 .changed();
