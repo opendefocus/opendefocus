@@ -25,9 +25,11 @@ loaded as f32 RGBA; depth uses the red channel verbatim and must match the color
 size. `--depth` supplies depth for depth mode; `--bokeh` supplies an image filter.
 2D mode, image and generated apertures, non-square pixels, non-uniform lens
 effects, and striped rendering use the same public renderer.
-`--quality fast` selects sampled gathers: the fastest option, approximate.
-`--quality accurate` selects exact source-pixel integration, with bounds built for
-the selected aperture mip hierarchy: the slowest option, highest precision. The
+`--quality unified` (the default) renders occlusion edges, focus transitions and
+small blurs with exact source-pixel integration and the rest at half resolution;
+`fast` is accepted as its former name. `--quality accurate` integrates every
+source pixel everywhere, with bounds built for the selected aperture mip
+hierarchy: several times slower, the reference. The
 supported-setting quality and performance gates are still being validated; this
 README makes no production parity or speed claim.
 Crop custom bokeh to its bounds. No color-space transform, exposure, tone
@@ -76,7 +78,7 @@ CLI radius, quality and input mode flags override the file. `--radius`
 sets the CoC size used by 2D and settings-derived depth CoC; with
 `use_direct_math`, depth values are already CoC values and pass through
 unchanged. This is a background render (`render.gui = false`), so
-`render.farm_quality` applies; its default is accurate. `--quality fast|accurate`
+`render.farm_quality` applies; its default is unified. `--quality unified|accurate`
 sets both quality fields. Resolution is always taken from the color input. `--bokeh` selects Image
 filter mode and therefore requires its image even if a stale `filter.preview`
 flag is set. Generated bokeh preview applies only when both `filter.preview` is

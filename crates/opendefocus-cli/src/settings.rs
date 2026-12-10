@@ -38,7 +38,7 @@ pub fn settings(args: &Args) -> Result<Settings> {
     }
     if let Some(quality) = args.quality {
         let quality = match quality {
-            QualityArg::Fast => Quality::Fast,
+            QualityArg::Unified => Quality::Unified,
             QualityArg::Accurate => Quality::Accurate,
         };
         settings.render.set_quality(quality);

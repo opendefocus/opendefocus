@@ -80,7 +80,7 @@ impl AdaptiveSampleBudget {
     #[must_use]
     pub const fn for_quality(quality: Quality) -> Self {
         match quality {
-            Quality::Fast => Self {
+            Quality::Unified => Self {
                 smooth: FAST_SMOOTH_POINTS,
                 detail: FAST_DETAIL_POINTS,
                 smooth_offset: FAST_SMOOTH_OFFSET,

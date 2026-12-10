@@ -57,7 +57,7 @@ impl WgpuRunner {
             prepared,
             features,
             max_radius_px,
-            AdaptiveSampleBudget::for_quality(crate::datamodel::render::Quality::Fast),
+            AdaptiveSampleBudget::for_quality(crate::datamodel::render::Quality::Unified),
         )
         .await
     }

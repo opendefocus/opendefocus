@@ -57,9 +57,7 @@ fn table_defaults_equal_settings_default() {
     assert_eq!(default_settings(), expected_defaults());
 }
 
-/// Field-by-field check of the exposed fields, so a mismatch names the field. Quality is
-/// the one exception: the table default is Accurate, the farm quality the CLI renders with,
-/// while `Settings::default().render.quality` is Fast.
+/// Field-by-field check of the exposed fields, so a mismatch names the field.
 #[test]
 fn exposed_defaults_match_settings_default_field_by_field() {
     let table = default_settings();
@@ -78,7 +76,7 @@ fn exposed_defaults_match_settings_default_field_by_field() {
     assert_eq!(tc.camera_data, cc.camera_data, "camera_data");
     assert_eq!(table.bokeh, core.bokeh, "bokeh");
     assert_eq!(table.non_uniform, core.non_uniform, "non_uniform");
-    assert_eq!(table.render.quality, Quality::Accurate as i32, "quality");
+    assert_eq!(table.render.quality, core.render.quality, "quality");
     assert_eq!(
         table.render.farm_quality, core.render.farm_quality,
         "farm_quality"
@@ -138,7 +136,7 @@ fn applying_defaults_overwrites_scrambled_fields() {
     settings.defocus.circle_of_confusion.size = 42.0;
     settings.defocus.circle_of_confusion.max_size = 43.0;
     settings.defocus.circle_of_confusion.focal_plane = 44.0;
-    settings.render.quality = Quality::Fast as i32;
+    settings.render.quality = Quality::Unified as i32;
     for def in PARAMS {
         (def.apply)(&mut settings, def.default_value());
     }

@@ -256,7 +256,7 @@ async fn hardware_transparent_near_far_points_preserve_alpha_and_color_energy() 
             .prepare_adaptive_layers(&source, &coc, 8.0, CocPolarity::PositiveForeground)
             .await
             .unwrap();
-        for quality in [Quality::Accurate, Quality::Fast] {
+        for quality in [Quality::Accurate, Quality::Unified] {
             let output = runner
                 .gather_adaptive_frame_with_budget(
                     &source,

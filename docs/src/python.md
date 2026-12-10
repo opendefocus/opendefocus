@@ -59,13 +59,13 @@ settings.defocus.circle_of_confusion.max_size = 30.0
 settings.defocus.circle_of_confusion.focal_plane = 0.4
 settings.defocus.circle_of_confusion.math = Math.ONE_DIVIDED_BY_Z
 settings.non_uniform.barndoors = Barndoors(enable=True, top=60.0)
-settings.render.farm_quality = Quality.FAST
+settings.render.farm_quality = Quality.ACCURATE
 
 result = renderer.render(image, depth=depth, settings=settings)
 ```
 
 > [!NOTE]
-> Set the quality with `render.farm_quality`. Python renders run without a host GUI, so they use the farm quality, which defaults to Accurate. `render.quality` is the quality in a host's viewer.
+> Set the quality with `render.farm_quality`. Python renders run without a host GUI, so they use the farm quality, which defaults to Unified. `render.quality` is the quality in a host's viewer.
 
 ### Plugin parameters
 

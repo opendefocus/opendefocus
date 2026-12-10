@@ -154,15 +154,12 @@ struct Viewer {
     stripe_boundary: Option<IVector4>,
 }
 
-/// Returns the default evaluation settings: depth mode off, reciprocal depth, disc bokeh and high quality.
+/// Returns the default evaluation settings: depth mode off, reciprocal depth and disc bokeh.
 fn evaluation_settings() -> Settings {
     let mut settings = Settings::default();
     settings.defocus.use_direct_math = false;
     settings.defocus.circle_of_confusion.math = 1;
     settings.bokeh.set_filter_type(FilterType::Disc);
-    settings
-        .render
-        .set_quality(opendefocus::datamodel::render::Quality::Accurate);
     settings
 }
 

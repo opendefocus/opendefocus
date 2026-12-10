@@ -159,7 +159,7 @@ pub fn test_natron() -> Result<()> {
         "--depth",
         scene.join("coc.exr"),
         "--quality",
-        "fast",
+        "unified",
         "--settings",
         &settings
     )

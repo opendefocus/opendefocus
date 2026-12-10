@@ -51,7 +51,7 @@ async fn render_far_layer_with_lens(
     let features =
         vec![feature(-BACKGROUND_COC, 0.0, 2.0); width.div_ceil(16) * height.div_ceil(16)];
     let mut outputs = Vec::new();
-    for budget in [high(), AdaptiveSampleBudget::for_quality(Quality::Fast)] {
+    for budget in [high(), AdaptiveSampleBudget::for_quality(Quality::Unified)] {
         outputs.push(
             runner
                 .gather_adaptive_frame_with_lens(

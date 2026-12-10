@@ -110,5 +110,5 @@ lossless `depth.exr` with real Z depth (focal plane 6.0), and a `settings.json` 
 
 ```sh
 opendefocus-cli render3d/color.exr -o out.exr --depth render3d/depth.exr \
-  --settings render3d/settings.json --quality fast
+  --settings render3d/settings.json --quality unified
 ```

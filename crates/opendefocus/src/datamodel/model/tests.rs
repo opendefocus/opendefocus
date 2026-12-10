@@ -76,7 +76,7 @@ fn axial_aberration_type_conversions_and_fallback() {
 #[test]
 /// Verifies quality raw values, names and conversions, rejecting values past accurate.
 fn quality_conversions_cover_both_modes() {
-    for (raw, quality) in [(0, Quality::Fast), (1, Quality::Accurate)] {
+    for (raw, quality) in [(0, Quality::Unified), (1, Quality::Accurate)] {
         assert_eq!(Quality::try_from(raw), Ok(quality));
         assert_eq!(i32::from(quality), raw);
         assert!(Quality::is_valid(raw));
@@ -130,19 +130,19 @@ fn render_getters_fall_back_for_unknown_values() {
         ..Default::default()
     };
     assert_eq!(settings.result_mode(), ResultMode::Result);
-    assert_eq!(settings.quality(), Quality::Fast);
-    assert_eq!(settings.farm_quality(), Quality::Accurate);
+    assert_eq!(settings.quality(), Quality::Unified);
+    assert_eq!(settings.farm_quality(), Quality::Unified);
     assert_eq!(settings.timeout(), 60);
     assert_eq!(settings.device_name(), "CPU - Native");
 
     settings.set_result_mode(ResultMode::FocalPlaneSetup);
     settings.set_quality(Quality::Accurate);
-    settings.set_farm_quality(Quality::Fast);
+    settings.set_farm_quality(Quality::Unified);
     settings.timeout = Some(5);
     settings.device_name = Some("GPU".to_owned());
     assert_eq!(settings.result_mode(), ResultMode::FocalPlaneSetup);
     assert_eq!(settings.quality(), Quality::Accurate);
-    assert_eq!(settings.farm_quality(), Quality::Fast);
+    assert_eq!(settings.farm_quality(), Quality::Unified);
     assert_eq!(settings.timeout(), 5);
     assert_eq!(settings.device_name(), "GPU");
 }
@@ -152,11 +152,11 @@ fn render_getters_fall_back_for_unknown_values() {
 fn effective_quality_follows_gui_flag_and_filter_mode_falls_back() {
     let mut settings = RenderSettings {
         gui: true,
-        quality: Quality::Fast as i32,
+        quality: Quality::Unified as i32,
         farm_quality: Quality::Accurate as i32,
         ..Default::default()
     };
-    assert_eq!(settings.get_quality(), Quality::Fast);
+    assert_eq!(settings.get_quality(), Quality::Unified);
     settings.gui = false;
     assert_eq!(settings.get_quality(), Quality::Accurate);
 
@@ -201,11 +201,15 @@ fn enum_field_names_round_trip_for_every_variant() {
         Ok(AxialAberrationType::BlueYellow)
     );
 
-    let cases = [("FAST", Quality::Fast), ("ACCURATE", Quality::Accurate)];
+    let cases = [
+        ("UNIFIED", Quality::Unified),
+        ("ACCURATE", Quality::Accurate),
+    ];
     for (name, variant) in cases {
         assert_eq!(variant.as_str_name(), name);
         assert_eq!(Quality::from_str_name(name), Some(variant));
     }
+    assert_eq!(Quality::from_str_name("FAST"), Some(Quality::Unified));
     assert_eq!(Quality::from_str_name("ULTRA"), None);
 
     let cases = [

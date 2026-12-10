@@ -23,7 +23,7 @@ const TOLERANCE: f32 = 0.01;
 #[ignore = "requires a hardware GPU"]
 /// A grey surface whose CoC ramps through focus stays grey in every channel with axial aberration, in both qualities.
 async fn hardware_axial_aberration_keeps_a_uniform_surface_grey() {
-    for quality in [Quality::Accurate, Quality::Fast] {
+    for quality in [Quality::Accurate, Quality::Unified] {
         let mut settings = Settings::default();
         settings.render.resolution = UVector2 {
             x: WIDTH as u32,

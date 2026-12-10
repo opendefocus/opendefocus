@@ -255,7 +255,10 @@ impl Viewer {
             ui,
             "quality",
             &mut quality,
-            &[(Quality::Fast, "Fast"), (Quality::Accurate, "Accurate")],
+            &[
+                (Quality::Unified, "Unified"),
+                (Quality::Accurate, "Accurate"),
+            ],
         );
         self.settings.render.set_quality(quality);
         changed

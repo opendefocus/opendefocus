@@ -58,7 +58,7 @@ fn adaptive_settings_reject_unknown_enums_and_zero_filter_resolution() {
     settings.render.quality = 99;
     assert!(validate_adaptive_settings(&settings).is_err());
 
-    settings.render.quality = Quality::Fast as i32;
+    settings.render.quality = Quality::Unified as i32;
     settings.defocus.defocus_mode = 99;
     assert!(validate_adaptive_settings(&settings).is_err());
 

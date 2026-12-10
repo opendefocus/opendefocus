@@ -456,7 +456,7 @@ async fn hardware_output_roi_preserves_complete_spatial_source() {
         glam::UVec2::splat(256),
         0,
     );
-    for quality in [Quality::Fast, Quality::Accurate] {
+    for quality in [Quality::Unified, Quality::Accurate] {
         let budget = crate::AdaptiveSampleBudget::for_quality(quality);
         lens.process_region = full;
         let reference = runner
@@ -529,7 +529,7 @@ async fn aborted_gather_and_pyramid_return_cancelled() {
     feature.values[1] = 12.0;
     feature.values[9] = 2.0;
     let features = vec![feature; w.div_ceil(16) * h.div_ceil(16)];
-    let budget = crate::AdaptiveSampleBudget::for_quality(Quality::Fast);
+    let budget = crate::AdaptiveSampleBudget::for_quality(Quality::Unified);
 
     crate::abort::set_aborted(true);
     let gather = runner

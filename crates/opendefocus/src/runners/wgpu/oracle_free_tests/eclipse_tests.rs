@@ -97,7 +97,7 @@ async fn render_scene(
     settings.non_uniform.eclipsed_bokeh = eclipsed;
     let budget = match quality {
         Quality::Accurate => high(),
-        Quality::Fast => AdaptiveSampleBudget::for_quality(Quality::Fast),
+        Quality::Unified => AdaptiveSampleBudget::for_quality(Quality::Unified),
     };
     let features =
         vec![feature(-FAR_COC, scene.near_coc, 2.0); width.div_ceil(16) * height.div_ceil(16)];
@@ -125,7 +125,7 @@ fn red(image: &Array3<f32>, x: usize) -> f32 {
 /// Where the highlight's rays pass the edge its bokeh keeps the brightness of the open disc, beyond the cut it is
 /// gone, while the gather without the eclipse fades it with the coverage of the foreground.
 async fn hardware_edge_cuts_the_bokeh_of_a_highlight() {
-    for quality in [Quality::Accurate, Quality::Fast] {
+    for quality in [Quality::Accurate, Quality::Unified] {
         let open = render(SIZE.0, 1.0, usize::MAX, true, quality).await;
         let cut = render(EDGE, 1.0, usize::MAX, true, quality).await;
         let faded = render(EDGE, 1.0, usize::MAX, false, quality).await;
@@ -162,7 +162,7 @@ async fn hardware_half_opaque_foreground_hides_half() {
 /// Without a foreground the option changes nothing, and with one every lens effect stays finite.
 async fn hardware_eclipse_changes_nothing_without_foreground_and_stays_finite() {
     for effect in [0, 1, 2, 3, 4, 5, usize::MAX] {
-        for quality in [Quality::Accurate, Quality::Fast] {
+        for quality in [Quality::Accurate, Quality::Unified] {
             let without = render(SIZE.0, 1.0, effect, false, quality).await;
             let with = render(SIZE.0, 1.0, effect, true, quality).await;
             assert_eq!(max_abs_diff(&without, &with), 0.0, "effect {effect}");
@@ -199,7 +199,7 @@ async fn hardware_continued_highlight_stays_hidden() {
             [0.01, 0.01, 0.01, 1.0]
         }
     };
-    for quality in [Quality::Accurate, Quality::Fast] {
+    for quality in [Quality::Accurate, Quality::Unified] {
         let scene = Scene {
             near: &|_, y| BAR.contains(&y),
             far: &far,

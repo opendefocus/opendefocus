@@ -300,7 +300,7 @@ fn read_settings_maps_each_group_from_the_param_set() {
     session.set_param_value("protect", Value::Double(2.5));
     session.set_param_value("sizeMultiplier", Value::Double(1.5));
     session.set_param_value("gamma", Value::Double(2.0));
-    session.set_param_value("quality", Value::Int(Quality::Fast as i32));
+    session.set_param_value("quality", Value::Int(Quality::Unified as i32));
     session.set_param_value("cameraEnabled", Value::Int(1));
     session.set_param_value("focalLength", Value::Double(35.0));
     session.set_param_value("fStop", Value::Double(2.8));
@@ -359,8 +359,8 @@ fn read_settings_maps_each_group_from_the_param_set() {
     expected.defocus.use_direct_math = true;
     expected.defocus.size_multiplier = 1.5;
     expected.defocus.gamma_correction = 2.0;
-    expected.render.quality = Quality::Fast as i32;
-    expected.render.farm_quality = Quality::Fast as i32;
+    expected.render.quality = Quality::Unified as i32;
+    expected.render.farm_quality = Quality::Unified as i32;
     expected.render.gui = false;
     expected.render.use_gpu_if_available = true;
     let camera = CameraData {

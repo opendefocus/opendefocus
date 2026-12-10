@@ -109,10 +109,12 @@ class Quality(IntEnum):
     See https://opendefocus.github.io/opendefocus/quickstart/quality.html.
 
     Attributes:
-        FAST: Renders at half resolution and upsamples; in-focus areas stay sharp.
-        ACCURATE: Uses every source pixel; slower.
+        UNIFIED: Renders occlusion edges and focus transitions exactly and the rest
+            at half resolution. The default. `FAST` is its former name.
+        ACCURATE: Uses every source pixel everywhere; several times slower.
     """
 
+    UNIFIED = 0
     FAST = 0
     ACCURATE = 1
 
@@ -477,8 +479,8 @@ class Render:
     result_mode: ResultMode = ResultMode.RESULT
     resolution: UVector2 = field(default_factory=UVector2)
     center: Vector2 = field(default_factory=Vector2)
-    quality: Quality = Quality.FAST
-    farm_quality: Quality = Quality.ACCURATE
+    quality: Quality = Quality.UNIFIED
+    farm_quality: Quality = Quality.UNIFIED
     gui: bool = True
     inverse_y: bool = False
     use_gpu_if_available: bool = True

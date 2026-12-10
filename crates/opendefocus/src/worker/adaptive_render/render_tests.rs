@@ -81,7 +81,7 @@ async fn check_cropped_render_matches_full_frame_with_offset_tiles(quality: Qual
 #[ignore = "requires a WGPU adapter; run with the shared validation lock outside sandbox"]
 /// Hardware check that a cropped render with offset tiles matches the full frame in both qualities.
 async fn cropped_render_matches_full_frame_with_offset_tiles() {
-    for quality in [Quality::Accurate, Quality::Fast] {
+    for quality in [Quality::Accurate, Quality::Unified] {
         check_cropped_render_matches_full_frame_with_offset_tiles(quality).await;
     }
 }
@@ -93,7 +93,7 @@ async fn two_d_and_fast_quality_render_without_depth() {
     settings.defocus.set_defocus_mode(DefocusMode::Twod);
     settings.defocus.circle_of_confusion.size = 2.0;
     settings.render.gui = true;
-    settings.render.quality = Quality::Fast as i32;
+    settings.render.quality = Quality::Unified as i32;
     let renderer = OpenDefocusRenderer::new(&mut settings).await.unwrap();
     let mut image = Array3::from_shape_fn((16, 16, 4), |(_, _, c)| [2.0f32, 1.0, 0.5, 0.5][c]);
     renderer
@@ -249,7 +249,7 @@ async fn check_depth_blocks_preserve_focus_edges_and_hdr_across_boundaries(eclip
 /// Hardware check that ROI and block renders match the full frame.
 async fn hardware_roi_and_block_renders_match_full_frame() {
     check_cropped_render_matches_full_frame_with_offset_tiles(Quality::Accurate).await;
-    check_cropped_render_matches_full_frame_with_offset_tiles(Quality::Fast).await;
+    check_cropped_render_matches_full_frame_with_offset_tiles(Quality::Unified).await;
     check_forced_adaptive_blocks_match_single_pass().await;
     check_depth_blocks_preserve_focus_edges_and_hdr_across_boundaries(false).await;
     check_depth_blocks_preserve_focus_edges_and_hdr_across_boundaries(true).await;
