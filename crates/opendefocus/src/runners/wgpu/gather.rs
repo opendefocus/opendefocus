@@ -338,7 +338,7 @@ impl WgpuRunner {
         // background that the far occlusion pass leaves in the output.
         let eclipsed = use_integrals && lens.is_some_and(eclipses_bokeh);
         let output = self.create_gather_output(&geometry, eclipsed && !plain_circle, eclipsed)?;
-        let native_lens = native_lens(lens, width, height, max_radius_px, aperture.is_some());
+        let native_lens = native_lens(lens, width, height, max_radius_px, aperture);
         let lens_buffer =
             self.uniform_buffer("Adaptive lens parameters", bytemuck::bytes_of(&native_lens));
         let bindings = GatherBindings {

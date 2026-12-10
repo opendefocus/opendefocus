@@ -4,7 +4,8 @@ use crate::convolve_settings::{ConvolveSettings, GlobalFlags, NonUniformFlags};
 /// Global flags that switch a whole lens feature; `SPECIALIZED_LENS_BITS` in the gather shader.
 const LENS_BITS: GlobalFlags = GlobalFlags::SIMPLE_DISC
     .union(GlobalFlags::USE_NON_UNIFORM)
-    .union(GlobalFlags::AXIAL_ABERRATION_ENABLE);
+    .union(GlobalFlags::AXIAL_ABERRATION_ENABLE)
+    .union(GlobalFlags::MONOCHROME_APERTURE);
 /// Non-uniform flags that switch a whole effect; `SPECIALIZED_NON_UNIFORM_BITS` in the gather shader.
 const NON_UNIFORM_BITS: NonUniformFlags = NonUniformFlags::CATSEYE_ENABLED
     .union(NonUniformFlags::ASTIGMATISM_ENABLED)
@@ -47,7 +48,7 @@ mod tests {
     #[test]
     /// Verifies the key keeps the feature switches, with the bit values the shader masks, and drops the options.
     fn key_keeps_only_feature_switches() {
-        assert_eq!(LENS_BITS.bits(), 0x2a);
+        assert_eq!(LENS_BITS.bits(), 0x12a);
         assert_eq!(NON_UNIFORM_BITS.bits(), 0x31);
         let lens = ConvolveSettings {
             flags: (GlobalFlags::SIMPLE_DISC | GlobalFlags::INVERSE_Y).bits(),

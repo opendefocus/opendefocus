@@ -137,6 +137,8 @@ pub struct MipmapBuffer {
     resolution: USizeVec2,
     /// Mip levels from full resolution down to the smallest level, as height by width by channel arrays.
     mipmaps: Vec<Array3<f32>>,
+    /// Whether every texel of the base level holds the same value in each channel.
+    monochrome: bool,
 }
 
 impl MipmapBuffer {
@@ -149,9 +151,15 @@ impl MipmapBuffer {
             return Err(Error::MipmapEmpty);
         }
 
+        let monochrome = mipmaps[0].rows().into_iter().all(|texel| {
+            texel
+                .iter()
+                .all(|value| value.to_bits() == texel[0].to_bits())
+        });
         Ok(Self {
             resolution: USizeVec2::new(mipmaps[0].dim().1, mipmaps[0].dim().0),
             mipmaps,
+            monochrome,
         })
     }
 
@@ -163,6 +171,12 @@ impl MipmapBuffer {
     /// Returns the base level resolution as (width, height).
     pub fn get_resolution(&self) -> USizeVec2 {
         self.resolution
+    }
+
+    /// Returns whether every texel holds the same value in each channel, so that the aperture weighs every channel
+    /// alike. Mip levels average each channel alike, so the base level decides.
+    pub fn is_monochrome(&self) -> bool {
+        self.monochrome
     }
 }
 
@@ -416,5 +430,16 @@ mod tests {
         let buffer = MipmapBuffer::from_vec(vec![Array3::<f32>::zeros((2, 8, 4))]).unwrap();
         assert_eq!(buffer.get_resolution(), USizeVec2::new(8, 2));
         assert_eq!(buffer.get_images_view().len(), 1);
+    }
+
+    #[test]
+    /// Verifies an aperture is monochrome only while every channel of every texel holds the same value.
+    fn monochrome_needs_equal_channels() {
+        let mut aperture = Array3::<f32>::from_shape_fn((4, 4, 4), |(y, x, _)| (y * 4 + x) as f32);
+        let level =
+            |image: &Array3<f32>| MipmapBuffer::from_vec(vec![image.clone()]).expect("one level");
+        assert!(level(&aperture).is_monochrome());
+        aperture[[2, 1, 0]] += 0.5;
+        assert!(!level(&aperture).is_monochrome());
     }
 }
