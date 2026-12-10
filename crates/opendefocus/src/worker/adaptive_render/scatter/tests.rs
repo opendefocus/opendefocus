@@ -101,7 +101,7 @@ fn full_size_discs_follow_each_pixel() {
 fn highlight_becomes_a_disc_with_the_same_energy() {
     let (mut rgba, coc) = frame(6.0, 40.0);
     let before = total(&rgba);
-    let highlights = extract(&mut rgba, &coc, 32.0, false);
+    let highlights = extract(&mut rgba, &coc, 32.0);
     assert_eq!(highlights.len(), 1);
     assert_eq!(
         (highlights[0].rgba[ALPHA], rgba[[20, 20, ALPHA]]),
@@ -127,7 +127,7 @@ fn highlights_are_found_across_parallel_bands() {
         }
     }
     let before = total(&rgba);
-    let highlights = extract(&mut rgba, &Array2::from_elem((200, 200), 6.0), 32.0, false);
+    let highlights = extract(&mut rgba, &Array2::from_elem((200, 200), 6.0), 32.0);
     assert!(
         highlights
             .iter()
@@ -143,7 +143,7 @@ fn highlights_are_found_across_parallel_bands() {
 fn pixel_aspect_squeezes_the_disc() {
     let (mut rgba, coc) = frame(8.0, 40.0);
     let before = total(&rgba);
-    let highlights = extract(&mut rgba, &coc, 32.0, false);
+    let highlights = extract(&mut rgba, &coc, 32.0);
     splat_into(
         &mut rgba,
         &canvas(&coc, false, pixel_aspect_scale(2.0)),
@@ -165,7 +165,7 @@ fn a_small_cluster_is_scattered_whole() {
             rgba[[y, x, channel]] = 3.0;
         }
     }
-    let highlights = extract(&mut rgba, &Array2::from_elem((40, 40), 6.0), 32.0, false);
+    let highlights = extract(&mut rgba, &Array2::from_elem((40, 40), 6.0), 32.0);
     assert_eq!(highlights.len(), 4);
     assert!(total(&rgba).abs() < 1e-4);
     assert_eq!(darkest_pair_mean(4.0, 1.0, 3.0, 2.0), 1.5);
@@ -173,11 +173,11 @@ fn a_small_cluster_is_scattered_whole() {
 }
 
 #[test]
-/// Pixels that are dim, have a small disc or a disc across the frame edge stay with the gather.
+/// Pixels that are dim or have a small disc stay with the gather.
 fn other_pixels_are_left_alone() {
-    for (radius, peak) in [(6.0, 0.5), (1.0, 40.0), (30.0, 40.0)] {
+    for (radius, peak) in [(6.0, 0.5), (1.0, 40.0)] {
         let (mut rgba, coc) = frame(radius, peak);
-        assert!(extract(&mut rgba, &coc, 32.0, false).is_empty());
+        assert!(extract(&mut rgba, &coc, 32.0).is_empty());
         assert_eq!(rgba[[20, 20, 0]], peak);
     }
 }
@@ -192,8 +192,7 @@ fn a_plain_disc_across_the_frame_edge_is_renormalised() {
         rgba[[20, 30, channel]] = 40.0;
     }
     let coc = Array2::from_elem((40, 40), RADIUS);
-    assert!(extract(&mut rgba.clone(), &coc, 32.0, false).is_empty());
-    let highlights = extract(&mut rgba, &coc, 32.0, true);
+    let highlights = extract(&mut rgba, &coc, 32.0);
     assert_eq!(highlights.len(), 1);
     let mut render = open_render();
     splat_into(&mut render, &canvas(&coc, false, ROUND), &highlights);
@@ -218,10 +217,72 @@ fn a_plain_disc_across_the_frame_edge_is_renormalised() {
 }
 
 #[test]
+/// A lens-shaped disc's share at a pixel is its stencil's sum over the offsets whose source lies inside the frame.
+fn a_lens_disc_share_sums_the_stencil_of_sources_in_the_frame() {
+    const REACH: i64 = 3;
+    const FRAME: (usize, usize) = (40, 30);
+    let side = (2 * REACH + 1) as usize;
+    let stencil: Vec<[f32; 4]> = (0..side * side)
+        .map(|cell| [(cell * 7 % 5) as f32 + 1.0, 1.0, 0.0, (cell % 3) as f32])
+        .collect();
+    let mut total = [0.0; 4];
+    for value in &stencil {
+        for channel in 0..4 {
+            total[channel] += value[channel];
+        }
+    }
+    let highlight = Highlight {
+        y: 1,
+        x: 28,
+        radius: 1.0,
+        coc: 1.0,
+        rgba: [1.0; 4],
+    };
+    let disc = Disc {
+        highlight: &highlight,
+        reach: REACH,
+        total,
+        edge_table: summed_area(&stencil, side),
+        stencil: stencil.clone(),
+        front: None,
+        near_edge: true,
+    };
+    for pixel in [(0, 28), (2, 29), (4, 26), (20, 15), (39, 0)] {
+        let mut inside = [0.0; 4];
+        for dy in -REACH..=REACH {
+            for dx in -REACH..=REACH {
+                let source = (pixel.0 - dy, pixel.1 - dx);
+                if (0..FRAME.0 as i64).contains(&source.0)
+                    && (0..FRAME.1 as i64).contains(&source.1)
+                {
+                    let value = stencil[((dy + REACH) * side as i64 + dx + REACH) as usize];
+                    for channel in 0..4 {
+                        inside[channel] += value[channel];
+                    }
+                }
+            }
+        }
+        let share = disc.stencil_share(pixel, FRAME);
+        for channel in 0..4 {
+            let expected = if total[channel] > 0.0 && inside[channel] > 0.0 {
+                inside[channel] / total[channel]
+            } else {
+                1.0
+            };
+            assert!(
+                (share[channel] - expected).abs() < 1e-5,
+                "{pixel:?} channel {channel}: {} against {expected}",
+                share[channel]
+            );
+        }
+    }
+}
+
+#[test]
 /// A foreground highlight is seen whole over a nearer, more blurred foreground surface, as in the front gather.
 fn a_foreground_highlight_is_never_hidden() {
     let (mut rgba, mut coc) = frame(6.0, 40.0);
-    let highlights = extract(&mut rgba, &coc, 32.0, false);
+    let highlights = extract(&mut rgba, &coc, 32.0);
     let mut open = open_render();
     splat_into(&mut open, &canvas(&coc, false, ROUND), &highlights);
     for y in 22..40 {
@@ -239,7 +300,7 @@ fn a_foreground_highlight_is_never_hidden() {
 /// not behind a far surface that is about as blurred as itself.
 fn a_less_blurred_far_surface_hides_a_background_highlight() {
     let (mut rgba, mut coc) = frame(-12.0, 40.0);
-    let highlights = extract(&mut rgba, &coc, 32.0, false);
+    let highlights = extract(&mut rgba, &coc, 32.0);
     let mut open = open_render();
     splat_into(&mut open, &canvas(&coc, false, ROUND), &highlights);
     for (surface, hidden) in [(-2.0, true), (-10.0, false)] {
@@ -265,7 +326,7 @@ fn a_less_blurred_far_surface_hides_a_background_highlight() {
 /// A sharp or foreground surface hides a background highlight, while another blurred background surface does not.
 fn only_sharp_or_foreground_surfaces_hide_a_highlight() {
     let (mut rgba, mut coc) = frame(-6.0, 40.0);
-    let highlights = extract(&mut rgba, &coc, 32.0, false);
+    let highlights = extract(&mut rgba, &coc, 32.0);
     let sum = |render: &Array3<f32>, columns: std::ops::Range<usize>| -> f32 {
         columns.map(|x| render[[20, x, 0]]).sum()
     };
@@ -293,7 +354,7 @@ fn only_sharp_or_foreground_surfaces_hide_a_highlight() {
 /// Two stripes of a frame, each splatted from its own origin, draw exactly the disc that the whole frame draws.
 fn stripes_draw_the_same_disc_as_the_frame() {
     let (mut rgba, coc) = frame(-6.0, 40.0);
-    let highlights = extract(&mut rgba, &coc, 32.0, false);
+    let highlights = extract(&mut rgba, &coc, 32.0);
     assert!(!highlights.is_empty());
     let mut whole = open_render();
     splat_into(&mut whole, &canvas(&coc, false, ROUND), &highlights);
@@ -320,7 +381,7 @@ fn stripes_draw_the_same_disc_as_the_frame() {
 /// A background highlight behind a blurred foreground is dimmed by the front transmittance, not cut along its silhouette.
 fn a_blurred_foreground_dims_a_background_highlight() {
     let (mut rgba, mut coc) = frame(-6.0, 40.0);
-    let highlights = extract(&mut rgba, &coc, 32.0, false);
+    let highlights = extract(&mut rgba, &coc, 32.0);
     let mut open = open_render();
     splat_into(&mut open, &canvas(&coc, false, ROUND), &highlights);
     let mut render = open_render();
