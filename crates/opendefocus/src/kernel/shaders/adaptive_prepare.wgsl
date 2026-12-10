@@ -12,11 +12,29 @@ struct Params {
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read> source: array<f32>;
 @group(0) @binding(2) var<storage, read> coc: array<f32>;
-@group(0) @binding(3) var<storage, read> seeds_in: array<i32>;
-@group(0) @binding(4) var<storage, read_write> seeds_out: array<i32>;
+@group(0) @binding(3) var<storage, read> seeds_in: array<u32>;
+@group(0) @binding(4) var<storage, read_write> seeds_out: array<u32>;
 @group(0) @binding(5) var<storage, read_write> prepared: array<f32>;
 
 fn pixel_index(x: u32, y: u32) -> u32 { return y * params.width + x; }
+
+// A pixel holds two seeds, far then focused, each a position packed into one word: x in the low half, y in the high
+// half. Frames are at most 16384 pixels on a side. The jump flood reads nine pixels' seeds per pass and is bound by
+// memory: as four 32-bit coordinates they cost twice the time.
+const SEEDS_PER_PIXEL: u32 = 2u;
+const NO_SEED: u32 = 0xffffffffu;
+
+// Packs `seed`, or no seed when its x is negative.
+fn pack_seed(seed: vec2<i32>) -> u32 {
+    if (seed.x < 0) { return NO_SEED; }
+    return u32(seed.x) | (u32(seed.y) << 16u);
+}
+
+// Unpacks a seed that `pack_seed` wrote; no seed is (-1, -1).
+fn unpack_seed(packed: u32) -> vec2<i32> {
+    if (packed == NO_SEED) { return vec2<i32>(-1); }
+    return vec2<i32>(i32(packed & 0xffffu), i32(packed >> 16u));
+}
 fn foreground(value: f32) -> bool {
     // Treat the focal plane as an occluding near surface. Its zero CoC must
     // stay sharp at the output, while keeping it out of the blurred far layer
@@ -29,7 +47,7 @@ fn foreground(value: f32) -> bool {
 fn initialize(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= params.width || gid.y >= params.height) { return; }
     let pixel = pixel_index(gid.x, gid.y);
-    let i = pixel * 4u;
+    let i = pixel * SEEDS_PER_PIXEL;
     var near_edge = false;
     var near_defocus_edge = false;
     for (var oy = -1; oy <= 1; oy += 1) {
@@ -47,39 +65,30 @@ fn initialize(@builtin(global_invocation_id) gid: vec3<u32>) {
     // already classifies them as far. Seed the far plate from one pixel into
     // the background so this color is not spread into the defocused halo.
     let pixel_coc = coc[pixel];
-    if (!foreground(pixel_coc) && !near_edge) {
-        seeds_out[i] = i32(gid.x);
-        seeds_out[i + 1u] = i32(gid.y);
-    } else {
-        seeds_out[i] = -1;
-        seeds_out[i + 1u] = -1;
-    }
+    let own = vec2<i32>(gid.xy);
+    seeds_out[i] = pack_seed(select(vec2<i32>(-1), own, !foreground(pixel_coc) && !near_edge));
     // A second nearest-seed field carries exact-focus color for local opaque
     // background continuation beneath defocused near layers. Keep its seeds
     // one pixel inside the focus region at positive-defocus boundaries.
-    if (pixel_coc == 0.0 && !near_defocus_edge) {
-        seeds_out[i + 2u] = i32(gid.x);
-        seeds_out[i + 3u] = i32(gid.y);
-    } else {
-        seeds_out[i + 2u] = -1;
-        seeds_out[i + 3u] = -1;
-    }
+    seeds_out[i + 1u] = pack_seed(select(vec2<i32>(-1), own, pixel_coc == 0.0 && !near_defocus_edge));
 }
 
 @compute @workgroup_size(8, 8, 1)
 fn jump_flood(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= params.width || gid.y >= params.height) { return; }
-    let out_i = pixel_index(gid.x, gid.y) * 4u;
-    var best_x = seeds_in[out_i];
-    var best_y = seeds_in[out_i + 1u];
+    let out_i = pixel_index(gid.x, gid.y) * SEEDS_PER_PIXEL;
+    let own_best = unpack_seed(seeds_in[out_i]);
+    var best_x = own_best.x;
+    var best_y = own_best.y;
     var best_dist2 = 3.402823e+38;
     if (best_x >= 0) {
         let dx = f32(best_x - i32(gid.x));
         let dy = f32(best_y - i32(gid.y));
         best_dist2 = dx * dx + dy * dy;
     }
-    var focus_best_x = seeds_in[out_i + 2u];
-    var focus_best_y = seeds_in[out_i + 3u];
+    let own_focus = unpack_seed(seeds_in[out_i + 1u]);
+    var focus_best_x = own_focus.x;
+    var focus_best_y = own_focus.y;
     var focus_best_dist2 = 3.402823e+38;
     if (focus_best_x >= 0) {
         let dx = f32(focus_best_x - i32(gid.x));
@@ -93,9 +102,10 @@ fn jump_flood(@builtin(global_invocation_id) gid: vec3<u32>) {
             let sx = i32(gid.x) + ox * step;
             let sy = i32(gid.y) + oy * step;
             if (sx < 0 || sy < 0 || sx >= i32(params.width) || sy >= i32(params.height)) { continue; }
-            let source_i = (u32(sy) * params.width + u32(sx)) * 4u;
-            let candidate_x = seeds_in[source_i];
-            let candidate_y = seeds_in[source_i + 1u];
+            let source_i = (u32(sy) * params.width + u32(sx)) * SEEDS_PER_PIXEL;
+            let candidate = unpack_seed(seeds_in[source_i]);
+            let candidate_x = candidate.x;
+            let candidate_y = candidate.y;
             if (candidate_x >= 0) {
                 let dx = f32(candidate_x - i32(gid.x));
                 let dy = f32(candidate_y - i32(gid.y));
@@ -106,8 +116,9 @@ fn jump_flood(@builtin(global_invocation_id) gid: vec3<u32>) {
                     best_y = candidate_y;
                 }
             }
-            let focus_candidate_x = seeds_in[source_i + 2u];
-            let focus_candidate_y = seeds_in[source_i + 3u];
+            let focus_candidate = unpack_seed(seeds_in[source_i + 1u]);
+            let focus_candidate_x = focus_candidate.x;
+            let focus_candidate_y = focus_candidate.y;
             if (focus_candidate_x >= 0) {
                 let dx = f32(focus_candidate_x - i32(gid.x));
                 let dy = f32(focus_candidate_y - i32(gid.y));
@@ -120,10 +131,8 @@ fn jump_flood(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
         }
     }
-    seeds_out[out_i] = best_x;
-    seeds_out[out_i + 1u] = best_y;
-    seeds_out[out_i + 2u] = focus_best_x;
-    seeds_out[out_i + 3u] = focus_best_y;
+    seeds_out[out_i] = pack_seed(vec2<i32>(best_x, best_y));
+    seeds_out[out_i + 1u] = pack_seed(vec2<i32>(focus_best_x, focus_best_y));
 }
 
 // Pixels to either side of a seed at which the CoC is compared. Seeds keep one
@@ -207,8 +216,7 @@ const BLEND_RELATIVE_REACH: f32 = 3.0;
 // Nearest far seed, or nearest exactly focused seed when `focused`, that the jump flood found for `position`.
 fn seed_at(position: vec2<i32>, focused: bool) -> vec2<i32> {
     let inside = clamp(position, vec2<i32>(0), vec2<i32>(i32(params.width), i32(params.height)) - vec2<i32>(1));
-    let i = pixel_index(u32(inside.x), u32(inside.y)) * 4u + select(0u, 2u, focused);
-    return vec2<i32>(seeds_in[i], seeds_in[i + 1u]);
+    return unpack_seed(seeds_in[pixel_index(u32(inside.x), u32(inside.y)) * SEEDS_PER_PIXEL + select(0u, 1u, focused)]);
 }
 
 // Adds `seed` to the sums for `pixel` with an inverse-square weight when it lies within `reach` and not much
@@ -252,11 +260,13 @@ fn compose_layers(@builtin(global_invocation_id) gid: vec3<u32>) {
     let edge_i = params.width * params.height * 12u + pixel;
     let is_foreground = foreground(coc[pixel]);
     prepared[edge_i] = -1.0;
-    let seed_i = pixel * 4u;
-    let sx = seeds_in[seed_i];
-    let sy = seeds_in[seed_i + 1u];
-    let focus_sx = seeds_in[seed_i + 2u];
-    let focus_sy = seeds_in[seed_i + 3u];
+    let seed_i = pixel * SEEDS_PER_PIXEL;
+    let far_seed = unpack_seed(seeds_in[seed_i]);
+    let focus_seed = unpack_seed(seeds_in[seed_i + 1u]);
+    let sx = far_seed.x;
+    let sy = far_seed.y;
+    let focus_sx = focus_seed.x;
+    let focus_sy = focus_seed.y;
     var near_edge = false;
     if (is_foreground && sx >= 0 && sy >= 0) {
         let dx = f32(sx - i32(gid.x));

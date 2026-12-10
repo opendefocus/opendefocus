@@ -11,8 +11,8 @@ use ndarray::{Array2, Array3};
 const PREPARED_FLOATS_PER_PIXEL: usize = 13;
 /// Floats of one layer record, [`AdaptiveLayerPixel`]: the prepared output without the edge distance.
 const LAYER_FLOATS_PER_PIXEL: usize = 12;
-/// Floats per pixel of one jump-flood seed buffer: nearest negative-far and exact-focus seeds.
-const SEED_FLOATS_PER_PIXEL: u64 = 4;
+/// Words per pixel of one jump-flood seed buffer: the packed nearest far and exact-focus seeds.
+const SEED_WORDS_PER_PIXEL: u64 = 2;
 /// Threads per workgroup edge of the preparation shaders.
 const WORKGROUP_EDGE: u32 = 8;
 /// Pixels beyond this edge distance keep their value when flat edges are cleared.
@@ -412,7 +412,7 @@ fn preparation_sizes(
     let height = u32::try_from(height).map_err(|_| Error::SizeLimitExceeded)?;
     let pixels = u64::from(width) * u64::from(height);
     let output_size = pixels * PREPARED_FLOATS_PER_PIXEL as u64 * 4;
-    let seed_size = pixels * SEED_FLOATS_PER_PIXEL * 4;
+    let seed_size = pixels * SEED_WORDS_PER_PIXEL * 4;
     let max_storage = runner.device.limits().max_storage_buffer_binding_size;
     if output_size > max_storage || seed_size > max_storage {
         return Err(Error::SizeLimitExceeded);
