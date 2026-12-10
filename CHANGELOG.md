@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0](https://github.com/opendefocus/opendefocus/compare/v0.3.5...v0.4.0) - 2026-12-10
+
+### Added
+
+- *(opendefocus)* [**breaking**] make the unified render the default quality ([#261](https://github.com/opendefocus/opendefocus/pull/261))
+- *(opendefocus)* render Fast's occlusion edges and focus transitions exactly ([#244](https://github.com/opendefocus/opendefocus/pull/244))
+
+### Fixed
+
+- *(opendefocus)* match Accurate over large plain-disc blurs in the unified render ([#273](https://github.com/opendefocus/opendefocus/pull/273))
+- *(opendefocus)* scatter only the colour of Fast's highlights ([#258](https://github.com/opendefocus/opendefocus/pull/258))
+- *(opendefocus)* choose Fast's path from the whole image, not the tile ([#260](https://github.com/opendefocus/opendefocus/pull/260))
+- *(opendefocus)* render small blurs exactly in Fast ([#256](https://github.com/opendefocus/opendefocus/pull/256))
+- *(opendefocus)* composite the layers per channel under axial aberration ([#253](https://github.com/opendefocus/opendefocus/pull/253))
+- *(opendefocus)* fade the background continuation out towards its reach ([#250](https://github.com/opendefocus/opendefocus/pull/250))
+- *(opendefocus)* draw one Fast highlight disc per full-size pixel ([#248](https://github.com/opendefocus/opendefocus/pull/248))
+- *(opendefocus)* draw Fast highlights behind generated and image apertures ([#238](https://github.com/opendefocus/opendefocus/pull/238))
+- *(opendefocus)* draw Fast highlights with the lens effects' shapes ([#236](https://github.com/opendefocus/opendefocus/pull/236))
+- *(opendefocus)* fill only the local layer's geometric gap with a gathered centre in Accurate ([#235](https://github.com/opendefocus/opendefocus/pull/235))
+
+### Other
+
+- *(opendefocus)* read a full-frame exact block in place ([#270](https://github.com/opendefocus/opendefocus/pull/270))
+- *(opendefocus)* check source opacity in parallel bands, once ([#269](https://github.com/opendefocus/opendefocus/pull/269))
+- *(opendefocus)* weigh the channels of an axial disc at once ([#268](https://github.com/opendefocus/opendefocus/pull/268))
+- *(opendefocus)* pack jump-flood seeds into one word each ([#267](https://github.com/opendefocus/opendefocus/pull/267))
+- *(opendefocus)* parallelize the CPU work after a gather ([#266](https://github.com/opendefocus/opendefocus/pull/266))
+- *(opendefocus)* read generated apertures as one channel ([#264](https://github.com/opendefocus/opendefocus/pull/264))
+- *(opendefocus)* weigh the channels of a lens sample in one vector expression ([#265](https://github.com/opendefocus/opendefocus/pull/265))
+- *(opendefocus)* gather Fast's exact fade-out zone at every second pixel ([#263](https://github.com/opendefocus/opendefocus/pull/263))
+- *(opendefocus)* specialize Fast's sampled gather per lens feature ([#242](https://github.com/opendefocus/opendefocus/pull/242))
+- *(opendefocus)* read the WGSL shaders at run time with the dev-shaders feature ([#240](https://github.com/opendefocus/opendefocus/pull/240))
+
 ## [0.3.5](https://github.com/opendefocus/opendefocus/compare/v0.3.4...v0.3.5) - 2026-12-09
 
 ### Fixed
