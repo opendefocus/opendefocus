@@ -487,6 +487,25 @@ fn set_astigmatism_rotation(position: vec2<u32>) {
     astigmatism_rotation = rotation;
 }
 
+// Offset the astigmatism adds to the distance of a source at `distance` from `position`. It does not depend on the
+// CoC, so a caller weighing one source at several radii takes it once.
+fn astigmatic_offset(position: vec2<u32>, distance: vec2<f32>) -> vec2<f32> {
+    let real_position = vec2<f32>(lens.full_region.xy) + vec2<f32>(position);
+    let corrected_distance = distance * pixel_aspect_scale();
+    let screen = lens_screen(position, corrected_distance);
+    if all(real_position - screen == vec2<f32>(0.0)) { return vec2<f32>(0.0); }
+    let rotation = astigmatism_rotation;
+    let warp = corrected_distance * (0.8 * lens.astigmatism_amount);
+    let rotated = vec2<f32>(
+        warp.x * rotation.y + warp.y * rotation.x,
+        -warp.x * rotation.z + warp.y * rotation.w,
+    );
+    return vec2<f32>(
+        rotated.x * pow(abs(screen.y), 1.0 / lens.astigmatism_gamma),
+        rotated.y * pow(abs(screen.x), 1.0 / lens.astigmatism_gamma),
+    );
+}
+
 fn non_uniform_parts(position: vec2<u32>, distance: vec2<f32>, coc: f32, barndoors: bool) -> NonUniformValue {
     var result = NonUniformValue(1.0, vec2<f32>(0.0));
     if PLAIN_CIRCLE || (lens_flags() & GLOBAL_USE_NON_UNIFORM) == 0u { return result; }
@@ -502,18 +521,7 @@ fn non_uniform_parts(position: vec2<u32>, distance: vec2<f32>, coc: f32, barndoo
     }
 
     if (flags & 0x10u) != 0u {
-        let rotation = astigmatism_rotation;
-        let rotated = vec2<f32>(
-            kernel.x * rotation.y + kernel.y * rotation.x,
-            -kernel.x * rotation.z + kernel.y * rotation.w,
-        ) * (coc * 0.4 * lens.astigmatism_amount);
-        let offset = vec2<f32>(
-            rotated.x * pow(abs(screen.y), 1.0 / lens.astigmatism_gamma),
-            rotated.y * pow(abs(screen.x), 1.0 / lens.astigmatism_gamma),
-        );
-        if any(real_position - screen != vec2<f32>(0.0)) {
-            result.offset += offset;
-        }
+        result.offset += astigmatic_offset(position, distance);
     }
 
     if (flags & 0x01u) != 0u {
@@ -3480,6 +3488,15 @@ fn far_occlusion_pixel(position: vec2<u32>) {
     }
 }
 
+// `sampled_weight`, or with `warped` below the largest float the weight of a lens disc at the astigmatic distance
+// `warped` that `astigmatic_offset` gave: the same weight without warping the distance again.
+fn astigmatic_disc_weight(warped: vec2<f32>, coc: f32, search_radius: f32, footprint: f32, destination: vec2<u32>, distance: vec2<f32>) -> vec4<f32> {
+    if warped.x < 3.0e38 {
+        let radius = abs(coc);
+        return aperture_sample(coc, warped, footprint) * search_radius * search_radius / max(radius * radius, 0.25);
+    }
+    return sampled_weight(destination, distance, coc, search_radius, footprint);
+}
 fn sampled_weight(destination: vec2<u32>, distance: vec2<f32>, coc: f32, search_radius: f32, footprint: f32) -> vec4<f32> {
     let lens_active = (lens_flags() & (GLOBAL_USE_NON_UNIFORM | GLOBAL_AXIAL_ABERRATION)) != 0u;
     if !lens_active && (lens_flags() & GLOBAL_SIMPLE_DISC) != 0u {
@@ -3607,6 +3624,9 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
     // it unsampled and drew the near blur up to a pixel off Accurate's.
     let near_phase = disc_phase(1.0) * near_radius / pixel_aspect_scale();
     let astigmatic = !PLAIN_CIRCLE && (lens_flags() & GLOBAL_USE_NON_UNIFORM) != 0u && (non_uniform_flags() & 0x10u) != 0u;
+    // Astigmatism alone on a lens disc: one warp per sample serves its three weights.
+    let astigmatic_disc = astigmatic && non_uniform_flags() == 0x10u
+        && (lens_flags() & (GLOBAL_SIMPLE_DISC | GLOBAL_AXIAL_ABERRATION)) == GLOBAL_SIMPLE_DISC;
     for (var i = 0u; i < count; i++) {
         let offset_index = offset_base + i * 2u;
         let offset = vec2<f32>(sample_offsets[offset_index], sample_offsets[offset_index + 1u]);
@@ -3618,20 +3638,22 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
             let sample_radius = near_radius * pattern_radius * 1.41421356237;
             let footprint = sample_radius / axis_count;
             let sample = sample_layer(position, sample_radius, count, true);
+            var warped = vec2<f32>(3.402823e38);
+            if astigmatic_disc { warped = near_offset + astigmatic_offset(destination, near_offset); }
             let optical_radius = abs(sample.coc);
             let front_fraction = smoothstep(1.0, 2.0, optical_radius);
             if inside_frame(position) {
-                let potential = sampled_weight(destination, near_offset, near_radius, near_radius, footprint) * area_weight;
+                let potential = astigmatic_disc_weight(warped, near_radius, near_radius, footprint, destination, near_offset) * area_weight;
                 available_area += potential;
                 occupied_area += potential * (sample.valid * front_fraction);
                 if astigmatic || length(near_offset * pixel_aspect_scale()) <= SUPPORT_REACH {
-                    let support = sampled_weight(destination, near_offset, 2.0, near_radius, 1.0) * area_weight;
+                    let support = astigmatic_disc_weight(warped, 2.0, near_radius, 1.0, destination, near_offset) * area_weight;
                     support_weight += support;
                     occupied_support += support * sample.valid;
                 }
             }
             if sample.valid > 0.0 && optical_radius > 0.5 {
-                let weight = sampled_weight(destination, near_offset, sample.coc, near_radius, footprint) * (sample.valid * area_weight);
+                let weight = astigmatic_disc_weight(warped, sample.coc, near_radius, footprint, destination, near_offset) * (sample.valid * area_weight);
                 let local = weight * (1.0 - front_fraction);
                 let front = weight * front_fraction;
                 local_sum += sample.color * local;
