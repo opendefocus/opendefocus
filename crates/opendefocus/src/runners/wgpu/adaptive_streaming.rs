@@ -25,22 +25,11 @@ use crate::{
         wgpu::{TileFeatures, WgpuRunner},
     },
 };
-use ndarray::Array3;
-
-/// Returns true when the source has four channels and every alpha value is at least `1 - 1e-6`.
-fn source_is_opaque(source: &Array3<f32>) -> bool {
-    if source.dim().2 != 4 {
-        return false;
-    }
-    source
-        .index_axis(ndarray::Axis(2), 3)
-        .iter()
-        .all(|alpha| *alpha >= 1.0 - 1.0e-6)
-}
-
 /// Returns true when every chunk's source is opaque, so the opaque coverage restore can run across all cores.
 fn stream_sources_are_opaque(chunks: &[AdaptiveSourceChunk]) -> bool {
-    chunks.iter().all(|chunk| source_is_opaque(&chunk.source))
+    chunks
+        .iter()
+        .all(|chunk| super::source_is_opaque(&chunk.source))
 }
 
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
