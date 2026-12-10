@@ -70,11 +70,12 @@ fn darkest_pair_mean(a: f32, b: f32, c: f32, d: f32) -> f32 {
     f32::midpoint(low_ab.min(low_cd), second)
 }
 
-/// Removes the scattered share of every highlight pixel from `rgba` and returns the highlights. A pixel whose luma exceeds the mean of its two darkest neighbours by [`START_DIFF`] or more is scattered, with a ramp up to twice that, when its disc is at least [`MIN_RADIUS`] wide. Every pixel is compared with the unmodified frame, so rows are searched in parallel bands.
+/// Removes the scattered share of every highlight pixel from `rgba` and returns the highlights. A pixel whose luma exceeds the mean of its two darkest neighbours by [`START_DIFF`] or more is scattered, with a ramp up to twice that, when its disc is at least [`MIN_RADIUS`] wide. Every pixel is compared with the unmodified frame, so rows are searched in parallel bands. `plain` says the discs are drawn plain, which lets them cross the frame edge (see [`frame_share`]).
 pub(super) fn extract(
     rgba: &mut Array3<f32>,
     coc: &Array2<f32>,
     max_radius: f32,
+    plain: bool,
 ) -> Vec<Highlight> {
     let (height, width, _) = rgba.dim();
     let source = &*rgba;
@@ -83,7 +84,7 @@ pub(super) fn extract(
             (pixels.start / width).max(1)..(pixels.end / width).min(height.saturating_sub(1));
         rows.flat_map(|y| {
             (1..width.saturating_sub(1))
-                .filter_map(move |x| highlight_at(source, coc, max_radius, y, x))
+                .filter_map(move |x| highlight_at(source, coc, max_radius, plain, y, x))
         })
         .collect::<Vec<_>>()
     })
@@ -161,17 +162,20 @@ fn highlight_at(
     rgba: &Array3<f32>,
     coc: &Array2<f32>,
     max_radius: f32,
+    plain: bool,
     y: usize,
     x: usize,
 ) -> Option<Highlight> {
     let (height, width, _) = rgba.dim();
     let radius = coc[[y, x]].abs().min(max_radius);
-    // Discs that cross the frame edge stay with the gather, which extends the edge pixels.
+    // shortcut: a lens-shaped disc that crosses the frame edge stays with the gather, whose 256-point pattern shows
+    // grain on it; renormalise it by its own shape's share (as `frame_share` does a plain disc's) when that matters.
     let reach = radius + 1.0;
-    let inside = y as f32 >= reach
-        && x as f32 >= reach
-        && (y as f32) + reach < height as f32
-        && (x as f32) + reach < width as f32;
+    let inside = plain
+        || (y as f32 >= reach
+            && x as f32 >= reach
+            && (y as f32) + reach < height as f32
+            && (x as f32) + reach < width as f32);
     if radius < MIN_RADIUS || !inside {
         return None;
     }
@@ -326,6 +330,8 @@ struct Disc<'h> {
     stencil: Vec<[f32; 4]>,
     /// Foreground CoC range of an eclipsed background highlight.
     front: Option<[f32; 2]>,
+    /// Whether a plain disc has pixels whose own disc crosses the frame edge, which [`frame_share`] renormalises.
+    near_edge: bool,
 }
 
 /// Returns the shift (x, y) in the squeezed space of `canvas.scale` that moves `highlight`'s plain disc away from its
@@ -348,6 +354,39 @@ fn disc_weight(
 ) -> f32 {
     let distance = (shift[0] - dx as f32 * scale[0]).hypot(shift[1] - dy as f32 * scale[1]);
     (highlight.radius - distance + 0.5).clamp(0.0, 1.0)
+}
+
+/// Returns the share of the plain disc of `highlight`'s radius around frame pixel `(y, x)` whose pixels lie inside the
+/// frame. The gather divides every pixel by the weights of the sources that reach it, and near the frame edge part of
+/// them lie outside it, so Accurate brightens a disc there, by up to twice at the edge: a disc drawn with its plain
+/// weights was 10 % darker beside the edge, and one across the edge stayed with the gather, which showed it as grain.
+/// The sources share the highlight's radius, as around a highlight in a uniform blur; rows are integrated as chords.
+fn frame_share(highlight: &Highlight, canvas: &Canvas<'_>, (y, x): (i64, i64)) -> f32 {
+    let (height, width) = canvas.coc.dim();
+    let [scale_x, scale_y] = canvas.scale;
+    let [shift_x, shift_y] = disc_shift(highlight, canvas);
+    // The sources that reach the pixel lie on the disc around it, moved against the shift of their discs.
+    let (centre_y, centre_x) = (y as f32 - shift_y / scale_y, x as f32 - shift_x / scale_x);
+    let radius = highlight.radius;
+    let (rows, columns) = (radius / scale_y, radius / scale_x);
+    let (last_y, last_x) = (height as f32 - 0.5, width as f32 - 0.5);
+    if centre_y - rows >= -0.5
+        && centre_y + rows <= last_y
+        && centre_x - columns >= -0.5
+        && centre_x + columns <= last_x
+    {
+        return 1.0;
+    }
+    let (mut inside, mut all) = (0.0, 0.0);
+    for row in (centre_y - rows).ceil() as i64..=(centre_y + rows).floor() as i64 {
+        let offset = (row as f32 - centre_y) * scale_y;
+        let half = (radius * radius - offset * offset).max(0.0).sqrt() / scale_x;
+        all += 2.0 * half;
+        if (0..height as i64).contains(&row) {
+            inside += ((centre_x + half).min(last_x) - (centre_x - half).max(-0.5)).max(0.0);
+        }
+    }
+    if all > 0.0 { inside / all } else { 1.0 }
 }
 
 /// Returns the per-channel weights of `highlight`'s disc at frame pixel `(y, x)`.
@@ -385,11 +424,15 @@ impl<'h> Disc<'h> {
             stencil.resize((side * side) as usize, [0.0; 4]);
         }
         let mut total = [0.0; 4];
-        for y in (highlight.y as i64 - reach).max(0)
-            ..=(highlight.y as i64 + reach).min(height as i64 - 1)
+        // A plain disc's weights outside the frame count too: `frame_share` renormalises it there, as the gather does.
+        let (first, last_y, last_x) = match canvas.lens {
+            Some(_) => (0, height as i64 - 1, width as i64 - 1),
+            None => (i64::MIN, i64::MAX, i64::MAX),
+        };
+        for y in (highlight.y as i64 - reach).max(first)..=(highlight.y as i64 + reach).min(last_y)
         {
-            for x in (highlight.x as i64 - reach).max(0)
-                ..=(highlight.x as i64 + reach).min(width as i64 - 1)
+            for x in
+                (highlight.x as i64 - reach).max(first)..=(highlight.x as i64 + reach).min(last_x)
             {
                 let weight = weights(highlight, canvas, (y, x));
                 for (sum, value) in total.iter_mut().zip(weight) {
@@ -406,12 +449,19 @@ impl<'h> Disc<'h> {
         let front = eclipse
             .filter(|_| highlight.coc < 0.0)
             .and_then(|eclipse| eclipse.range(highlight.y, highlight.x, highlight.radius));
+        let (centre_y, centre_x, margin) = (highlight.y as i64, highlight.x as i64, 2 * reach);
+        let near_edge = canvas.lens.is_none()
+            && (centre_y < margin
+                || centre_x < margin
+                || centre_y + margin >= height as i64
+                || centre_x + margin >= width as i64);
         Self {
             highlight,
             reach,
             total,
             stencil,
             front,
+            near_edge,
         }
     }
 }
@@ -495,13 +545,17 @@ fn splat_band(
                 (centre_x - disc.reach).max(left as i64)..=(centre_x + disc.reach).min(last_column)
             {
                 let side = 2 * disc.reach + 1;
-                let weight = disc
+                let mut weight = disc
                     .stencil
                     .get(((y - centre_y + disc.reach) * side + x - centre_x + disc.reach) as usize)
                     .copied()
                     .unwrap_or_else(|| weights(highlight, canvas, (y, x)));
                 if weight.iter().all(|&value| value <= 0.0) {
                     continue;
+                }
+                if disc.near_edge {
+                    let share = frame_share(highlight, canvas, (y, x));
+                    weight = weight.map(|value| value / share);
                 }
                 let (y, x) = (y as usize, x as usize);
                 let pixel = [y - first_row, x - left];

@@ -414,12 +414,6 @@ pub(super) async fn render_half(
     half_frame.channels = GATHER_OUTPUT_CHANNELS;
     let half_settings = half_settings(settings);
     let mut half_render = Array3::zeros((half_dim.0, half_dim.1, GATHER_OUTPUT_CHANNELS));
-    let mut gather_rgba = half_rgba.clone();
-    let highlights = scatter::extract(
-        &mut gather_rgba,
-        &half_coc,
-        validated_max_radius(&half_settings)?,
-    );
     // A generated aperture does not depend on the size, so the scatter shares the half-size gather's cached one. A
     // filter image is scaled to the padding, which is half as large there and softened its texture.
     let aperture = if settings.render.filter.mode() == FilterMode::Image {
@@ -427,6 +421,23 @@ pub(super) async fn render_half(
     } else {
         build_aperture(runner, filter.clone(), &half_settings)?
     };
+    let convolve = settings_to_convolve_settings(
+        settings,
+        &RenderSpecs {
+            full_region: frame.full,
+            render_region: frame.requested,
+        },
+        aperture_resolution(aperture.as_deref(), &half_settings),
+        0,
+    );
+    let lens = scatter::Lens::new(convolve, aperture.as_deref().map(scatter::Aperture::new));
+    let mut gather_rgba = half_rgba.clone();
+    let highlights = scatter::extract(
+        &mut gather_rgba,
+        &half_coc,
+        validated_max_radius(&half_settings)?,
+        lens.is_none(),
+    );
     render_planned(
         runner,
         &half_settings,
@@ -463,16 +474,6 @@ pub(super) async fn render_half(
         i64::from(2 * half_full.y - frame.full.y),
         i64::from(2 * half_full.x - frame.full.x),
     ];
-    let convolve = settings_to_convolve_settings(
-        settings,
-        &RenderSpecs {
-            full_region: frame.full,
-            render_region: frame.requested,
-        },
-        aperture_resolution(aperture.as_deref(), &half_settings),
-        0,
-    );
-    let lens = scatter::Lens::new(convolve, aperture.as_deref().map(scatter::Aperture::new));
     scatter::splat(
         target,
         &transmittance.view(),
