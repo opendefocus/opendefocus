@@ -102,6 +102,10 @@ async fn hardware_disc_edge_blocks_stay_within_the_error_bound() {
         (centred(BARNDOORS), "barndoors"),
         (extreme_barndoors, "extreme barndoors"),
         (centred(ASTIGMATISM), "astigmatism"),
+        (
+            effect_settings(ASTIGMATISM, SIZE, (0.5, 0.5)),
+            "astigmatism around a corner lens centre",
+        ),
         (centred(AXIAL), "axial"),
     ] {
         for radius in [44.0, 64.0] {
@@ -110,18 +114,13 @@ async fn hardware_disc_edge_blocks_stay_within_the_error_bound() {
     }
 }
 
-/// Astigmatism that tears blocks apart, discs with a tiny axial channel and small discs read every pixel.
+/// Discs with a tiny axial channel and small discs read every pixel.
 #[tokio::test]
 #[ignore = "requires an available hardware GPU"]
 async fn hardware_disc_edges_without_blocks_stay_exact() {
     let mut tiny_channel = centred(AXIAL);
     tiny_channel.non_uniform.axial_aberration.amount = 4.0;
     for (settings, coc, case) in [
-        (
-            effect_settings(ASTIGMATISM, SIZE, (0.5, 0.5)),
-            64.0,
-            "astigmatism",
-        ),
         (tiny_channel, 64.0, "axial channel without radius"),
         (centred(NO_EFFECT), 24.0, "small radius"),
     ] {
