@@ -1851,10 +1851,10 @@ fn image_weight_deviation(uv: vec2<f32>, side: f32, skew: f32, texels: f32, last
 }
 
 // Whether `image_tree` may weigh node `index`, which lies across the edge of
-// the disc, with its mean aperture weight, as the plain disc weighs such nodes
-// in blocks: a small square whose pixels are valid and have nearly one CoC and
-// colour, or for a potential disc of `potential_radius` are all occupied or
-// none.
+// the disc or of the aperture inside it, with its mean aperture weight, as the
+// plain disc weighs such nodes in blocks: a small square whose pixels are valid
+// and have nearly one CoC and colour, or for a potential disc of
+// `potential_radius` are all occupied or none.
 fn is_image_edge(node: IntegralNode, index: u32, near_tree: bool, potential_radius: f32, scale: f32) -> bool {
     let extent = node.bounds.zw - node.bounds.xy;
     let side = f32(extent.x);
@@ -1876,13 +1876,15 @@ fn is_image_edge(node: IntegralNode, index: u32, near_tree: bool, potential_radi
 // runs alike.
 fn image_edge_weight(middle: vec2<f32>, side: u32, radius: f32, texels: f32) -> vec4<f32> {
     var sum = vec4<f32>(0.0);
-    let first = middle - 0.5 * f32(side - 1u);
+    let lod = max(log2(texels), 0.0);
+    let step = 1.0 / (2.0 * radius);
+    let first = vec2<f32>(0.5) - (middle - 0.5 * f32(side - 1u)) * step;
     for (var y = 0u; y < side; y++) {
         for (var x = 0u; x < side; x++) {
-            let uv = vec2<f32>(0.5) - (first + vec2<f32>(f32(x), f32(y))) / (2.0 * radius);
+            let uv = first - vec2<f32>(f32(x), f32(y)) * step;
             let normalized = 2.0 * uv - vec2<f32>(1.0);
             // The exact walk clips its samples to the disc; the aperture texture is not.
-            if dot(normalized, normalized) < 1.0 { sum += image_square_weight(uv, 1u, texels); }
+            if dot(normalized, normalized) < 1.0 { sum += aperture_texel(uv, 0u, lod); }
         }
     }
     return sum / f32(side * side);
@@ -1916,8 +1918,9 @@ fn image_leaf(position: vec2<u32>, destination: vec2<u32>, sign_value: f32, near
 // `integrate_disk`, or with a potential radius `integrate_potential`, for image
 // apertures. A node is aggregated with its mean aperture weight when the error
 // of that, at most the deviation of its pixels times that of the weights, is
-// below `GROUP_TOLERANCE` of the result, or when it lies across the edge of the
-// disc and `is_image_edge`. Only the channels of `mask` are integrated, through
+// below `GROUP_TOLERANCE` of the result, or when it lies across an edge of the
+// aperture and `is_image_edge`: an aperture edge inside the disc, such as a
+// blade's, took such nodes down to their pixels at three times the cost. Only the channels of `mask` are integrated, through
 // an aperture of `scale` times the CoC; the node CoCs and `potential_radius`
 // stay unscaled.
 fn image_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potential_radius: f32, scale: f32, mask: u32) -> LensIntegral {
@@ -1994,7 +1997,7 @@ fn image_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potentia
                 }
             }
         }
-        if groups.enabled && dot(farthest, farthest) >= coc_min * coc_min && is_image_edge(node, reference, near_tree, potential_radius, scale) {
+        if groups.enabled && is_image_edge(node, reference, near_tree, potential_radius, scale) {
             var radius = potential_radius * scale;
             if !potential { radius = clamp(sqrt(node.occupied_area / node.weighted_valid) * scale, coc_min, coc_max); }
             let middle = 0.5 * (node_low + node_high) - vec2<f32>(destination);
