@@ -208,7 +208,7 @@ impl WgpuRunner {
                 width as usize,
                 super::GATHER_OUTPUT_CHANNELS,
             ),
-            bytemuck::cast_slice::<u8, f32>(pixels).to_vec(),
+            crate::parallel::copied(bytemuck::cast_slice::<u8, f32>(pixels)),
         )?;
         drop(view);
         staging.unmap();

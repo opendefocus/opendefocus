@@ -64,7 +64,7 @@ fn layers_from_readback(values: &[f32], pixel_count: usize) -> (Vec<AdaptiveLaye
             })
             .collect(),
     );
-    (pixels, distances.to_vec())
+    (pixels, crate::parallel::copied(distances))
 }
 
 /// Returns the largest coverage difference between pixel `(x, y)` and its neighbours.

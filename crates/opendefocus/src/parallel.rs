@@ -66,6 +66,16 @@ pub(crate) fn fill_bands<T: Send>(
     );
 }
 
+/// Returns a copy of `values`, made in bands at the same time. A GPU readback is copied into fresh memory, and one
+/// thread copying a full frame spends most of its time faulting that memory in.
+pub(crate) fn copied<T: bytemuck::Pod + Send + Sync>(values: &[T]) -> Vec<T> {
+    let mut copy: Vec<T> = bytemuck::zeroed_vec(values.len());
+    fill_bands(&mut copy, 1, |start, band| {
+        band.copy_from_slice(&values[start..start + band.len()]);
+    });
+    copy
+}
+
 /// Length of a band of `count` items: whole `unit`s, at least [`MIN_BAND`] items.
 fn band_length(count: usize, unit: usize) -> usize {
     count
@@ -94,6 +104,8 @@ mod tests {
                 }
             });
             assert!(output.into_iter().eq(0..count));
+            let values: Vec<u32> = (0..count as u32).collect();
+            assert_eq!(copied(&values), values);
         }
     }
 }

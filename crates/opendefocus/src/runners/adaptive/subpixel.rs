@@ -22,7 +22,7 @@ impl PreparedLayers {
     pub(crate) fn resolve_written_subpixel_focus(
         &self,
         output: &mut Array3<f32>,
-        written: impl Fn(usize, usize) -> bool,
+        written: impl Fn(usize, usize) -> bool + Sync,
     ) {
         resolve_subpixel_focus_with(
             self.width,
@@ -78,8 +78,8 @@ pub(crate) fn resolve_subpixel_focus_with<F, W>(
     written: W,
     output: &mut Array3<f32>,
 ) where
-    F: Fn(usize, usize) -> AdaptiveLayerPixel,
-    W: Fn(usize, usize) -> bool,
+    F: Fn(usize, usize) -> AdaptiveLayerPixel + Sync,
+    W: Fn(usize, usize) -> bool + Sync,
 {
     let output_height = output.dim().0;
     let output_width = output.dim().1;
@@ -99,11 +99,13 @@ pub(crate) fn resolve_subpixel_focus_with<F, W>(
             pixel.far_coc
         }
     };
-    let mut corrections = Vec::new();
-    for local_y in 0..output_height {
-        let y = output_origin[1] + local_y;
-        for local_x in 0..output_width {
-            let x = output_origin[0] + local_x;
+    // Rows are scanned in bands at the same time; each band only reads the output.
+    let gathered = output.view();
+    let bands = crate::parallel::map_bands(output_height * output_width, output_width, |band| {
+        let mut corrections = Vec::new();
+        for index in band {
+            let (local_y, local_x) = (index / output_width, index % output_width);
+            let (x, y) = (output_origin[0] + local_x, output_origin[1] + local_y);
             let pixel = pixel_at(x, y);
             if pixel.near_valid < 0.999 || pixel.near_coc.abs() > 0.25 || !written(local_x, local_y)
             {
@@ -176,19 +178,20 @@ pub(crate) fn resolve_subpixel_focus_with<F, W>(
                     let t = step as f32 / 8.0;
                     let weight = (step.min(8 - step) as f32 * 0.5).min(1.0);
                     let rgba = std::array::from_fn::<_, 4, _>(|channel| {
-                        let reconstructed = output[[local_y - 4 * dy, local_x - 4 * dx, channel]]
+                        let reconstructed = gathered[[local_y - 4 * dy, local_x - 4 * dx, channel]]
                             * (1.0 - t)
-                            + output[[local_y + 4 * dy, local_x + 4 * dx, channel]] * t;
-                        output[[local_py, local_px, channel]] * (1.0 - weight)
+                            + gathered[[local_y + 4 * dy, local_x + 4 * dx, channel]] * t;
+                        gathered[[local_py, local_px, channel]] * (1.0 - weight)
                             + reconstructed * weight
                     });
                     corrections.push((local_px, local_py, rgba));
                 }
             }
         }
-    }
+        corrections
+    });
     // Read every neighbor before writing so vertical/horizontal scans agree.
-    for (x, y, rgba) in corrections {
+    for (x, y, rgba) in bands.into_iter().flatten() {
         for channel in 0..4 {
             output[[y, x, channel]] = rgba[channel];
         }
