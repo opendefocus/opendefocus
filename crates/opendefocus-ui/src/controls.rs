@@ -444,12 +444,33 @@ impl Viewer {
         changed
     }
 
-    /// Draws the post tab: diffusion and bloom.
+    /// Draws the post tab: lateral chromatic aberration, diffusion and bloom.
     ///
     /// Returns true if any setting changed.
     fn post_controls(&mut self, ui: &mut egui::Ui) -> bool {
         let mut changed = false;
         let post = &mut self.settings.post;
+        section(ui, "Lateral chromatic aberration");
+        changed |= ui
+            .checkbox(
+                &mut post.lateral_chromatic_aberration.enable,
+                "Enable lateral chromatic aberration",
+            )
+            .changed();
+        ui.add_enabled_ui(post.lateral_chromatic_aberration.enable, |ui| {
+            changed |= slider(
+                ui,
+                &mut post.lateral_chromatic_aberration.amount,
+                -0.05..=0.05,
+                "aberration amount",
+            );
+            changed |= slider(
+                ui,
+                &mut post.lateral_chromatic_aberration.gamma,
+                0.2..=4.0,
+                "aberration gamma",
+            );
+        });
         section(ui, "Diffusion");
         changed |= ui
             .checkbox(&mut post.diffusion.enable, "Enable diffusion")

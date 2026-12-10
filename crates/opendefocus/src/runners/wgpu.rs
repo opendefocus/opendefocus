@@ -125,10 +125,15 @@ struct PyramidParams {
 struct PostParams {
     /// Source width and height, then target width and height, in texels.
     sizes: [u32; 4],
-    /// Weight of the target level, weight of the coarser level, and the scattered share.
+    /// Weight of the target level, weight of the coarser level, and the scattered share; for the aberration, the
+    /// full-frame pixel of the window's first texel.
     weights: [f32; 4],
     /// Bloom threshold, knee, and 1 when only the light above the threshold scatters.
     bloom: [f32; 4],
+    /// Lens centre in full-frame pixels, the shift of red at field height 1 in physical pixels, and half the diagonal.
+    lens: [f32; 4],
+    /// Gamma of the shift, and the factors from pixel offsets (x, y) to physical offsets.
+    lateral: [f32; 4],
 }
 
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]

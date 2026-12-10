@@ -82,3 +82,50 @@ fn highlight_share_is_a_soft_threshold() {
     assert_eq!(highlight_share(5.0, 0.0), 1.0);
     assert!((luminance([1.0, 1.0, 1.0]) - 1.0).abs() < 1.0e-6);
 }
+
+/// Settings of a 1920x1080 frame with the lateral aberration on at `amount` and `gamma`.
+fn lateral(amount: f32, gamma: f32) -> Settings {
+    let mut settings = Settings::default();
+    settings.render.resolution = crate::datamodel::UVector2 { x: 1920, y: 1080 };
+    settings.render.center = crate::datamodel::Vector2 { x: 960.0, y: 540.0 };
+    settings.post.lateral_chromatic_aberration.enable = true;
+    settings.post.lateral_chromatic_aberration.amount = amount;
+    settings.post.lateral_chromatic_aberration.gamma = gamma;
+    settings
+}
+
+#[test]
+/// The shift is 0 at the centre, half the corner separation at the corner, outward for a positive amount and inward
+/// for a negative one.
+fn lateral_shift_is_zero_at_the_centre_and_signed() {
+    let positive = Aberration::new(&lateral(0.002, 1.0)).unwrap();
+    let diagonal = 1920.0f32.hypot(1080.0);
+    assert_eq!(positive.shift(0.0), 0.0);
+    assert!((positive.shift(1.0) - 0.002 * diagonal * 0.5).abs() < 1.0e-4);
+    assert!((positive.shift(0.5) - positive.shift(1.0) * 0.5).abs() < 1.0e-4);
+    let negative = Aberration::new(&lateral(-0.002, 1.0)).unwrap();
+    assert_eq!(negative.shift(1.0), -positive.shift(1.0));
+}
+
+#[test]
+/// Gamma shapes the growth: below the corner a larger gamma shifts less, and the corner value does not change.
+fn lateral_gamma_shapes_the_growth() {
+    let linear = Aberration::new(&lateral(0.002, 1.0)).unwrap();
+    let steep = Aberration::new(&lateral(0.002, 2.0)).unwrap();
+    assert!((steep.shift(1.0) - linear.shift(1.0)).abs() < 1.0e-4);
+    assert!((steep.shift(0.5) - linear.shift(1.0) * 0.25).abs() < 1.0e-4);
+}
+
+#[test]
+/// The aberration plans only when enabled and non-zero, and its reach grows the padding by the corner shift plus the
+/// cubic taps.
+fn lateral_aberration_plans_and_pads() {
+    assert!(Aberration::new(&Settings::default()).is_none());
+    assert!(Aberration::new(&lateral(0.0, 1.0)).is_none());
+    let settings = lateral(0.002, 1.0);
+    let corner = (0.002 * 1920.0f32.hypot(1080.0) * 0.5).ceil() as u32;
+    assert_eq!(extra_padding(&settings), corner + CUBIC_REACH);
+    let mut with_halo = settings;
+    with_halo.post.diffusion.enable = true;
+    assert!(extra_padding(&with_halo) > corner + CUBIC_REACH);
+}

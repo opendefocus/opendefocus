@@ -1,4 +1,4 @@
-//! Host-side planning of the post effects: which passes run, how many pyramid levels the halo needs, how far the
+//! Host-side planning of the post effects: the lateral chromatic aberration, which scatter passes run, how many pyramid levels the halo needs, how far the
 //! halo reaches, and the soft threshold that bloom applies. The convolution itself runs on the GPU.
 use crate::datamodel::{Settings, render::ResultMode};
 
@@ -17,6 +17,84 @@ const LUMA: [f32; 3] = [0.2126, 0.7152, 0.0722];
 /// Keeps the knee division finite when the knee is zero.
 #[cfg(test)]
 const KNEE_EPSILON: f32 = 1.0e-5;
+
+/// Pixels beyond the nearest 2x2 texels that the Catmull-Rom resample reads.
+const CUBIC_REACH: u32 = 2;
+
+/// Lateral chromatic aberration planned for a frame: red and blue sample the image at a radially scaled position about
+/// the lens centre, in the physical (pixel aspect corrected) distances the other lens effects use.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Aberration {
+    /// Share of the frame diagonal that red and blue are apart at the corner, signed.
+    pub(crate) amount: f32,
+    /// Exponent of the growth with field height.
+    pub(crate) gamma: f32,
+    /// Lens centre in full-frame pixels, where the pixel centre of column `x` is `x + 0.5`.
+    pub(crate) centre: [f32; 2],
+    /// Frame size in pixels.
+    pub(crate) resolution: [f32; 2],
+    /// Factors from pixel offsets (x, y) to physical offsets, at least 1.
+    pub(crate) aspect: [f32; 2],
+}
+
+impl Aberration {
+    /// Plans the effect for `settings`, or `None` when it is off, moves nothing, or the render is a setup overlay.
+    pub(crate) fn new(settings: &Settings) -> Option<Self> {
+        let lateral = &settings.post.lateral_chromatic_aberration;
+        if !lateral.enable || lateral.amount == 0.0 || !post_applies(settings) {
+            return None;
+        }
+        let resolution = &settings.render.resolution;
+        let (width, height) = (resolution.x as f32, resolution.y as f32);
+        let centre = &settings.render.center;
+        let pixel_aspect = settings.defocus.circle_of_confusion.pixel_aspect;
+        Some(Self {
+            amount: lateral.amount,
+            gamma: lateral.gamma,
+            // A zero centre means the frame centre, as the hosts and the CLI default it.
+            centre: if centre.x == 0.0 && centre.y == 0.0 {
+                [width * 0.5, height * 0.5]
+            } else {
+                [centre.x, centre.y]
+            },
+            resolution: [width, height],
+            aspect: [pixel_aspect.max(1.0), (1.0 / pixel_aspect).max(1.0)],
+        })
+    }
+
+    /// Physical distance from the lens centre of the farthest frame corner.
+    fn farthest_corner(&self) -> f32 {
+        let far = |centre: f32, size: f32, aspect: f32| centre.max(size - centre) * aspect;
+        far(self.centre[0], self.resolution[0], self.aspect[0]).hypot(far(
+            self.centre[1],
+            self.resolution[1],
+            self.aspect[1],
+        ))
+    }
+
+    /// Half the physical frame diagonal: the field height of 1.
+    pub(crate) fn half_diagonal(&self) -> f32 {
+        (self.resolution[0] * self.aspect[0]).hypot(self.resolution[1] * self.aspect[1]) * 0.5
+    }
+
+    /// Radial shift in physical pixels of red at field height `height` (distance from the centre over
+    /// [`Self::half_diagonal`]); blue shifts by the negative, green not at all.
+    pub(crate) fn shift(&self, height: f32) -> f32 {
+        self.amount * self.half_diagonal() * height.powf(self.gamma)
+    }
+
+    /// Pixels around a pixel that the resample reads: the largest shift in the frame plus the cubic's taps.
+    pub(crate) fn reach(&self) -> u32 {
+        let corner = self.farthest_corner() / self.half_diagonal();
+        self.shift(corner).abs().ceil() as u32 + CUBIC_REACH
+    }
+}
+
+/// Returns whether the post effects apply to this render: not the bokeh filter preview or the focal plane overlay.
+fn post_applies(settings: &Settings) -> bool {
+    !crate::is_bokeh_filter_preview(settings)
+        && settings.render.result_mode() != ResultMode::FocalPlaneSetup
+}
 
 /// What a scatter pass scatters.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -84,9 +162,7 @@ impl ScatterPass {
 
 /// Returns the scatter passes that `settings` enable, in the order they run. Passes that move no light are left out.
 pub(crate) fn scatter_passes(settings: &Settings) -> Vec<ScatterPass> {
-    if crate::is_bokeh_filter_preview(settings)
-        || settings.render.result_mode() == ResultMode::FocalPlaneSetup
-    {
+    if !post_applies(settings) {
         return Vec::new();
     }
     let width = settings.render.resolution.x;
@@ -121,14 +197,16 @@ pub(crate) fn halo_margin(passes: &[ScatterPass]) -> u32 {
     passes.iter().map(ScatterPass::reach).sum::<u32>() + alignment(passes)
 }
 
-/// Extra source context in pixels that a caller must supply around a region for these settings.
+/// Extra source context in pixels that a caller must supply around a region for these settings: the resample's reach
+/// and the halo margin.
 pub(crate) fn extra_padding(settings: &Settings) -> u32 {
     let passes = scatter_passes(settings);
-    if passes.is_empty() {
+    let halo = if passes.is_empty() {
         0
     } else {
         halo_margin(&passes)
-    }
+    };
+    halo + Aberration::new(settings).map_or(0, |aberration| aberration.reach())
 }
 
 #[cfg(test)]

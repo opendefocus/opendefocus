@@ -1,4 +1,5 @@
-//! Settings of the post effects that scatter light across the rendered frame: diffusion and bloom.
+//! Settings of the post effects that act on the image the lens forms: lateral chromatic aberration, diffusion and
+//! bloom.
 
 /// Fraction of the light that diffusion moves into the halo by default.
 const DEFAULT_DIFFUSION_AMOUNT: f32 = 0.2;
@@ -10,6 +11,36 @@ const DEFAULT_BLOOM_AMOUNT: f32 = 0.1;
 const DEFAULT_BLOOM_SIZE: f32 = 0.05;
 /// Luminance above which bloom scatters light by default, in linear scene units.
 const DEFAULT_BLOOM_THRESHOLD: f32 = 1.0;
+
+/// Red-blue separation at the frame corner by default, as a share of the frame diagonal.
+const DEFAULT_LATERAL_AMOUNT: f32 = 0.002;
+/// Growth of the shift with field height by default: linear, a pure magnification difference.
+const DEFAULT_LATERAL_GAMMA: f32 = 1.0;
+
+/// Lateral (transverse) chromatic aberration: the lens magnifies red and blue differently about its centre, so colour
+/// fringes grow towards the frame edge. Green and alpha stay.
+#[derive(Clone, Debug, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct LateralChromaticAberration {
+    /// Whether the effect runs.
+    pub enable: bool,
+    /// Red-blue separation at the frame corner as a share of the frame diagonal, from -0.05 to 0.05. Red moves
+    /// outward by half of it and blue inward; a negative amount swaps the sides.
+    pub amount: f32,
+    /// Growth of the shift with the field height, above 0 up to 4: 1 is linear (a magnification difference), more
+    /// concentrates the colour fringes at the edge.
+    pub gamma: f32,
+}
+
+impl Default for LateralChromaticAberration {
+    fn default() -> Self {
+        Self {
+            enable: false,
+            amount: DEFAULT_LATERAL_AMOUNT,
+            gamma: DEFAULT_LATERAL_GAMMA,
+        }
+    }
+}
 
 /// A diffusion filter or veiling glare: `out = (1 - amount) * image + amount * (image convolved with the halo)`.
 ///
@@ -62,10 +93,12 @@ impl Default for Bloom {
     }
 }
 
-/// All post effects, applied to the defocused image in this order: diffusion, then bloom.
+/// All post effects, applied to the defocused image in this order: lateral chromatic aberration, diffusion, then bloom.
 #[derive(Clone, Debug, Copy, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Settings {
+    /// Lateral chromatic aberration settings
+    pub lateral_chromatic_aberration: LateralChromaticAberration,
     /// Diffusion filter settings
     pub diffusion: Diffusion,
     /// Bloom settings
