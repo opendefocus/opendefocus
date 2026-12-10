@@ -557,6 +557,26 @@ pub const PARAMS: &[ParamDef] = &[
         apply: |s, v| s.non_uniform.axial_aberration.color_type = choice(v),
     },
     ParamDef {
+        name: "sphericalAberrationEnable",
+        label: "Enable",
+        hint: "Brighter rims behind the focus plane, brighter cores in front of it",
+        kind: ParamKind::Bool { default: false },
+        group: "sphericalAberration",
+        apply: |s, v| s.non_uniform.spherical_aberration.enable = boolean(v),
+    },
+    ParamDef {
+        name: "sphericalAberrationAmount",
+        label: "Amount",
+        hint: "Strength of the spherical aberration; negative values swap the sides of focus",
+        kind: ParamKind::Double {
+            min: -1.0,
+            max: 1.0,
+            default: 0.5,
+        },
+        group: "sphericalAberration",
+        apply: |s, v| s.non_uniform.spherical_aberration.amount = float(v),
+    },
+    ParamDef {
         name: "astigmatismEnable",
         label: "Enable",
         hint: "Stretch the bokeh shape towards the image edges",

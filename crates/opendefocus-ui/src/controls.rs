@@ -560,6 +560,14 @@ impl Viewer {
             );
             axial.set_color_type(color);
         });
+        section(ui, "Spherical aberration");
+        let spherical = &mut non_uniform.spherical_aberration;
+        changed |= ui
+            .checkbox(&mut spherical.enable, "Enable spherical aberration")
+            .changed();
+        ui.add_enabled_ui(spherical.enable, |ui| {
+            changed |= slider(ui, &mut spherical.amount, -1.0..=1.0, "spherical amount");
+        });
         section(ui, "Bokeh");
         changed |= ui
             .checkbox(

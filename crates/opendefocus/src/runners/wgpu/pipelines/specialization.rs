@@ -10,6 +10,7 @@ const LENS_BITS: GlobalFlags = GlobalFlags::SIMPLE_DISC
 const NON_UNIFORM_BITS: NonUniformFlags = NonUniformFlags::CATSEYE_ENABLED
     .union(NonUniformFlags::ASTIGMATISM_ENABLED)
     .union(NonUniformFlags::BARNDOORS_ENABLED)
+    .union(NonUniformFlags::SPHERICAL_ENABLED)
     // The sign of the astigmatism swaps the screen axes of every warped sample; read from the uniform, that select cost
     // 6% of an Accurate frame with astigmatism on Metal.
     .union(NonUniformFlags::ASTIGMATISM_TURNED);
@@ -52,7 +53,7 @@ mod tests {
     /// Verifies the key keeps the feature switches, with the bit values the shader masks, and drops the options.
     fn key_keeps_only_feature_switches() {
         assert_eq!(LENS_BITS.bits(), 0x12a);
-        assert_eq!(NON_UNIFORM_BITS.bits(), 0x131);
+        assert_eq!(NON_UNIFORM_BITS.bits(), 0x331);
         let lens = ConvolveSettings {
             flags: (GlobalFlags::SIMPLE_DISC | GlobalFlags::INVERSE_Y).bits(),
             non_uniform_flags: (NonUniformFlags::CATSEYE_ENABLED

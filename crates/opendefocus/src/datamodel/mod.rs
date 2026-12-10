@@ -218,7 +218,8 @@ fn settings_to_globalflags(settings: &Settings, non_uniform_flags: NonUniformFla
     if non_uniform_flags.intersects(
         NonUniformFlags::CATSEYE_ENABLED
             | NonUniformFlags::BARNDOORS_ENABLED
-            | NonUniformFlags::ASTIGMATISM_ENABLED,
+            | NonUniformFlags::ASTIGMATISM_ENABLED
+            | NonUniformFlags::SPHERICAL_ENABLED,
     ) {
         flags |= GlobalFlags::USE_NON_UNIFORM;
     }
@@ -261,6 +262,10 @@ fn non_uniform_to_flags(settings: &non_uniform::Settings) -> NonUniformFlags {
         if settings.astigmatism.amount < 0.0 {
             non_uniform_flags |= NonUniformFlags::ASTIGMATISM_TURNED;
         }
+    }
+
+    if settings.spherical_aberration.enable && settings.spherical_aberration.amount != 0.0 {
+        non_uniform_flags |= NonUniformFlags::SPHERICAL_ENABLED;
     }
 
     if settings.barndoors.enable {
@@ -355,9 +360,13 @@ pub fn settings_to_convolve_settings(
         ring_distance,
         filter_resolution,
         pixel_aspect_normalizer,
-        render_scale: 1_u32,
+        full_size_scale: 1.0 / settings.defocus.proxy_scale(),
         image_elements,
-        _padding: 0,
+        spherical_amount: settings
+            .non_uniform
+            .spherical_aberration
+            .amount
+            .clamp(-1.0, 1.0),
         ..Default::default()
     }
     .with_axial_scales()
@@ -588,7 +597,7 @@ mod tests {
         assert!((convolve.filter_aspect_ratio - 2.0).abs() < f32::EPSILON);
         assert!((convolve.filter_aspect_ratio_normalizer - 0.5).abs() < f32::EPSILON);
         assert_eq!(convolve.image_elements, 4);
-        assert_eq!(convolve.render_scale, 1);
+        assert!((convolve.full_size_scale - 1.0).abs() < f32::EPSILON);
     }
 
     #[test]
@@ -652,6 +661,37 @@ mod tests {
         settings.non_uniform.barndoors.inverse_foreground = false;
         let convolve = settings_to_convolve_settings(&settings, &specs, UVec2::ONE, 0);
         assert_eq!(convolve.non_uniform_flags, 0b10_0000 | 0b100_0000);
+    }
+
+    #[test]
+    /// Verifies spherical aberration sets `USE_NON_UNIFORM` and its own bit only when it is enabled with an amount, and
+    /// that the amount reaches the uniform clamped to its range.
+    fn spherical_aberration_sets_its_flag_and_amount() {
+        let specs = render::RenderSpecs::from_rects(IVec4::ZERO, IVec4::ZERO);
+        let mut settings = Settings::default();
+        settings.non_uniform.inverse_foreground = false;
+        settings.non_uniform.spherical_aberration.amount = 0.8;
+        let convolve = settings_to_convolve_settings(&settings, &specs, UVec2::ONE, 0);
+        assert_eq!(convolve.non_uniform_flags, 0);
+        assert_eq!(convolve.flags & 0x08, 0);
+
+        settings.non_uniform.spherical_aberration.enable = true;
+        let convolve = settings_to_convolve_settings(&settings, &specs, UVec2::ONE, 0);
+        assert_eq!(
+            convolve.non_uniform_flags,
+            NonUniformFlags::SPHERICAL_ENABLED.bits()
+        );
+        assert_eq!(convolve.flags & 0x08, 0x08);
+        assert!((convolve.spherical_amount - 0.8).abs() < f32::EPSILON);
+
+        settings.non_uniform.spherical_aberration.amount = -3.0;
+        let convolve = settings_to_convolve_settings(&settings, &specs, UVec2::ONE, 0);
+        assert!((convolve.spherical_amount + 1.0).abs() < f32::EPSILON);
+
+        settings.non_uniform.spherical_aberration.amount = 0.0;
+        let convolve = settings_to_convolve_settings(&settings, &specs, UVec2::ONE, 0);
+        assert_eq!(convolve.non_uniform_flags, 0);
+        assert_eq!(convolve.flags & 0x08, 0);
     }
 
     #[test]

@@ -38,10 +38,10 @@ struct ConvolveSettings {
     ring_distance: f32,
     filter_aspect_ratio: f32,
     pixel_aspect_normalizer: f32,
-    render_scale: u32,
+    full_size_scale: f32,
     axial_aberration_amount: f32,
     axial_aberration_type: i32,
-    _padding: u32,
+    spherical_amount: f32,
     axial_near_scale: vec4<f32>,
     axial_far_scale: vec4<f32>,
 };
@@ -184,11 +184,12 @@ const GLOBAL_AXIAL_ABERRATION: u32 = 0x20u;
 const GLOBAL_INVERSE_Y: u32 = 0x40u;
 const GLOBAL_MONOCHROME_APERTURE: u32 = 0x100u;
 const NON_UNIFORM_BARNDOORS: u32 = 0x20u;
+const NON_UNIFORM_SPHERICAL: u32 = 0x200u;
 
 // Simple disc, non-uniform effects, axial aberration and monochrome apertures.
 const SPECIALIZED_LENS_BITS: u32 = 0x12au;
-// Catseye, astigmatism and barndoors enabled, and astigmatism turned.
-const SPECIALIZED_NON_UNIFORM_BITS: u32 = 0x131u;
+// Catseye, astigmatism, barndoors and spherical aberration enabled, and astigmatism turned.
+const SPECIALIZED_NON_UNIFORM_BITS: u32 = 0x331u;
 const NON_UNIFORM_ASTIGMATISM_TURNED: u32 = 0x100u;
 
 fn lens_flags() -> u32 {
@@ -510,6 +511,63 @@ fn astigmatic_warp(direction: vec2<f32>, warp: vec2<f32>, powered: vec2<f32>) ->
     return dot(direction, vec2<f32>(-warp.y, warp.x)) * vec2<f32>(powered.y, -powered.x);
 }
 
+// Spherical aberration (`spherical.rs` repeats this maths): the brightness of a disc at the share `u` of its radius
+// relative to its mean of one, from the coefficient `k`. `k` fades in with the radius in full-size pixels, since the
+// rim of the profile is too thin for the pixels of a small disc.
+const SPHERICAL_K_MAX: f32 = 0.15;
+const SPHERICAL_FADE_FROM: f32 = 2.0;
+const SPHERICAL_FADE_TO: f32 = 8.0;
+const SPHERICAL_NEWTON_STEPS: u32 = 4u;
+// Largest error of weighing a node by its mean profile that the node's own colour variation can cause, relative to
+// the weight; ARCHITECTURE.md has the measured error.
+const SPHERICAL_NODE_TOLERANCE: f32 = 0.001;
+// Largest second-order term of the mean profile over a node, relative to it.
+const SPHERICAL_CURVATURE_LIMIT: f32 = 0.01;
+// Largest change of the profile over a block of a disc edge, relative to it; steeper blocks descend to their pixels.
+const SPHERICAL_EDGE_SLOPE: f32 = 0.3;
+
+fn has_spherical() -> bool { return !PLAIN_CIRCLE && (non_uniform_flags() & NON_UNIFORM_SPHERICAL) != 0u; }
+
+fn spherical_k(radius: f32) -> f32 {
+    let fade = smoothstep(SPHERICAL_FADE_FROM, SPHERICAL_FADE_TO, abs(radius) * lens.full_size_scale);
+    return SPHERICAL_K_MAX * lens.spherical_amount * select(-1.0, 1.0, radius > 0.0) * fade;
+}
+
+fn spherical_profile(u: f32, k: f32) -> f32 {
+    if k == 0.0 { return 1.0; }
+    let t = clamp(u, 0.0, 1.0);
+    var rho = t;
+    for (var i = 0u; i < SPHERICAL_NEWTON_STEPS; i++) {
+        let rho2 = rho * rho;
+        rho -= (rho * (1.0 + 2.0 * k * rho2) - t * (1.0 + 2.0 * k)) / (1.0 + 6.0 * k * rho2);
+    }
+    let rho2 = rho * rho;
+    return (1.0 + 2.0 * k) * (1.0 + 2.0 * k) / ((1.0 + 2.0 * k * rho2) * (1.0 + 6.0 * k * rho2));
+}
+
+// The share of the radius at which the pixel weighs the profile: its centre `u`, or, where the pixel reaches past the
+// rim, the middle of the part inside, since the rim is steeper than a pixel can show. `half` is half a pixel as a
+// share of the radius.
+fn spherical_pixel_share(u: f32, half: f32) -> f32 {
+    return select(u, 0.5 * (u + 1.0 - half), u > 1.0 - half);
+}
+
+// Profile weight of a disc of signed `radius` at the distance `reach` from its centre in pixels.
+fn spherical_weight(reach: f32, radius: f32) -> f32 {
+    // Beyond the soft edge the disc has no weight, whatever the profile.
+    let support = max(abs(radius), 0.5);
+    if !has_spherical() || reach >= support + 0.5 { return 1.0; }
+    return spherical_profile(spherical_pixel_share(reach / support, 0.5 / support), spherical_k(radius));
+}
+
+fn spherical_weights(reach: vec4<f32>, radius: vec4<f32>) -> vec4<f32> {
+    if !has_spherical() { return vec4<f32>(1.0); }
+    return vec4<f32>(
+        spherical_weight(reach.x, radius.x), spherical_weight(reach.y, radius.y),
+        spherical_weight(reach.z, radius.z), spherical_weight(reach.w, radius.w),
+    );
+}
+
 fn non_uniform_parts(position: vec2<u32>, distance: vec2<f32>, coc: f32, barndoors: bool) -> NonUniformValue {
     var result = NonUniformValue(1.0, vec2<f32>(0.0));
     if PLAIN_CIRCLE || (lens_flags() & GLOBAL_USE_NON_UNIFORM) == 0u { return result; }
@@ -592,7 +650,8 @@ fn aperture_sample(radius: f32, distance: vec2<f32>, footprint: f32) -> vec4<f32
         } else if !lens_disk && radius > 0.0 {
             sample_distance += settings.radius.zw * radius;
         }
-        return vec4<f32>(clamp((support_radius - length(sample_distance)) / max(footprint, 1.0) + 0.5, 0.0, 1.0));
+        let reach = length(sample_distance);
+        return vec4<f32>(clamp((support_radius - reach) / max(footprint, 1.0) + 0.5, 0.0, 1.0) * spherical_weight(reach, radius));
     }
     let resolution = vec2<f32>(lens.filter_resolution);
     let diameter = max(abs(radius) * 2.0, 1.0) * aperture_extent();
@@ -606,7 +665,7 @@ fn aperture_sample(radius: f32, distance: vec2<f32>, footprint: f32) -> vec4<f32
     if dot(normalized, normalized) >= 1.0 { return vec4<f32>(0.0); }
     let max_scale = max(diameter.x / (resolution.x * scale.x), diameter.y / (resolution.y * scale.y));
     let lod = max(log2(1.0 / max_scale), 0.0);
-    return aperture_texel(uv, 0, lod);
+    return aperture_texel(uv, 0, lod) * spherical_weight(length(normalized) * max(abs(radius), 0.5), radius);
 }
 
 // `aperture_sample` of a lens disc for each channel's radius in `radii` at once. The channels share the sample
@@ -623,7 +682,7 @@ fn disc_coverages(radii: vec4<f32>, distance: vec2<f32>, footprint: f32) -> vec4
             length(base + phase.z * step), length(base + phase.w * step),
         );
     }
-    return clamp((support - lengths) / max(footprint, 1.0) + vec4<f32>(0.5), vec4<f32>(0.0), vec4<f32>(1.0));
+    return clamp((support - lengths) / max(footprint, 1.0) + vec4<f32>(0.5), vec4<f32>(0.0), vec4<f32>(1.0)) * spherical_weights(lengths, radii);
 }
 
 fn aperture_weight(position: vec2<u32>, distance: vec2<f32>, coc: f32, search_radius: f32) -> vec4<f32> {
@@ -927,7 +986,7 @@ fn aperture_node_class(
     bounds: vec4<u32>, destination: vec2<u32>, coc_min: f32, coc_max: f32,
     sign_value: f32, search_radius: f32,
 ) -> NodeClass {
-    return aperture_node_class_for(bounds, destination, coc_min, coc_max, sign_value, search_radius, CHANNEL_MASK);
+    return aperture_node_class_for(bounds, destination, coc_min, coc_max, sign_value, search_radius, CHANNEL_MASK, 1.0);
 }
 
 // `aperture_node_class` for the channels of `channels`. Apertures whose
@@ -935,6 +994,105 @@ fn aperture_node_class(
 // with one radius per channel needs one channel per call; the bits of the
 // other channels are then left unset.
 fn aperture_node_class_for(
+    bounds: vec4<u32>, destination: vec2<u32>, coc_min: f32, coc_max: f32,
+    sign_value: f32, search_radius: f32, channels: u32, spread: f32,
+) -> NodeClass {
+    let plain = aperture_node_class_unweighted(bounds, destination, coc_min, coc_max, sign_value, search_radius, channels);
+    if !has_spherical() || plain.accept_mask == 0u { return plain; }
+    return spherical_node_class(plain, bounds, destination, coc_min, coc_max, sign_value, spread);
+}
+
+// The spherical profile at the share `u` of the radius for `k`, with its first and second derivatives in `u` and the
+// Laplacian of the profile as a function of the position, in (value, slope, laplacian) of the result. The slopes are
+// closed forms in the pupil radius `rho`, so one solve serves all three.
+fn spherical_derivatives(u: f32, k: f32) -> vec3<f32> {
+    let t = clamp(u, 0.0, 1.0);
+    let c = 1.0 + 2.0 * k;
+    var rho = t;
+    for (var i = 0u; i < SPHERICAL_NEWTON_STEPS; i++) {
+        let rho2 = rho * rho;
+        rho -= (rho * (1.0 + 2.0 * k * rho2) - t * c) / (1.0 + 6.0 * k * rho2);
+    }
+    let rho2 = rho * rho;
+    let a = 1.0 + 2.0 * k * rho2;
+    let b = 1.0 + 6.0 * k * rho2;
+    let product = a * b;
+    let product_slope = 4.0 * k * rho * (b + 3.0 * a);
+    let product_curve = 4.0 * k * (b + 3.0 * a) + 96.0 * k * k * rho2;
+    let value = c * c / product;
+    let slope_rho = -c * c * product_slope / (product * product);
+    let curve_rho = c * c * (2.0 * product_slope * product_slope / (product * product * product) - product_curve / (product * product));
+    let du = b / c;
+    let ddu = 12.0 * k * rho / c;
+    let slope = slope_rho / du;
+    let curve = (curve_rho - slope * ddu) / (du * du);
+    return vec3<f32>(value, slope, curve + slope / max(t, 1.0e-3));
+}
+
+// A node that `aperture_node_class_unweighted` accepts is weighed with the mean of the spherical profile over it:
+// its value at the node's centre plus the second-order term, `h^2 / 12` times the Laplacian for a node of
+// half-diagonal `h` in units of the radius. It keeps that only where the error stays small: the colour that varies
+// across the node (`spread`, a share of its sum) times the slope and `h` must be below `SPHERICAL_NODE_TOLERANCE` of
+// the weight, and the second-order term below `SPHERICAL_CURVATURE_LIMIT` of it, which bounds the terms that are
+// left. Elsewhere, and where `k` fades in across the node's radii, the node descends.
+fn spherical_node_class(plain: NodeClass, bounds: vec4<u32>, destination: vec2<u32>, coc_min: f32, coc_max: f32, sign_value: f32, spread: f32) -> NodeClass {
+    var result = plain;
+    var offsets = widen_box(vec4<f32>(vec2<f32>(bounds.xy) - vec2<f32>(destination), vec2<f32>(bounds.zw - vec2<u32>(1u)) - vec2<f32>(destination)));
+    if (non_uniform_flags() & 0x10u) != 0u { offsets = lens_bounds(bounds, destination, coc_min, coc_max, sign_value).distance; }
+    offsets = scale_box(offsets, pixel_aspect_scale());
+    let centre = 0.5 * (offsets.xy + offsets.zw);
+    let half_diagonal = 0.5 * length(offsets.zw - offsets.xy);
+    let scales = axial_radii(sign_value) * sign_value;
+    let lower = max(coc_min * abs(scales), vec4<f32>(0.5));
+    let upper = max(coc_max * abs(scales), vec4<f32>(0.5));
+    var shift = vec2<f32>(0.0);
+    if (lens_flags() & GLOBAL_INVERSE_FOREGROUND) != 0u && lens.filter_resolution.x > 0u && lens.filter_resolution.y > 0u {
+        shift = 2.0 / vec2<f32>(lens.filter_resolution);
+    }
+    let axial = (lens_flags() & GLOBAL_AXIAL_ABERRATION) != 0u;
+    var last = 0u;
+    for (var channel = 0u; channel < select(1u, 4u, axial); channel++) {
+        let bit = 1u << channel;
+        if (result.accept_mask & bit) == 0u { continue; }
+        let side = select(-1.0, 1.0, sign_value * component(scales, channel) > 0.0);
+        let k = spherical_k(component(upper, channel) * side);
+        let steady = k == spherical_k(component(lower, channel) * side);
+        if k == 0.0 && steady { continue; }
+        let radius = 0.5 * (component(lower, channel) + component(upper, channel));
+        let profile = spherical_derivatives(length(centre + select(vec2<f32>(0.0), shift * radius, side > 0.0)) / radius, k);
+        let reach = half_diagonal / radius;
+        let second = reach * reach * profile.z / 12.0;
+        let mean = profile.x + second;
+        if !steady || spread * reach * abs(profile.y) > SPHERICAL_NODE_TOLERANCE * mean || abs(second) > SPHERICAL_CURVATURE_LIMIT * mean {
+            result.accept_mask &= ~bit;
+            result.coefficient = with_component(result.coefficient, channel, 0.0);
+        } else {
+            result.coefficient = with_component(result.coefficient, channel, component(result.coefficient, channel) * mean);
+        }
+        last = channel + 1u;
+    }
+    if !axial && last != 0u {
+        // One channel stands for all of them without axial aberration.
+        let accepted = (result.accept_mask & 1u) != 0u;
+        result.accept_mask = select(0u, CHANNEL_MASK, accepted) | (result.accept_mask & ~CHANNEL_MASK);
+        result.coefficient = vec4<f32>(select(0.0, result.coefficient.x, accepted));
+    }
+    return result;
+}
+
+// Share of the summed colour of `node` that varies across it, for `spherical_node_class`: its deviation over its
+// sum, where the trees carry deviations and every pixel is valid; otherwise all of it.
+fn node_spread(node: IntegralNode, index: u32, near_tree: bool) -> f32 {
+    if !has_spherical() || arrayLength(&near_nodes) <= tree_length() { return 1.0; }
+    let area = f32((node.bounds.z - node.bounds.x) * (node.bounds.w - node.bounds.y));
+    if node.weighted_valid * node.coc_max * node.coc_max < 0.9999 * area { return 1.0; }
+    let color = node.weighted_premul;
+    let total = max(max(color.x, color.y), max(color.z, color.w));
+    if total <= 0.0 { return 0.0; }
+    return min(node_deviation(index, near_tree) / total, 1.0);
+}
+
+fn aperture_node_class_unweighted(
     bounds: vec4<u32>, destination: vec2<u32>, coc_min: f32, coc_max: f32,
     sign_value: f32, search_radius: f32, channels: u32,
 ) -> NodeClass {
@@ -1229,13 +1387,14 @@ fn quad_lens_parts(quad: LeafQuad, coc: vec4<f32>, sign_value: f32, destination:
 
 // Disc weights of the block for the CoC `radius`, like `aperture_weight` of a
 // disc with the aperture phase `shift` per pixel of radius.
-fn quad_weights(block: QuadLens, radius: vec4<f32>, shift: vec2<f32>) -> vec4<f32> {
+fn quad_weights(block: QuadLens, radius: vec4<f32>, shift: vec2<f32>, sign_value: f32) -> vec4<f32> {
     let support = max(radius, vec4<f32>(0.5));
     let scale = pixel_aspect_scale();
     let x = block.x * scale.x + shift.x * support;
     let y = block.y * scale.y + shift.y * support;
-    let kernel = clamp(support - sqrt(x * x + y * y) + 0.5, vec4<f32>(0.0), vec4<f32>(1.0));
-    return kernel * block.opacity / (support * support);
+    let reach = sqrt(x * x + y * y);
+    let kernel = clamp(support - reach + 0.5, vec4<f32>(0.0), vec4<f32>(1.0));
+    return kernel * block.opacity * spherical_weights(reach, radius * sign_value) / (support * support);
 }
 
 // Sum of the stored colours of the block, each channel weighted by its column
@@ -1277,9 +1436,9 @@ fn is_quad(node: IntegralNode) -> bool {
 }
 
 // Weights of the block in the disk integral around `destination`.
-fn quad_disk_weights(quad: LeafQuad, block: QuadLens, scale: f32, shift: vec2<f32>) -> vec4<f32> {
+fn quad_disk_weights(quad: LeafQuad, block: QuadLens, scale: f32, shift: vec2<f32>, sign_value: f32) -> vec4<f32> {
     let usable = (quad.valid > vec4<f32>(0.0)) & (quad.coc > vec4<f32>(GATHER_MIN_COC));
-    return select(vec4<f32>(0.0), quad_weights(block, quad.coc * scale, shift), usable) * quad.valid;
+    return select(vec4<f32>(0.0), quad_weights(block, quad.coc * scale, shift, sign_value), usable) * quad.valid;
 }
 
 // Largest CoC of the block that has a weight.
@@ -1291,7 +1450,8 @@ fn quad_reach(quad: LeafQuad, weights: vec4<f32>) -> f32 {
 // Contribution of the block to the disk integral around `destination`.
 fn quad_disk(quad: LeafQuad, node: IntegralNode, near_tree: bool, destination: vec2<u32>, phase: vec2<f32>) -> LensIntegral {
     var result = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
-    let weights = quad_disk_weights(quad, quad_lens(quad, quad.coc, select(-1.0, 1.0, near_tree), destination), 1.0, phase);
+    let sign_value = select(-1.0, 1.0, near_tree);
+    let weights = quad_disk_weights(quad, quad_lens(quad, quad.coc, sign_value, destination), 1.0, phase, sign_value);
     // The colours cost four gathers; most blocks at the disc edge need them.
     if any(weights > vec4<f32>(0.0)) {
         result.premul = quad_color(node, weights * quad.inverse_valid, near_tree);
@@ -1303,7 +1463,7 @@ fn quad_disk(quad: LeafQuad, node: IntegralNode, near_tree: bool, destination: v
 
 // Occupied and total weight of the block in the potential disc of `radius`.
 fn quad_potential(quad: LeafQuad, radius: f32, phase: vec2<f32>, destination: vec2<u32>) -> vec2<f32> {
-    let weights = quad_weights(quad_lens(quad, vec4<f32>(radius), 1.0, destination), vec4<f32>(radius), phase);
+    let weights = quad_weights(quad_lens(quad, vec4<f32>(radius), 1.0, destination), vec4<f32>(radius), phase, 1.0);
     return vec2<f32>(dot(weights, quad.valid), dot(weights, vec4<f32>(1.0)));
 }
 
@@ -1312,10 +1472,10 @@ fn quad_disk_channels(quad: LeafQuad, node: IntegralNode, near_tree: bool, sign_
     var result = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
     let block = quad_lens(quad, quad.coc, sign_value, destination);
     let scales = axial_radii(sign_value) * sign_value;
-    let red = quad_disk_weights(quad, block, abs(scales.x), disc_phase(sign_value * scales.x));
-    let green = quad_disk_weights(quad, block, abs(scales.y), disc_phase(sign_value * scales.y));
-    let blue = quad_disk_weights(quad, block, abs(scales.z), disc_phase(sign_value * scales.z));
-    let alpha = quad_disk_weights(quad, block, abs(scales.w), disc_phase(sign_value * scales.w));
+    let red = quad_disk_weights(quad, block, abs(scales.x), disc_phase(sign_value * scales.x), sign_value * scales.x);
+    let green = quad_disk_weights(quad, block, abs(scales.y), disc_phase(sign_value * scales.y), sign_value * scales.y);
+    let blue = quad_disk_weights(quad, block, abs(scales.z), disc_phase(sign_value * scales.z), sign_value * scales.z);
+    let alpha = quad_disk_weights(quad, block, abs(scales.w), disc_phase(sign_value * scales.w), sign_value * scales.w);
     if any(red + green + blue + alpha > vec4<f32>(0.0)) {
         let mask = channel_mask_vec(channels);
         result.premul = mask * quad_color_channels(node, mat4x4<f32>(
@@ -1331,7 +1491,7 @@ fn quad_disk_channels(quad: LeafQuad, node: IntegralNode, near_tree: bool, sign_
 // `quad_potential` with the axial radius of `channel` for the CoC `coc`.
 fn quad_potential_channel(quad: LeafQuad, coc: f32, channel: u32, sign_value: f32, destination: vec2<u32>) -> vec2<f32> {
     let scale = axial_scale(sign_value, channel);
-    let weights = quad_weights(quad_lens(quad, vec4<f32>(coc), sign_value, destination), vec4<f32>(coc * abs(scale)), disc_phase(sign_value * scale));
+    let weights = quad_weights(quad_lens(quad, vec4<f32>(coc), sign_value, destination), vec4<f32>(coc * abs(scale)), disc_phase(sign_value * scale), sign_value * scale);
     return vec2<f32>(dot(weights, quad.valid), dot(weights, vec4<f32>(1.0)));
 }
 
@@ -1362,7 +1522,8 @@ fn node_side(node: IntegralNode) -> f32 { return f32(node.bounds.z - node.bounds
 // Whether `node` is a square that is small for a disc of `coc`, of a frame whose
 // trees carry deviations.
 fn is_edge_square(node: IntegralNode, coc: f32, sign_value: f32) -> bool {
-    if STREAMED || arrayLength(&near_nodes) <= tree_length() || any(pixel_aspect_scale() != vec2<f32>(1.0)) { return false; }
+    // With axial aberration the channels' profiles differ, which one weight per block cannot hold.
+    if STREAMED || (has_spherical() && (lens_flags() & GLOBAL_AXIAL_ABERRATION) != 0u) || arrayLength(&near_nodes) <= tree_length() || any(pixel_aspect_scale() != vec2<f32>(1.0)) { return false; }
     var smallest = coc;
     if !PLAIN_CIRCLE {
         if (lens_flags() & GLOBAL_SIMPLE_DISC) == 0u { return false; }
@@ -1411,6 +1572,25 @@ fn edge_blocks(node: IntegralNode, coc: f32, sign_value: f32, destination: vec2<
         let open = barndoor_blocks(destination, offset + 0.5 * side, sign_value * coc, node_side(node));
         result.opacity = select(result.opacity * open, open, open < vec4<f32>(0.0));
     }
+    if has_spherical() { result = spherical_blocks(result, coc, sign_value, node_side(node)); }
+    return result;
+}
+
+// `blocks` weighed by the spherical profile at their centres, or marked as not compact (see `are_compact`) where the
+// profile changes over a block by more than `SPHERICAL_EDGE_SLOPE` of itself, as it does towards the rim.
+fn spherical_blocks(blocks: QuadLens, coc: f32, sign_value: f32, side: f32) -> QuadLens {
+    var result = blocks;
+    let k = spherical_k(coc * sign_value);
+    if k == 0.0 || any(blocks.opacity < vec4<f32>(0.0)) { return result; }
+    let shift = disc_phase(sign_value) * coc;
+    var profile = vec4<f32>(1.0);
+    var smooth_blocks = true;
+    for (var block = 0u; block < 4u; block++) {
+        let derivatives = spherical_derivatives(length(vec2<f32>(blocks.x[block], blocks.y[block]) + shift) / coc, k);
+        smooth_blocks = smooth_blocks && 0.5 * side / coc * abs(derivatives.y) <= SPHERICAL_EDGE_SLOPE * derivatives.x;
+        profile[block] = derivatives.x;
+    }
+    if smooth_blocks { result.opacity *= profile; } else { result.opacity = vec4<f32>(-1.0); }
     return result;
 }
 
@@ -1488,7 +1668,7 @@ fn circle_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potenti
         }
         let minimum = select(node.coc_min, potential_radius, potential);
         let maximum = select(node.coc_max, potential_radius, potential);
-        let classification = aperture_node_class(node.bounds, destination, minimum, maximum, sign_value, 1.0);
+        let classification = aperture_node_class_for(node.bounds, destination, minimum, maximum, sign_value, 1.0, CHANNEL_MASK, select(node_spread(node, reference, near_tree), 1.0, potential));
         if classification.empty_mask == CHANNEL_MASK {
             reference = node.subtree_end;
         } else if classification.accept_mask == CHANNEL_MASK {
@@ -2077,7 +2257,7 @@ fn integrate_disk(destination: vec2<u32>, sign_value: f32, search_radius: f32, n
             continue;
         }
         let active_mask = active_channels(reference, skip);
-        let classification = aperture_node_class(node.bounds + vec4<u32>(origin, origin), destination, node.coc_min, node.coc_max, sign_value, search_radius);
+        let classification = aperture_node_class_for(node.bounds + vec4<u32>(origin, origin), destination, node.coc_min, node.coc_max, sign_value, search_radius, CHANNEL_MASK, node_spread(node, reference, near_tree));
         let active_after_empty = active_mask & ~classification.empty_mask;
         let descend = active_after_empty & ~classification.accept_mask;
         let accepted = active_after_empty & classification.accept_mask;
@@ -2265,7 +2445,7 @@ fn potential_tree(destination: vec2<u32>, radii: vec4<f32>, sign_value: f32, ori
                 let bit = 1u << channel;
                 if (active_mask & bit) != 0u {
                     let radius = component(radii, channel);
-                    let classification = aperture_node_class_for(bounds, destination, radius, radius, sign_value, 1.0, bit);
+                    let classification = aperture_node_class_for(bounds, destination, radius, radius, sign_value, 1.0, bit, 1.0);
                     if (classification.empty_mask & bit) != 0u { descend &= ~bit; }
                     else if (classification.accept_mask & bit) != 0u {
                         let coefficient = component(classification.coefficient, channel) / max(radius * radius, 0.25);

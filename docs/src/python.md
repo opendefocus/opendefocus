@@ -87,7 +87,7 @@ The [user guide](./user_guide.md) names the plugin parameters. These are the mat
 | Bokeh: Simple | `render.filter.mode = FilterMode.SIMPLE` (default) |
 | Bokeh: Disc, Blade | `render.filter.mode = FilterMode.BOKEH_CREATOR` and `bokeh.filter_type` |
 | Bokeh shape (radius, ring, blades, noise, …) | fields of `bokeh` |
-| Catseye, Barndoors, Astigmatism, Axial Aberration | `non_uniform.catseye`, `.barndoors`, `.astigmatism`, `.axial_aberration` |
+| Catseye, Barndoors, Astigmatism, Axial Aberration, Spherical Aberration | `non_uniform.catseye`, `.barndoors`, `.astigmatism`, `.axial_aberration`, `.spherical_aberration` |
 | Inverse Foreground, Eclipsed Bokeh | `non_uniform.inverse_foreground`, `.eclipsed_bokeh` |
 | Diffusion, Bloom | `post.diffusion`, `post.bloom` |
 
