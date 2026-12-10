@@ -3484,20 +3484,6 @@ fn far_occlusion_pixel(position: vec2<u32>) {
     }
 }
 
-
-fn detail_weight(position: vec2<u32>) -> f32 {
-    let coordinate = (vec2<f32>(position) + vec2<f32>(settings.tile_origin)) / 16.0 - vec2<f32>(0.46875);
-    let base = floor(coordinate);
-    let fraction = fract(coordinate);
-    let maximum = vec2<f32>(settings.frame.zw) - vec2<f32>(1.0);
-    var weights: vec4<f32>;
-    for (var i = 0u; i < 4u; i++) {
-        let p = vec2<u32>(clamp(base + vec2<f32>(f32(i % 2u), f32(i / 2u)), vec2<f32>(0.0), maximum));
-        let tile_class = tile_classes[p.y * settings.frame.z + p.x];
-        weights[i] = select(0.0, 1.0, (tile_class & 0x80000000u) != 0u || ((tile_class & 0x7fffffffu) >= 2u));
-    }
-    return mix(mix(weights.x, weights.y, fraction.x), mix(weights.z, weights.w, fraction.x), fraction.y);
-}
 fn sampled_weight(destination: vec2<u32>, distance: vec2<f32>, coc: f32, search_radius: f32, footprint: f32) -> vec4<f32> {
     let lens_active = (lens_flags() & (GLOBAL_USE_NON_UNIFORM | GLOBAL_AXIAL_ABERRATION)) != 0u;
     if !lens_active && (lens_flags() & GLOBAL_SIMPLE_DISC) != 0u {
@@ -3736,15 +3722,9 @@ fn sampled_pixel(position: vec2<u32>) -> SampledColor {
         near_radius = settings.radius.x;
         far_radius = max(settings.radius.x, 1.0);
     }
-    let aperture_active = (lens_flags() & GLOBAL_SIMPLE_DISC) == 0u;
-    let detail = detail_weight(position);
-    if aperture_active || detail >= 1.0 {
-        return sampled_gather(position, settings.samples.y, settings.samples.w, near_radius, far_radius, source_value, center_near, center_far);
-    }
-    let smooth_result = sampled_gather(position, settings.samples.x, settings.samples.z, near_radius, far_radius, source_value, center_near, center_far);
-    if detail <= 0.0 { return smooth_result; }
-    let detailed = sampled_gather(position, settings.samples.y, settings.samples.w, near_radius, far_radius, source_value, center_near, center_far);
-    return SampledColor(mix(smooth_result.color, detailed.color, detail), mix(smooth_result.front_transmittance, detailed.front_transmittance, detail));
+    // Every tile takes the detail pattern. Over a wide blur the smooth pattern's samples lie a fifth of the radius
+    // apart, and texture the classifier calls smooth aliased into blotches up to 13 % off the exact render.
+    return sampled_gather(position, settings.samples.y, settings.samples.w, near_radius, far_radius, source_value, center_near, center_far);
 }
 @compute @workgroup_size(8, 8, 1)
 fn adaptive_convolution_sampled(

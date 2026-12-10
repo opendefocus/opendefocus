@@ -65,9 +65,9 @@ pub(crate) fn is_bokeh_filter_preview(settings: &datamodel::Settings) -> bool {
 /// source-pixel integration; its nominal counts are diagnostic metadata.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AdaptiveSampleBudget {
-    /// Samples per pixel for smooth tiles (low-detail regions).
+    /// Samples of the far probe and of the far disc around the destination.
     smooth: u32,
-    /// Samples per pixel for detail tiles (high-frequency regions).
+    /// Samples per pixel of the main gather.
     detail: u32,
     /// Offset of the smooth sample pattern in the shared gather offset table.
     smooth_offset: u32,
