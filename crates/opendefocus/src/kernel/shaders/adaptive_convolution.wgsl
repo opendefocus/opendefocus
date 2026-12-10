@@ -187,8 +187,9 @@ const NON_UNIFORM_BARNDOORS: u32 = 0x20u;
 
 // Simple disc, non-uniform effects, axial aberration and monochrome apertures.
 const SPECIALIZED_LENS_BITS: u32 = 0x12au;
-// Catseye, astigmatism and barndoors enabled.
-const SPECIALIZED_NON_UNIFORM_BITS: u32 = 0x31u;
+// Catseye, astigmatism and barndoors enabled, and astigmatism turned.
+const SPECIALIZED_NON_UNIFORM_BITS: u32 = 0x131u;
+const NON_UNIFORM_ASTIGMATISM_TURNED: u32 = 0x100u;
 
 fn lens_flags() -> u32 {
     if LENS_SPECIALIZED { return (lens.flags & ~SPECIALIZED_LENS_BITS) | LENS_FLAGS; }
@@ -484,8 +485,17 @@ fn set_astigmatism_rotation(position: vec2<u32>) {
             rotation.w = -delta.x * inv_length;
         }
     }
-    astigmatism_rotation = rotation;
+    astigmatism_rotation = select(rotation, rotation.zwxy, astigmatism_turned());
 }
+
+// Whether the astigmatism squeezes along the perpendicular axis. A negative amount warps as the positive one
+// conjugated by a quarter turn: the rotation becomes `zwxy` (`set_astigmatism_rotation`) and the screen powers swap
+// axes (`astigmatic_axes`). Negating the warp instead stretched the disc, without bound towards the frame edge: past
+// the max radius at -0.25, folded at -1.25.
+fn astigmatism_turned() -> bool { return (non_uniform_flags() & NON_UNIFORM_ASTIGMATISM_TURNED) != 0u; }
+
+// The screen axes whose powers scale the x and y of the astigmatic warp: crossed, or straight when turned.
+fn astigmatic_axes(screen: vec2<f32>) -> vec2<f32> { return select(screen.yx, screen, astigmatism_turned()); }
 
 // Share of a source's distance by which the astigmatic warp moves it per unit of amount: `0.4` times the kernel's `2`.
 const ASTIGMATIC_WARP: f32 = 0.8;
@@ -509,15 +519,12 @@ fn astigmatic_offset(position: vec2<u32>, distance: vec2<f32>) -> vec2<f32> {
     let screen = lens_screen(position, corrected_distance);
     if all(real_position - screen == vec2<f32>(0.0)) { return vec2<f32>(0.0); }
     let rotation = astigmatism_rotation;
-    let warp = corrected_distance * (ASTIGMATIC_WARP * lens.astigmatism_amount);
+    let warp = corrected_distance * (ASTIGMATIC_WARP * abs(lens.astigmatism_amount));
     let rotated = vec2<f32>(
         warp.x * rotation.y + warp.y * rotation.x,
         -warp.x * rotation.z + warp.y * rotation.w,
     );
-    return vec2<f32>(
-        rotated.x * pow(abs(screen.y), 1.0 / lens.astigmatism_gamma),
-        rotated.y * pow(abs(screen.x), 1.0 / lens.astigmatism_gamma),
-    );
+    return rotated * pow(abs(astigmatic_axes(screen)), vec2<f32>(1.0 / lens.astigmatism_gamma));
 }
 
 fn non_uniform_parts(position: vec2<u32>, distance: vec2<f32>, coc: f32, barndoors: bool) -> NonUniformValue {
@@ -863,10 +870,10 @@ fn lens_bounds(bounds: vec4<u32>, destination: vec2<u32>, radius_min: f32, radiu
             let rotation = astigmatism_rotation;
             let first = scale_box(vec4<f32>(corrected.xx, corrected.zz), vec2<f32>(rotation.y, -rotation.z));
             let second = scale_box(vec4<f32>(corrected.yy, corrected.ww), vec2<f32>(rotation.x, rotation.w));
-            let rotated = scale_box(add_box(first, second), vec2<f32>(0.8 * lens.astigmatism_amount));
+            let rotated = scale_box(add_box(first, second), vec2<f32>(ASTIGMATIC_WARP * abs(lens.astigmatism_amount)));
             let closest = max(max(screen.xy, vec2<f32>(0.0)), -screen.zw);
             let farthest = max(abs(screen.xy), abs(screen.zw));
-            let absolute_screen = vec4<f32>(closest.yx, farthest.yx);
+            let absolute_screen = vec4<f32>(astigmatic_axes(closest), astigmatic_axes(farthest));
             let powered = power_box(absolute_screen, vec2<f32>(1.0 / lens.astigmatism_gamma));
             let offset = multiply_box(rotated, powered);
             // The leaf drops the offset where the destination's pixel position

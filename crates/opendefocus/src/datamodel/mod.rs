@@ -258,6 +258,9 @@ fn non_uniform_to_flags(settings: &non_uniform::Settings) -> NonUniformFlags {
 
     if settings.astigmatism.enable {
         non_uniform_flags |= NonUniformFlags::ASTIGMATISM_ENABLED;
+        if settings.astigmatism.amount < 0.0 {
+            non_uniform_flags |= NonUniformFlags::ASTIGMATISM_TURNED;
+        }
     }
 
     if settings.barndoors.enable {

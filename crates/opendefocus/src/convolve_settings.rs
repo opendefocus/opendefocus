@@ -72,6 +72,8 @@ bitflags! {
         const BARNDOORS_INVERSE                             = 0b01000000;
         /// Inverse barndoors only in foreground
         const BARNDOORS_INVERSE_FOREGROUND                  = 0b10000000;
+        /// Astigmatism with a negative amount, which squeezes along the perpendicular axis
+        const ASTIGMATISM_TURNED                            = 0b100000000;
     }
 
 }
