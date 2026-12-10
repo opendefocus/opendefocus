@@ -100,8 +100,9 @@ impl OpenDefocusRenderer {
     }
 
     /// Apply bounded circular gathers to a full-frame near/far preparation.
-    /// Smooth tiles use 64 positions and detail tiles use 256. This entry point
-    /// always uses the fixed Fast sample budget.
+    /// Every pixel gathers 256 positions; the 64-position pattern samples the far
+    /// probe and the disc around the destination. This entry point always uses
+    /// the fixed Fast sample budget.
     ///
     /// # Errors
     /// Returns an error when the inputs are invalid or GPU preparation, execution, or readback fails.

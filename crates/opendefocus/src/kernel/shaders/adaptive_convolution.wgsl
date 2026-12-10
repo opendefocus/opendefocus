@@ -248,6 +248,16 @@ fn texture_uv(position: vec2<f32>) -> vec2<f32> {
     return position / vec2<f32>(settings.frame.xy);
 }
 
+// Coordinates of frame `position` in layer mip `level`. A mip texel averages
+// the 2^level frame pixels from its corner on, the last texel of an odd side
+// the leftover row too, so the mip spans its texels times 2^level pixels, not
+// the frame: frame coordinates drifted up to 12 pixels off at the bottom of a
+// 540-row frame's fourth mip.
+fn level_uv(position: vec2<f32>, level: f32) -> vec2<f32> {
+    let texels = vec2<f32>(textureDimensions(near_color, u32(level)));
+    return position / (texels * exp2(level));
+}
+
 // Whether a sample position lies on a frame pixel. The whole pixel area
 // counts: the clamping sampler returns the border pixel itself in its outer
 // half, and dropping that half lost up to 13% of a blurred border strip.
@@ -272,20 +282,22 @@ fn sample_layer(position: vec2<f32>, sample_radius: f32, sample_count: u32, near
     if lower_lod == 0.0 && lod_fraction == 0.0 && clamp(base_meta.y, 0.0, 1.0) <= 0.0 {
         return LayerSample(vec4<f32>(0.0), 0.0, 0.0);
     }
+    let lower_uv = level_uv(position, lower_lod);
+    let upper_uv = level_uv(position, upper_lod);
     var lower_color: vec4<f32>;
     var upper_color: vec4<f32>;
     var lower_meta: vec4<f32>;
     var upper_meta: vec4<f32>;
     if near {
-        lower_color = textureSampleLevel(near_color, linear_sampler, uv, lower_lod);
-        upper_color = textureSampleLevel(near_color, linear_sampler, uv, upper_lod);
-        lower_meta = textureSampleLevel(near_metadata, linear_sampler, uv, lower_lod);
-        upper_meta = textureSampleLevel(near_metadata, linear_sampler, uv, upper_lod);
+        lower_color = textureSampleLevel(near_color, linear_sampler, lower_uv, lower_lod);
+        upper_color = textureSampleLevel(near_color, linear_sampler, upper_uv, upper_lod);
+        lower_meta = textureSampleLevel(near_metadata, linear_sampler, lower_uv, lower_lod);
+        upper_meta = textureSampleLevel(near_metadata, linear_sampler, upper_uv, upper_lod);
     } else {
-        lower_color = textureSampleLevel(far_color, linear_sampler, uv, lower_lod);
-        upper_color = textureSampleLevel(far_color, linear_sampler, uv, upper_lod);
-        lower_meta = textureSampleLevel(far_metadata, linear_sampler, uv, lower_lod);
-        upper_meta = textureSampleLevel(far_metadata, linear_sampler, uv, upper_lod);
+        lower_color = textureSampleLevel(far_color, linear_sampler, lower_uv, lower_lod);
+        upper_color = textureSampleLevel(far_color, linear_sampler, upper_uv, upper_lod);
+        lower_meta = textureSampleLevel(far_metadata, linear_sampler, lower_uv, lower_lod);
+        upper_meta = textureSampleLevel(far_metadata, linear_sampler, upper_uv, upper_lod);
     }
     let color_value = mix(lower_color, upper_color, lod_fraction);
     let metadata_value = mix(lower_meta, upper_meta, lod_fraction);
@@ -3484,20 +3496,6 @@ fn far_occlusion_pixel(position: vec2<u32>) {
     }
 }
 
-
-fn detail_weight(position: vec2<u32>) -> f32 {
-    let coordinate = (vec2<f32>(position) + vec2<f32>(settings.tile_origin)) / 16.0 - vec2<f32>(0.46875);
-    let base = floor(coordinate);
-    let fraction = fract(coordinate);
-    let maximum = vec2<f32>(settings.frame.zw) - vec2<f32>(1.0);
-    var weights: vec4<f32>;
-    for (var i = 0u; i < 4u; i++) {
-        let p = vec2<u32>(clamp(base + vec2<f32>(f32(i % 2u), f32(i / 2u)), vec2<f32>(0.0), maximum));
-        let tile_class = tile_classes[p.y * settings.frame.z + p.x];
-        weights[i] = select(0.0, 1.0, (tile_class & 0x80000000u) != 0u || ((tile_class & 0x7fffffffu) >= 2u));
-    }
-    return mix(mix(weights.x, weights.y, fraction.x), mix(weights.z, weights.w, fraction.x), fraction.y);
-}
 fn sampled_weight(destination: vec2<u32>, distance: vec2<f32>, coc: f32, search_radius: f32, footprint: f32) -> vec4<f32> {
     let lens_active = (lens_flags() & (GLOBAL_USE_NON_UNIFORM | GLOBAL_AXIAL_ABERRATION)) != 0u;
     if !lens_active && (lens_flags() & GLOBAL_SIMPLE_DISC) != 0u {
@@ -3736,15 +3734,9 @@ fn sampled_pixel(position: vec2<u32>) -> SampledColor {
         near_radius = settings.radius.x;
         far_radius = max(settings.radius.x, 1.0);
     }
-    let aperture_active = (lens_flags() & GLOBAL_SIMPLE_DISC) == 0u;
-    let detail = detail_weight(position);
-    if aperture_active || detail >= 1.0 {
-        return sampled_gather(position, settings.samples.y, settings.samples.w, near_radius, far_radius, source_value, center_near, center_far);
-    }
-    let smooth_result = sampled_gather(position, settings.samples.x, settings.samples.z, near_radius, far_radius, source_value, center_near, center_far);
-    if detail <= 0.0 { return smooth_result; }
-    let detailed = sampled_gather(position, settings.samples.y, settings.samples.w, near_radius, far_radius, source_value, center_near, center_far);
-    return SampledColor(mix(smooth_result.color, detailed.color, detail), mix(smooth_result.front_transmittance, detailed.front_transmittance, detail));
+    // Every tile takes the detail pattern. Over a wide blur the smooth pattern's samples lie a fifth of the radius
+    // apart, and texture the classifier calls smooth aliased into blotches up to 13 % off the exact render.
+    return sampled_gather(position, settings.samples.y, settings.samples.w, near_radius, far_radius, source_value, center_near, center_far);
 }
 @compute @workgroup_size(8, 8, 1)
 fn adaptive_convolution_sampled(
