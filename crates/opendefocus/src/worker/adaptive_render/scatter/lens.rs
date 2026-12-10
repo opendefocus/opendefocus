@@ -244,26 +244,27 @@ impl Lens {
         }
     }
 
-    /// Returns the astigmatic offset (x, y) of a sample of `kernel` at destination `real`, for a source at `screen`.
+    /// Returns the astigmatic offset (x, y) of a sample of `kernel` of the source at pixel position `source` and screen
+    /// position `screen`, rotated by the source's direction to the lens centre (the shader's `astigmatic_rotation`).
     fn astigmatism(
         &self,
-        real: [f32; 2],
+        source: [f32; 2],
         screen: [f32; 2],
         kernel: [f32; 2],
         coc: f32,
     ) -> [f32; 2] {
         let lens = &self.settings;
-        let delta = [lens.center.x - real[0], lens.center.y - real[1]];
+        let delta = [lens.center.x - source[0], lens.center.y - source[1]];
         let mut rotation = [0.0, 1.0, 0.0, 1.0];
         let length = delta[0].hypot(delta[1]);
         if length > 0.0 {
             let [dx, dy] = delta.map(|value| value / length);
-            [rotation[0], rotation[1]] = if real[1] < lens.center.y {
+            [rotation[0], rotation[1]] = if source[1] < lens.center.y {
                 [-dx, dy.abs()]
             } else {
                 [dx, -dy]
             };
-            [rotation[2], rotation[3]] = if real[0] < lens.center.x {
+            [rotation[2], rotation[3]] = if source[0] < lens.center.x {
                 [dy, dx]
             } else {
                 [-dy, -dx]
@@ -305,7 +306,12 @@ impl Lens {
             return [0.0; 4];
         }
         if effects.contains(NonUniformFlags::ASTIGMATISM_ENABLED) {
-            offset = self.astigmatism(real, screen, kernel, coc);
+            offset = self.astigmatism(
+                [real[0] + corrected[0], real[1] + corrected[1]],
+                screen,
+                kernel,
+                coc,
+            );
         }
         if effects.contains(NonUniformFlags::CATSEYE_ENABLED) {
             opacity *= self.catseye(screen, kernel, coc);
@@ -435,6 +441,34 @@ mod tests {
                 })
                 .sum()
         })
+    }
+
+    #[test]
+    /// The discs of two sources mirrored across the lens centre's row are mirror images, also where they cross that
+    /// row: the warp turns with the source's direction, and one taken from the destination flipped there (#293).
+    fn astigmatic_discs_mirror_across_the_centre_row() {
+        let centre = [FRAME[1] as f32 * 0.5, FRAME[0] as f32 * 0.5];
+        for amount in [2.0, -2.0] {
+            let lens = lens(|settings| {
+                settings.non_uniform.astigmatism.enable = true;
+                settings.non_uniform.astigmatism.amount = amount;
+            });
+            for [row, column] in [[2.0, 30.0], [1.0, -1.0], [6.0, 0.0]] {
+                let above = [centre[0] - row, centre[1] + column];
+                let below = [centre[0] + row, centre[1] + column];
+                for dy in -14..=14 {
+                    for dx in -14..=14 {
+                        let (dy, dx) = (dy as f32, dx as f32);
+                        let up = lens.weights([above[0] + dy, above[1] + dx], above, COC)[3];
+                        let down = lens.weights([below[0] - dy, below[1] + dx], below, COC)[3];
+                        assert!(
+                            (up - down).abs() < 1e-4,
+                            "amount {amount} source {row} {column} offset {dy} {dx}: {up} {down}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

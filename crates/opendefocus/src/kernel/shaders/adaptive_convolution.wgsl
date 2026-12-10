@@ -456,46 +456,19 @@ fn barndoor_blocks(position: vec2<u32>, middle: vec2<f32>, coc: f32, side: f32) 
 
 // `non_uniform`, with the barndoors only when `barndoors`: blocks weigh them
 // with `barndoor_blocks`.
-// Rotation of the astigmatic offset at the pixel being gathered, which every
-// leaf and node bound of its walks needs. Every entry point sets it once per
-// pixel with `set_astigmatism_rotation`: computed in each leaf and bound, it
-// cost 4% to 8% of a frame with astigmatism and another effect.
-var<private> astigmatism_rotation: vec4<f32>;
-
-// Sets `astigmatism_rotation` for the pixel at `position`.
-fn set_astigmatism_rotation(position: vec2<u32>) {
-    if PLAIN_CIRCLE || (lens_flags() & GLOBAL_USE_NON_UNIFORM) == 0u || (non_uniform_flags() & 0x10u) == 0u { return; }
-    let real_position = vec2<f32>(lens.full_region.xy) + vec2<f32>(position);
-    let delta = lens.center - real_position;
-    var rotation = vec4<f32>(0.0, 1.0, 0.0, 1.0);
-    if dot(delta, delta) > 0.0 {
-        let inv_length = inverseSqrt(dot(delta, delta));
-        if real_position.y < lens.center.y {
-            rotation.x = -delta.x * inv_length;
-            rotation.y = abs(delta.y) * inv_length;
-        } else {
-            rotation.x = delta.x * inv_length;
-            rotation.y = -delta.y * inv_length;
-        }
-        if real_position.x < lens.center.x {
-            rotation.z = delta.y * inv_length;
-            rotation.w = delta.x * inv_length;
-        } else {
-            rotation.z = -delta.y * inv_length;
-            rotation.w = -delta.x * inv_length;
-        }
-    }
-    astigmatism_rotation = select(rotation, rotation.zwxy, astigmatism_turned());
+// Lowest and highest `numerator` (low, high) divided by the length of a vector in the box `vector`, at most `limit`
+// in size: the box of a quotient that cannot exceed `limit` where the length nears zero.
+fn divide_by_length_box(numerator: vec2<f32>, vector: vec4<f32>, limit: f32) -> vec2<f32> {
+    let lengths = sqrt(squared_box_range(vector));
+    let low = select(numerator.x / lengths.x, numerator.x / lengths.y, numerator.x >= 0.0);
+    let high = select(numerator.y / lengths.y, numerator.y / lengths.x, numerator.y >= 0.0);
+    return clamp(vec2<f32>(low, high), vec2<f32>(-limit), vec2<f32>(limit));
 }
 
-// Whether the astigmatism squeezes along the perpendicular axis. A negative amount warps as the positive one
-// conjugated by a quarter turn: the rotation becomes `zwxy` (`set_astigmatism_rotation`) and the screen powers swap
-// axes (`astigmatic_axes`). Negating the warp instead stretched the disc, without bound towards the frame edge: past
-// the max radius at -0.25, folded at -1.25.
+// Whether the astigmatism squeezes along the radial axis instead of the tangential one. A negative amount warps as the
+// positive one conjugated by a quarter turn (`astigmatic_warp`). Negating the warp instead stretched the disc, without
+// bound towards the frame edge: past the max radius at -0.25, folded at -1.25.
 fn astigmatism_turned() -> bool { return (non_uniform_flags() & NON_UNIFORM_ASTIGMATISM_TURNED) != 0u; }
-
-// The screen axes whose powers scale the x and y of the astigmatic warp: crossed, or straight when turned.
-fn astigmatic_axes(screen: vec2<f32>) -> vec2<f32> { return select(screen.yx, screen, astigmatism_turned()); }
 
 // Share of a source's distance by which the astigmatic warp moves it per unit of amount: `0.4` times the kernel's `2`.
 const ASTIGMATIC_WARP: f32 = 0.8;
@@ -518,13 +491,23 @@ fn astigmatic_offset(position: vec2<u32>, distance: vec2<f32>) -> vec2<f32> {
     let corrected_distance = distance * pixel_aspect_scale();
     let screen = lens_screen(position, corrected_distance);
     if all(real_position - screen == vec2<f32>(0.0)) { return vec2<f32>(0.0); }
-    let rotation = astigmatism_rotation;
+    let from_centre = real_position + corrected_distance - lens.center;
     let warp = corrected_distance * (ASTIGMATIC_WARP * abs(lens.astigmatism_amount));
-    let rotated = vec2<f32>(
-        warp.x * rotation.y + warp.y * rotation.x,
-        -warp.x * rotation.z + warp.y * rotation.w,
-    );
-    return rotated * pow(abs(astigmatic_axes(screen)), vec2<f32>(1.0 / lens.astigmatism_gamma));
+    // At the default gamma the power is the screen position itself, which spares four transcendentals per sample.
+    var powered = from_centre / screen_normalizer();
+    if lens.astigmatism_gamma != 1.0 { powered = sign(from_centre) * pow(abs(screen), vec2<f32>(1.0 / lens.astigmatism_gamma)); }
+    let inverse_length = select(inverseSqrt(dot(from_centre, from_centre)), 0.0, all(from_centre == vec2<f32>(0.0)));
+    return astigmatic_warp(from_centre * inverse_length, warp, powered);
+}
+
+// Offset of a sample at the warp `warp` of a source in direction `direction` from the lens centre whose screen powers,
+// signed by side, are `powered`. The warp squeezes along one axis only: the radial one for a negative amount (turned),
+// else the tangential one, the positive amount's form (`astigmatism_turned`). Legacy rotated by the direction of the
+// destination instead, which changed across a disc near the centre: discs there took a pinwheel shading, a seam along
+// the centre row and a different bright centre pixel.
+fn astigmatic_warp(direction: vec2<f32>, warp: vec2<f32>, powered: vec2<f32>) -> vec2<f32> {
+    if astigmatism_turned() { return dot(direction, warp) * powered; }
+    return dot(direction, vec2<f32>(-warp.y, warp.x)) * vec2<f32>(powered.y, -powered.x);
 }
 
 fn non_uniform_parts(position: vec2<u32>, distance: vec2<f32>, coc: f32, barndoors: bool) -> NonUniformValue {
@@ -867,15 +850,25 @@ fn lens_bounds(bounds: vec4<u32>, destination: vec2<u32>, radius_min: f32, radiu
         if lens.astigmatism_gamma <= 0.0 {
             result.distance = vec4<f32>(-3.402823e38, -3.402823e38, 3.402823e38, 3.402823e38);
         } else {
-            let rotation = astigmatism_rotation;
-            let first = scale_box(vec4<f32>(corrected.xx, corrected.zz), vec2<f32>(rotation.y, -rotation.z));
-            let second = scale_box(vec4<f32>(corrected.yy, corrected.ww), vec2<f32>(rotation.x, rotation.w));
-            let rotated = scale_box(add_box(first, second), vec2<f32>(ASTIGMATIC_WARP * abs(lens.astigmatism_amount)));
-            let closest = max(max(screen.xy, vec2<f32>(0.0)), -screen.zw);
-            let farthest = max(abs(screen.xy), abs(screen.zw));
-            let absolute_screen = vec4<f32>(astigmatic_axes(closest), astigmatic_axes(farthest));
-            let powered = power_box(absolute_screen, vec2<f32>(1.0 / lens.astigmatism_gamma));
-            let offset = multiply_box(rotated, powered);
+            // With the source at `center_delta + d`, the warp's component along the source direction is
+            // `k (center_delta + d) . d / |center_delta + d|`, across it `k (center_delta x d) / |center_delta + d|`: the
+            // numerators keep the correlation that bounding the direction and the distance apart lost (10 % of a frame).
+            let from_centre = add_box(corrected, vec4<f32>(center_delta, center_delta));
+            let strength = ASTIGMATIC_WARP * abs(lens.astigmatism_amount);
+            let limit = strength * sqrt(squared_box_range(corrected).y);
+            let powered = power_box(scale_box(from_centre, 1.0 / normalizer), vec2<f32>(1.0 / lens.astigmatism_gamma));
+            var offset: vec4<f32>;
+            if astigmatism_turned() {
+                let linear = scale_box(corrected, center_delta);
+                let numerator = vec2<f32>(linear.x + linear.y, linear.z + linear.w) + squared_box_range(corrected);
+                let along = divide_by_length_box(numerator * strength, from_centre, limit);
+                offset = multiply_box(along.xxyy, powered);
+            } else {
+                let linear = scale_box(corrected, vec2<f32>(center_delta.y, -center_delta.x));
+                let numerator = vec2<f32>(linear.x + linear.y, linear.z + linear.w);
+                let along = divide_by_length_box(numerator * strength, from_centre, limit);
+                offset = multiply_box(along.xxyy, vec4<f32>(powered.y, -powered.z, powered.w, -powered.x));
+            }
             // The leaf drops the offset where the destination's pixel position
             // equals the screen position, which only a node whose screen box
             // holds that position can reach.
@@ -3384,7 +3377,6 @@ fn adaptive_convolution_high(
 
 fn exact_gather_pixel(position: vec2<u32>) {
     if position.x >= settings.frame.x || position.y >= settings.frame.y || !output_requested(position) { return; }
-    set_astigmatism_rotation(position);
     let color = exact_pixel(position);
     let index = exact_output_index(position);
     output[index] = color.x;
@@ -3476,7 +3468,6 @@ fn adaptive_far_occlusion(
 
 fn far_occlusion_pixel(position: vec2<u32>) {
     if position.x >= settings.frame.x || position.y >= settings.frame.y || !output_requested(position) { return; }
-    set_astigmatism_rotation(position);
     let hidden = far_hidden_at(position);
     let index = exact_output_index(position);
     if !ECLIPSED {
@@ -3792,7 +3783,6 @@ fn adaptive_convolution_sampled(
 
 fn sampled_gather_pixel(position: vec2<u32>) {
     if position.x >= settings.frame.x || position.y >= settings.frame.y || !output_requested(position) { return; }
-    set_astigmatism_rotation(position);
     let sampled = sampled_pixel(position);
     let index = (position.y * settings.frame.x + position.x) * 5u;
     output[index] = sampled.color.x;
@@ -3885,7 +3875,6 @@ fn adaptive_convolution_stream_high(@builtin(global_invocation_id) gid: vec3<u32
     if local.x >= stream.output_extent.x || local.y >= stream.output_extent.y { return; }
     let base = stream_output_index(local);
     let destination = stream.destination_origin + local;
-    set_astigmatism_rotation(destination);
     if stream.phase == 0u {
         let front = integrate_disk(destination, 1.0, 1.0, true, stream.source_origin, stream.source_extent);
         let probe = stream_far_probe_radius(base);
