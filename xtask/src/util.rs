@@ -11,7 +11,17 @@ use sha2::{Digest, Sha256};
 /// Returns the repository root: the `xtask` manifest directory joined with `../`. The
 /// path is not canonicalized.
 pub fn crate_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../")
+    root_from(std::env::var_os("CARGO_MANIFEST_DIR"))
+}
+
+/// Returns the repository root for the manifest directory that `cargo run` set at run time,
+/// or the one compiled in without it. Worktrees that share a target directory share the
+/// `xtask` binary, and the compiled-in directory can be another worktree's, which `cargo
+/// xtask` then checked instead of its own.
+fn root_from(runtime_manifest: Option<std::ffi::OsString>) -> PathBuf {
+    runtime_manifest
+        .map_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")), PathBuf::from)
+        .join("../")
 }
 
 /// Returns the Cargo target directory that `build.rs` read from `cargo metadata` when
@@ -88,5 +98,19 @@ mod tests {
             PathBuf::from(metadata["target_directory"].as_str().unwrap())
         );
         assert!(target_directory().is_absolute());
+    }
+
+    /// Verifies the root follows the manifest directory set at run time, and falls back to the
+    /// compiled-in one without it.
+    #[test]
+    fn test_root_follows_the_runtime_manifest_directory() {
+        assert_eq!(
+            root_from(Some("/elsewhere/xtask".into())),
+            PathBuf::from("/elsewhere/xtask/../")
+        );
+        assert_eq!(
+            root_from(None),
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../")
+        );
     }
 }
