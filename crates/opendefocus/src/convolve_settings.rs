@@ -249,7 +249,7 @@ impl ConvolveSettings {
         }
         // shortcut: anamorphic pixels warp an aspect-corrected distance, which this bound leaves out; it keeps
         // the full reach there until someone needs astigmatism with a pixel aspect faster.
-        if self.pixel_aspect != 1.0 {
+        if (self.pixel_aspect - 1.0).abs() > f32::EPSILON {
             return f32::INFINITY;
         }
         let normalizer = Vec2::new(
