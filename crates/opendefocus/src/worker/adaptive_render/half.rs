@@ -463,18 +463,16 @@ pub(super) async fn render_half(
         i64::from(2 * half_full.y - frame.full.y),
         i64::from(2 * half_full.x - frame.full.x),
     ];
-    let lens = scatter::Lens::new(
-        settings_to_convolve_settings(
-            settings,
-            &RenderSpecs {
-                full_region: frame.full,
-                render_region: frame.requested,
-            },
-            aperture_resolution(aperture.as_deref(), &half_settings),
-            0,
-        ),
-        aperture.as_deref().map(scatter::Aperture::new),
+    let convolve = settings_to_convolve_settings(
+        settings,
+        &RenderSpecs {
+            full_region: frame.full,
+            render_region: frame.requested,
+        },
+        aperture_resolution(aperture.as_deref(), &half_settings),
+        0,
     );
+    let lens = scatter::Lens::new(convolve, aperture.as_deref().map(scatter::Aperture::new));
     scatter::splat(
         target,
         &transmittance.view(),
@@ -485,6 +483,7 @@ pub(super) async fn render_half(
             eclipsed: settings.non_uniform.eclipsed_bokeh,
             scale: scatter::pixel_aspect_scale(settings.defocus.circle_of_confusion.pixel_aspect),
             lens: lens.as_ref(),
+            phase: crate::runners::disc_shift(Some(&convolve)).to_array(),
         },
         &scatter::at_full_size(highlights, source, offset, validated_max_radius(settings)?),
     );
