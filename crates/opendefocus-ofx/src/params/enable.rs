@@ -26,6 +26,11 @@ pub(super) const GATED_BY_TOGGLE: &[(&str, &[&str])] = &[
         "astigmatismEnable",
         &["astigmatismAmount", "astigmatismGamma"],
     ),
+    ("diffusionEnable", &["diffusionAmount", "diffusionSize"]),
+    (
+        "bloomEnable",
+        &["bloomAmount", "bloomSize", "bloomThreshold"],
+    ),
     (
         "barndoorsEnable",
         &[

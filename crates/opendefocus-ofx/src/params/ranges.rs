@@ -22,6 +22,9 @@ pub const DISPLAY_RANGES: &[(&str, f64, f64)] = &[
     ("barndoorsGamma", 0.2, 4.0),
     ("astigmatismGamma", 0.2, 4.0),
     ("axialAberrationAmount", -1.0, 1.0),
+    ("diffusionSize", 0.0, 0.2),
+    ("bloomSize", 0.0, 0.2),
+    ("bloomThreshold", 0.0, 10.0),
 ];
 
 /// The display range listed for a parameter, if the Nuke plugin had one.

@@ -32,6 +32,8 @@ pub const ADAPTIVE_PREPARE_WGSL: &str = include_str!("shaders/adaptive_prepare.w
 pub const ADAPTIVE_INTEGRAL_TREE_WGSL: &str = include_str!("shaders/adaptive_integral_tree.wgsl");
 /// WGSL source of the focal and bokeh preview kernel, embedded at compile time.
 pub const ADAPTIVE_PREVIEW_WGSL: &str = include_str!("shaders/adaptive_preview.wgsl");
+/// WGSL source of the diffusion and bloom post pass, embedded at compile time.
+pub const ADAPTIVE_POST_WGSL: &str = include_str!("shaders/adaptive_post.wgsl");
 
 /// Returns the WGSL that a pipeline compiles: `embedded`, the source of `file` in `src/kernel/shaders`. With the
 /// development-only `dev-shaders` feature the file is read from the source tree at run time instead, so a shader edit
