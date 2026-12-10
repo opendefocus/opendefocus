@@ -201,6 +201,40 @@ The size is a share of `settings.render.resolution.x`, so proxies and ROIs match
   Reproduce the bundled
   depth case with 1/Z, including negative depth and the x=1379 zero column.
 
+## Spherical aberration
+
+- Model (`spherical.rs`, mirrored in `adaptive_convolution.wgsl` and `scatter/lens.rs`): `k = SPHERICAL_K_MAX * amount * sign(coc)`
+  with canonical CoC positive near, so a positive amount gives far discs a bright rim and near discs a bright core. With
+  `u = |d| / R` the pupil radius `rho` solves `rho + 2k rho^3 = u (1 + 2k)` (four Newton steps from `rho = u`), and the weight is
+  `(1 + 2k)^2 / ((1 + 2k rho^2)(1 + 6k rho^2))`, whose mean over the unit disc is exactly 1, so a plain disc keeps its energy.
+  Image apertures do not: the profile multiplies their own brightness, so their energy changes by the profile's mean under it.
+- The profile peaks at the rim (up to 7 at k = -0.15), which a disc of a few pixels samples badly. `k` fades in between
+  `SPHERICAL_FADE_FROM` and `SPHERICAL_FADE_TO` pixels of full-size radius (`full_size_scale` is the inverse of the proxy scale,
+  so Fast, which renders at half size, and proxies agree with Accurate). A pixel that reaches past the rim weighs the profile
+  at the middle of its part inside (`pixel_share`); at its centre the weight jumped by the rim peak.
+- Every place that forms a weight applies it: leaves, quads, integral-tree node acceptance, the sampled Fast and Unified
+  gathers and the CPU highlight scatter. It is a lens feature switch (`NON_UNIFORM_BITS`), so it routes away from the plain
+  circle pipelines and a disabled effect renders byte-identical to a build without it.
+- Edge blocks weigh at block centres, so they stay on only where the profile changes by less than `SPHERICAL_EDGE_SLOPE` over a
+  block, and are off with axial aberration, whose channels have different profiles.
+- A tree node holds sums, so accepting one weighs its pixels by the mean profile. Cauchy-Schwarz bounds the error by the
+  deviation of its colour times half the profile's change over the node, and the node must also have a second-order term below
+  `SPHERICAL_CURVATURE_LIMIT`. Both need the nodes' deviations, which the host builds whenever the effect is on and a disc is large
+  enough to show it (`weighs_nodes_by_deviation`); without them the node spread is 1 and few nodes are accepted. Tolerance
+  `SPHERICAL_NODE_TOLERANCE = 0.001` with curvature limit 0.01 was chosen from a sweep against all-descend (every node descended
+  to its pixels), on an M1 Max at 1080p:
+
+  | tolerance / curvature | lights, 0.75: mean / max error, ms | render3d, 1.0: mean / max error, ms |
+  | --- | --- | --- |
+  | 0.002 / 0.02 | 0.048 % / 1.2 %, 605 | 0.019 % / 1.8 %, 1280 |
+  | **0.001 / 0.01** | 0.028 % / 0.53 %, 562 | 0.009 % / 0.83 %, 1400 |
+  | 0.0005 / 0.005 | 0.014 % / 0.24 %, 621 | 0.005 % / 0.28 %, 1505 |
+  | all descend | reference, about 2.5x slower | reference, 4083 |
+
+  CLI at 1080p on the render3d scene (amount 0.75, seven repeats, median): Accurate 375 ms on main, 393 ms with the effect off
+  and 1569 ms on (4x); Fast ("unified") 169, 171 and 230 ms (1.35x). The Accurate cost is the weight per pixel and the nodes
+  that must descend near the rim.
+
 ## Lessons from measured regressions
 
 An opaque-foreground early return that was algebraically exact slowed an earlier

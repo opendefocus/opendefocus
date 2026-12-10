@@ -27,7 +27,7 @@ use dispatch::GatherBindings;
 pub(super) use dispatch::GatherPipelines;
 use ndarray::Array3;
 use resources::native_lens;
-use validation::{capped_pixels_dominate, reaches_edge_groups};
+use validation::{capped_pixels_dominate, needs_node_deviations};
 
 /// Channels of every gathered pixel: premultiplied RGBA, then the front-layer transmittance of the sampled gather (the
 /// part of everything under the blurred foreground that stays visible). The exact gathers leave alpha there.
@@ -269,7 +269,7 @@ impl WgpuRunner {
                 &layers,
                 &topology,
                 (width, height),
-                groups_aperture || (aperture.is_none() && reaches_edge_groups(features)),
+                groups_aperture || needs_node_deviations(aperture.is_none(), features, lens),
                 geometry.max_storage,
             )?
         } else {

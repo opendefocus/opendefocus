@@ -44,6 +44,7 @@ Looking for specific features? Look at the [detailed](./detailed.md) section whi
   * [Barndoors](https://opendefocus.github.io/opendefocus/detailed/non_uniform/barndoors.html)
   * [Astigmatism](https://opendefocus.github.io/opendefocus/detailed/non_uniform/astigmatism.html)
   * [Axial aberration](https://opendefocus.github.io/opendefocus/detailed/non_uniform/axial_aberration.html)
+  * [Spherical aberration](https://opendefocus.github.io/opendefocus/detailed/non_uniform/spherical_aberration.html)
   * [Inversed bokehs in foreground](https://opendefocus.github.io/opendefocus/detailed/non_uniform/inverse_foreground.html)
   * [Eclipsed bokeh](https://opendefocus.github.io/opendefocus/detailed/non_uniform/eclipsed_bokeh.html)
 * Easy to use bokeh creator or use your own image

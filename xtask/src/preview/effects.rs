@@ -39,7 +39,7 @@ const NEAR_COLOR: [f64; 3] = [0.02, 0.015, 0.012];
 /// The renders: the name, which is also the file stem below `head/`, `base/` and `diff/`, the
 /// label in the comment and the `non_uniform` settings. Each effect is at its defaults, except
 /// catseye, which at its default amount is too faint to see in the preview.
-pub const EFFECTS: [(&str, &str, &str); 6] = [
+pub const EFFECTS: [(&str, &str, &str); 7] = [
     ("effect_plain", "No effect", "{}"),
     (
         "effect_catseye",
@@ -60,6 +60,11 @@ pub const EFFECTS: [(&str, &str, &str); 6] = [
         "effect_axial_aberration",
         "Axial aberration",
         r#"{"axial_aberration": {"enable": true}}"#,
+    ),
+    (
+        "effect_spherical_aberration",
+        "Spherical aberration",
+        r#"{"spherical_aberration": {"enable": true}}"#,
     ),
     (
         "effect_eclipsed_bokeh",
@@ -249,7 +254,11 @@ mod tests {
         };
         assert_eq!(settings(0)["non_uniform"], json!({}));
         assert_eq!(settings(1)["non_uniform"]["catseye"]["enable"], true);
-        assert_eq!(settings(5)["non_uniform"]["eclipsed_bokeh"], true);
+        assert_eq!(
+            settings(5)["non_uniform"]["spherical_aberration"]["enable"],
+            true
+        );
+        assert_eq!(settings(6)["non_uniform"]["eclipsed_bokeh"], true);
         assert!(
             workloads
                 .iter()

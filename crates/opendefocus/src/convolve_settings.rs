@@ -54,7 +54,7 @@ bitflags! {
 
     #[derive(Debug, Clone, Copy, Zeroable, Pod, PartialEq)]
     #[repr(C)]
-    /// Switches for the non-uniform effects (catseye, astigmatism and barndoors), stored in one word.
+    /// Switches for the non-uniform effects (catseye, astigmatism, barndoors and spherical aberration), stored in one word.
     pub struct NonUniformFlags: u32 {
         /// Use Catseye non uniform calculations
         const CATSEYE_ENABLED                               = 0b00000001;
@@ -74,6 +74,8 @@ bitflags! {
         const BARNDOORS_INVERSE_FOREGROUND                  = 0b10000000;
         /// Astigmatism with a negative amount, which squeezes along the perpendicular axis
         const ASTIGMATISM_TURNED                            = 0b100000000;
+        /// Enable the spherical aberration profile of the discs
+        const SPHERICAL_ENABLED                             = 0b10_00000000;
     }
 
 }
@@ -158,19 +160,16 @@ pub struct ConvolveSettings {
     pub filter_aspect_ratio: f32,
     /// Normalization factor for pixel aspect
     pub pixel_aspect_normalizer: f32,
-    /// Render scale factor
-    pub render_scale: u32,
+    /// Pixels of the full-size frame that one pixel of this render covers: one, or two for the half-size render.
+    /// Spherical aberration fades in with the radius in full-size pixels.
+    pub full_size_scale: f32,
     /// Amount of axial aberration applied to the colour channels
     pub axial_aberration_amount: f32,
     /// Colour pairing: 1 is red-blue, 2 is blue-yellow and 3 is green-purple. Other values are read as red-blue.
     pub axial_aberration_type: i32,
 
-    #[allow(
-        clippy::pub_underscore_fields,
-        reason = "explicit GPU uniform padding that must stay public to keep the layout"
-    )]
-    /// Explicit padding that aligns the axial scales to 16 bytes, as the WGSL uniform lays them out.
-    pub _padding: u32,
+    /// Amount of spherical aberration, from -1 to 1; it also aligns the axial scales to 16 bytes.
+    pub spherical_amount: f32,
     /// Radius of each channel (red, green, blue, alpha) of a near disc of CoC one under axial aberration, from
     /// `with_axial_scales`.
     pub axial_near_scale: Vec4,
