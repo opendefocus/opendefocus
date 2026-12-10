@@ -36,14 +36,6 @@ pub(super) fn native_lens(
     native
 }
 
-/// Returns true when every source pixel is opaque, which enables the opaque coverage restore.
-pub(super) fn source_is_opaque(source: &ndarray::Array3<f32>) -> bool {
-    source
-        .index_axis(ndarray::Axis(2), 3)
-        .iter()
-        .all(|alpha| *alpha >= 1.0 - 1.0e-6)
-}
-
 impl WgpuRunner {
     /// Uploads `data`, tightly packed RGBA32F rows, as a `width` by `height` texture.
     pub(super) fn upload_source_texture(

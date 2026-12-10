@@ -26,7 +26,7 @@ use aperture::aperture_is_grouped;
 use dispatch::GatherBindings;
 pub(super) use dispatch::GatherPipelines;
 use ndarray::Array3;
-use resources::{native_lens, source_is_opaque};
+use resources::native_lens;
 use validation::{capped_pixels_dominate, reaches_edge_groups};
 
 /// Channels of every gathered pixel: premultiplied RGBA, then the front-layer transmittance of the sampled gather (the
@@ -328,7 +328,7 @@ impl WgpuRunner {
             bytemuck::bytes_of(&GatherParams {
                 frame: [width, height, geometry.tiles_x, geometry.tiles_y],
                 tile_origin: [geometry.tile_origin.x, geometry.tile_origin.y],
-                source_opaque: u32::from(source_is_opaque(source)),
+                source_opaque: u32::from(super::source_is_opaque(source)),
                 _tile_padding: 0,
                 samples: sample_budget.kernel_params(),
                 radius: [max_radius_px, max_mip, disc_shift.x, disc_shift.y],

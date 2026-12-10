@@ -1,6 +1,7 @@
 //! Tests for streamed opacity and the output compaction pass.
 use super::*;
 use crate::datamodel::IVector4;
+use ndarray::Array3;
 use wgpu::util::DeviceExt;
 
 #[test]
