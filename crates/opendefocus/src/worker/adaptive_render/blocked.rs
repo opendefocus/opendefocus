@@ -12,6 +12,7 @@ use crate::{
     runners::GATHER_OUTPUT_CHANNELS,
 };
 use ndarray::{Array3, ArrayViewMut3, s};
+use std::borrow::Cow;
 
 /// Returns the `(start, end)` spans along one axis that cover `start..end` in steps of `size`.
 /// Spans are aligned to multiples of `size`, so the first span may begin before `start`.
@@ -85,10 +86,18 @@ pub(super) async fn render_block(
 ) -> Result<Array3<f32>> {
     let plan = context.plan;
     let (rows, columns) = window(block, origin(&plan.frame.full));
-    let block_rgba = source
-        .rgba
-        .slice(s![rows.clone(), columns.clone(), ..])
-        .to_owned();
+    // A block that covers the whole source, as the exact regions of a frame often do, reads it in place: a copy of a
+    // full frame took 2 ms before its preparation could start.
+    let block_rgba = if (rows.len(), columns.len()) == (source.rgba.dim().0, source.rgba.dim().1) {
+        Cow::Borrowed(&source.rgba)
+    } else {
+        Cow::Owned(
+            source
+                .rgba
+                .slice(s![rows.clone(), columns.clone(), ..])
+                .to_owned(),
+        )
+    };
     let block_coc = bound_coc(
         source.coc.slice(s![rows, columns]).to_owned(),
         plan.max_radius,
