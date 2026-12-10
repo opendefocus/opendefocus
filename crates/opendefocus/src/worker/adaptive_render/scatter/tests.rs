@@ -101,7 +101,7 @@ fn full_size_discs_follow_each_pixel() {
 fn highlight_becomes_a_disc_with_the_same_energy() {
     let (mut rgba, coc) = frame(6.0, 40.0);
     let before = total(&rgba);
-    let highlights = extract(&mut rgba, &coc, 32.0);
+    let highlights = extract(&mut rgba, &coc, 32.0, false);
     assert_eq!(highlights.len(), 1);
     assert_eq!(
         (highlights[0].rgba[ALPHA], rgba[[20, 20, ALPHA]]),
@@ -127,7 +127,7 @@ fn highlights_are_found_across_parallel_bands() {
         }
     }
     let before = total(&rgba);
-    let highlights = extract(&mut rgba, &Array2::from_elem((200, 200), 6.0), 32.0);
+    let highlights = extract(&mut rgba, &Array2::from_elem((200, 200), 6.0), 32.0, false);
     assert!(
         highlights
             .iter()
@@ -143,7 +143,7 @@ fn highlights_are_found_across_parallel_bands() {
 fn pixel_aspect_squeezes_the_disc() {
     let (mut rgba, coc) = frame(8.0, 40.0);
     let before = total(&rgba);
-    let highlights = extract(&mut rgba, &coc, 32.0);
+    let highlights = extract(&mut rgba, &coc, 32.0, false);
     splat_into(
         &mut rgba,
         &canvas(&coc, false, pixel_aspect_scale(2.0)),
@@ -165,7 +165,7 @@ fn a_small_cluster_is_scattered_whole() {
             rgba[[y, x, channel]] = 3.0;
         }
     }
-    let highlights = extract(&mut rgba, &Array2::from_elem((40, 40), 6.0), 32.0);
+    let highlights = extract(&mut rgba, &Array2::from_elem((40, 40), 6.0), 32.0, false);
     assert_eq!(highlights.len(), 4);
     assert!(total(&rgba).abs() < 1e-4);
     assert_eq!(darkest_pair_mean(4.0, 1.0, 3.0, 2.0), 1.5);
@@ -177,16 +177,51 @@ fn a_small_cluster_is_scattered_whole() {
 fn other_pixels_are_left_alone() {
     for (radius, peak) in [(6.0, 0.5), (1.0, 40.0), (30.0, 40.0)] {
         let (mut rgba, coc) = frame(radius, peak);
-        assert!(extract(&mut rgba, &coc, 32.0).is_empty());
+        assert!(extract(&mut rgba, &coc, 32.0, false).is_empty());
         assert_eq!(rgba[[20, 20, 0]], peak);
     }
+}
+
+#[test]
+/// A plain disc across the frame edge is drawn, brightened beside the edge by the share of each pixel's disc that
+/// lies outside the frame, as Accurate's normalised gather brightens it there.
+fn a_plain_disc_across_the_frame_edge_is_renormalised() {
+    const RADIUS: f32 = 12.0;
+    let mut rgba = open_render();
+    for channel in 0..4 {
+        rgba[[20, 30, channel]] = 40.0;
+    }
+    let coc = Array2::from_elem((40, 40), RADIUS);
+    assert!(extract(&mut rgba.clone(), &coc, 32.0, false).is_empty());
+    let highlights = extract(&mut rgba, &coc, 32.0, true);
+    assert_eq!(highlights.len(), 1);
+    let mut render = open_render();
+    splat_into(&mut render, &canvas(&coc, false, ROUND), &highlights);
+    let reach = RADIUS as i64;
+    let share = |(y, x): (i64, i64)| {
+        let disc: Vec<(i64, i64)> = (-reach..=reach)
+            .flat_map(|dy| (-reach..=reach).map(move |dx| (dy, dx)))
+            .filter(|&(dy, dx)| ((dy * dy + dx * dx) as f32).sqrt() <= RADIUS)
+            .collect();
+        let inside = disc
+            .iter()
+            .filter(|&&(dy, dx)| (0..40).contains(&(y + dy)) && (0..40).contains(&(x + dx)))
+            .count();
+        inside as f32 / disc.len() as f32
+    };
+    let ratio = render[[20, 39, 0]] / render[[20, 30, 0]];
+    let expected = share((20, 30)) / share((20, 39));
+    assert!(
+        (ratio / expected - 1.0).abs() < 0.03,
+        "{ratio} against {expected}"
+    );
 }
 
 #[test]
 /// A foreground highlight is seen whole over a nearer, more blurred foreground surface, as in the front gather.
 fn a_foreground_highlight_is_never_hidden() {
     let (mut rgba, mut coc) = frame(6.0, 40.0);
-    let highlights = extract(&mut rgba, &coc, 32.0);
+    let highlights = extract(&mut rgba, &coc, 32.0, false);
     let mut open = open_render();
     splat_into(&mut open, &canvas(&coc, false, ROUND), &highlights);
     for y in 22..40 {
@@ -204,7 +239,7 @@ fn a_foreground_highlight_is_never_hidden() {
 /// not behind a far surface that is about as blurred as itself.
 fn a_less_blurred_far_surface_hides_a_background_highlight() {
     let (mut rgba, mut coc) = frame(-12.0, 40.0);
-    let highlights = extract(&mut rgba, &coc, 32.0);
+    let highlights = extract(&mut rgba, &coc, 32.0, false);
     let mut open = open_render();
     splat_into(&mut open, &canvas(&coc, false, ROUND), &highlights);
     for (surface, hidden) in [(-2.0, true), (-10.0, false)] {
@@ -230,7 +265,7 @@ fn a_less_blurred_far_surface_hides_a_background_highlight() {
 /// A sharp or foreground surface hides a background highlight, while another blurred background surface does not.
 fn only_sharp_or_foreground_surfaces_hide_a_highlight() {
     let (mut rgba, mut coc) = frame(-6.0, 40.0);
-    let highlights = extract(&mut rgba, &coc, 32.0);
+    let highlights = extract(&mut rgba, &coc, 32.0, false);
     let sum = |render: &Array3<f32>, columns: std::ops::Range<usize>| -> f32 {
         columns.map(|x| render[[20, x, 0]]).sum()
     };
@@ -258,7 +293,7 @@ fn only_sharp_or_foreground_surfaces_hide_a_highlight() {
 /// Two stripes of a frame, each splatted from its own origin, draw exactly the disc that the whole frame draws.
 fn stripes_draw_the_same_disc_as_the_frame() {
     let (mut rgba, coc) = frame(-6.0, 40.0);
-    let highlights = extract(&mut rgba, &coc, 32.0);
+    let highlights = extract(&mut rgba, &coc, 32.0, false);
     assert!(!highlights.is_empty());
     let mut whole = open_render();
     splat_into(&mut whole, &canvas(&coc, false, ROUND), &highlights);
@@ -285,7 +320,7 @@ fn stripes_draw_the_same_disc_as_the_frame() {
 /// A background highlight behind a blurred foreground is dimmed by the front transmittance, not cut along its silhouette.
 fn a_blurred_foreground_dims_a_background_highlight() {
     let (mut rgba, mut coc) = frame(-6.0, 40.0);
-    let highlights = extract(&mut rgba, &coc, 32.0);
+    let highlights = extract(&mut rgba, &coc, 32.0, false);
     let mut open = open_render();
     splat_into(&mut open, &canvas(&coc, false, ROUND), &highlights);
     let mut render = open_render();
