@@ -269,15 +269,20 @@ impl Lens {
                 [-dy, -dx]
             };
         }
-        let scale = coc * 0.4 * lens.astigmatism_amount;
+        // A negative amount warps as the positive one conjugated by a quarter turn, as the shader's
+        // `astigmatism_turned`: the rotation becomes `zwxy` and the screen powers swap axes.
+        let (rotation, axes) = if lens.astigmatism_amount < 0.0 {
+            ([rotation[2], rotation[3], rotation[0], rotation[1]], screen)
+        } else {
+            (rotation, [screen[1], screen[0]])
+        };
+        let scale = coc * 0.4 * lens.astigmatism_amount.abs();
         let gamma = 1.0 / lens.astigmatism_gamma;
         [
-            (kernel[0] * rotation[1] + kernel[1] * rotation[0])
-                * scale
-                * screen[1].abs().powf(gamma),
+            (kernel[0] * rotation[1] + kernel[1] * rotation[0]) * scale * axes[0].abs().powf(gamma),
             (-kernel[0] * rotation[2] + kernel[1] * rotation[3])
                 * scale
-                * screen[0].abs().powf(gamma),
+                * axes[1].abs().powf(gamma),
         ]
     }
 
@@ -414,5 +419,56 @@ mod tests {
             red.min(green).min(blue) < 0.95 * alpha,
             "{red} {green} {blue} {alpha}"
         );
+    }
+
+    /// Returns the alpha widths (along the row, along the column) of the disc of a source at `source` (row, column).
+    fn widths(lens: &Lens, source: [f32; 2]) -> [f32; 2] {
+        let reach = (COC.abs() * lens.reach_scale(source)).ceil() as i32 + 2;
+        [[0.0, 1.0], [1.0, 0.0]].map(|[row, column]| {
+            (-reach..=reach)
+                .map(|step| {
+                    let pixel = [
+                        source[0] + row * step as f32,
+                        source[1] + column * step as f32,
+                    ];
+                    lens.weights(pixel, source, COC)[3]
+                })
+                .sum()
+        })
+    }
+
+    #[test]
+    /// A negative astigmatism squeezes the disc along the other axis by as much as the positive one, and keeps its
+    /// area: it does not stretch it past the CoC.
+    fn negative_astigmatism_squeezes_the_other_axis() {
+        let astigmatic = |amount: f32| {
+            lens(move |settings| {
+                settings.non_uniform.astigmatism.enable = true;
+                settings.non_uniform.astigmatism.amount = amount;
+            })
+        };
+        let (positive, negative) = (astigmatic(1.0), astigmatic(-1.0));
+        // The source on the lens centre's row has an axis-aligned ellipse, whose widths swap.
+        for (source, centre_row) in [([100.0, 30.0], true), ([30.0, 60.0], false)] {
+            let [along, across] = widths(&positive, source);
+            let [turned_along, turned_across] = widths(&negative, source);
+            let (area, turned_area) = (area(&positive, source)[3], area(&negative, source)[3]);
+            assert!(
+                (turned_area - area).abs() < 0.03 * area,
+                "{turned_area} {area}"
+            );
+            assert!(turned_along.max(turned_across) <= 2.0 * COC.abs() + 1.0);
+            if centre_row {
+                assert!(across < 0.9 * along, "{along} {across}");
+                assert!(
+                    (turned_along - across).abs() < 1.0,
+                    "{turned_along} {across}"
+                );
+                assert!(
+                    (turned_across - along).abs() < 1.0,
+                    "{turned_across} {along}"
+                );
+            }
+        }
     }
 }

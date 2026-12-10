@@ -503,28 +503,29 @@ async fn hardware_singular_lens_settings_and_exact_center_keep_constant_frame() 
     }
 }
 
-/// A negative amount reverses an effect. Catseye and astigmatism offset the aperture by the amount times a term
-/// that is odd in the kernel, so the point spread's shift from the plain disc turns around with the sign. Barndoors
-/// and axial aberration are checked to render finite and to differ from the positive amount.
+/// A negative amount reverses an effect. Catseye offsets the aperture by the amount times a term that is odd in the
+/// kernel, so the point spread's shift from the plain disc turns around with the sign. Astigmatism squeezes along the
+/// other axis: on the lens centre's row its point spread swaps its horizontal and vertical spread and keeps its
+/// energy (negating the warp stretched it past the CoC). Barndoors and axial aberration are checked to render finite
+/// and to differ from the positive amount.
 #[tokio::test]
 #[ignore = "requires an available hardware GPU"]
 async fn hardware_negative_amounts_reverse_lens_effects() {
     let runner = runner().await;
     let (w, h) = (96usize, 80usize);
-    let (px, py) = (70usize, 20usize);
-    let source = Array3::from_shape_fn((h, w, 4), |(y, x, c)| {
-        if (x, y) == (px, py) || c == 3 {
-            1.0
-        } else {
-            0.0
-        }
-    });
     let features = vec![feature(-12.0, 12.0, 2.0); w.div_ceil(16) * h.div_ceil(16)];
-    let prepared = uniform_layers((w, h), |x, y| {
-        let lit = if (x, y) == (px, py) { 1.0 } else { 0.0 };
-        far_pixel([lit, lit, lit, 1.0], -12.0)
-    });
-    let render = |effect: usize, amount: f32| {
+    let render = |effect: usize, amount: f32, (px, py): (usize, usize)| {
+        let source = Array3::from_shape_fn((h, w, 4), |(y, x, c)| {
+            if (x, y) == (px, py) || c == 3 {
+                1.0
+            } else {
+                0.0
+            }
+        });
+        let prepared = uniform_layers((w, h), |x, y| {
+            let lit = if (x, y) == (px, py) { 1.0 } else { 0.0 };
+            far_pixel([lit, lit, lit, 1.0], -12.0)
+        });
         let mut settings = effect_settings(effect, (w, h), (48.0, 40.0));
         let lens = &mut settings.non_uniform;
         match effect {
@@ -536,12 +537,12 @@ async fn hardware_negative_amounts_reverse_lens_effects() {
         }
         crate::validate_adaptive_settings(&settings).unwrap();
         let lens = lens_for(&settings, (w, h), None);
-        let (source, prepared, features, runner) = (&source, &prepared, &features, &runner);
+        let (features, runner) = (&features, &runner);
         async move {
             let output = runner
                 .gather_adaptive_frame_with_lens(
-                    source,
-                    prepared,
+                    &source,
+                    &prepared,
                     features,
                     12.0,
                     high(),
@@ -553,21 +554,36 @@ async fn hardware_negative_amounts_reverse_lens_effects() {
             output
         }
     };
-    let plain = moments(&render(6, 0.0).await, 0);
-    for effect in [0usize, 2] {
-        let shift = |m: (f64, f64, f64, f64, f64)| (m.1 - plain.1, m.2 - plain.2);
-        let positive = shift(moments(&render(effect, 0.7).await, 0));
-        let negative = shift(moments(&render(effect, -0.7).await, 0));
-        let length = |v: (f64, f64)| v.0.hypot(v.1);
-        let cosine = (positive.0 * negative.0 + positive.1 * negative.1)
-            / (length(positive) * length(negative));
-        assert!(
-            length(negative) > 0.3 && cosine < -0.9,
-            "effect {effect}: shift {positive:?} at +0.7, {negative:?} at -0.7"
-        );
-    }
+    let corner = (70usize, 20usize);
+    let plain = moments(&render(6, 0.0, corner).await, 0);
+    let shift = |m: (f64, f64, f64, f64, f64)| (m.1 - plain.1, m.2 - plain.2);
+    let positive = shift(moments(&render(0, 0.7, corner).await, 0));
+    let negative = shift(moments(&render(0, -0.7, corner).await, 0));
+    let length = |v: (f64, f64)| v.0.hypot(v.1);
+    let cosine =
+        (positive.0 * negative.0 + positive.1 * negative.1) / (length(positive) * length(negative));
+    assert!(
+        length(negative) > 0.3 && cosine < -0.9,
+        "catseye: shift {positive:?} at +0.7, {negative:?} at -0.7"
+    );
+    let row = (72usize, 40usize);
+    let (_, _, _, along, across) = moments(&render(2, 0.7, row).await, 0);
+    let (energy, _, _, turned_along, turned_across) = moments(&render(2, -0.7, row).await, 0);
+    let (plain_energy, ..) = moments(&render(6, 0.0, row).await, 0);
+    assert!(across < 0.8 * along, "astigmatism spread {along} {across}");
+    assert!(
+        (turned_along / across - 1.0).abs() < 0.1 && (turned_across / along - 1.0).abs() < 0.1,
+        "astigmatism spread {along} {across} at +0.7, {turned_along} {turned_across} at -0.7"
+    );
+    assert!(
+        (energy / plain_energy - 1.0).abs() < 0.02,
+        "astigmatism energy {energy} {plain_energy}"
+    );
     for effect in [1usize, 3] {
-        let (positive, negative) = (render(effect, 0.7).await, render(effect, -0.7).await);
+        let (positive, negative) = (
+            render(effect, 0.7, corner).await,
+            render(effect, -0.7, corner).await,
+        );
         assert!(max_abs_diff(&positive, &negative) > 1e-3, "effect {effect}");
     }
 }

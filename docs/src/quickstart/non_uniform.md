@@ -8,7 +8,7 @@ For a detailed technical explanations about these effects, like how they occur p
 
 Each effect has its own group with an **Enable** checkbox. Its other parameters are greyed out until the checkbox is on.
 
-A negative **Amount** reverses an effect: catseye cuts from the other side, astigmatism stretches the other way, the barndoors invert as with **Inverse**, and axial aberration swaps its colours.
+A negative **Amount** reverses an effect: catseye cuts from the other side, astigmatism squeezes the bokeh along the other axis, the barndoors invert as with **Inverse**, and axial aberration swaps its colours.
 
 The **Inverse Foreground** parameter, at the top of the Non-Uniform tab, is on by default. See [Inverse non uniform in foreground](#inverse-non-uniform-in-foreground).
 
