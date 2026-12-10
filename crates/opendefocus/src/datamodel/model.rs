@@ -512,8 +512,8 @@ pub mod render {
                 result_mode: ResultMode::Result as i32,
                 resolution: super::UVector2::default(),
                 center: super::Vector2::default(),
-                quality: Quality::Fast as i32,
-                farm_quality: Quality::Accurate as i32,
+                quality: Quality::Unified as i32,
+                farm_quality: Quality::Unified as i32,
                 gui: true,
                 inverse_y: false,
                 use_gpu_if_available: true,
@@ -539,7 +539,7 @@ pub mod render {
         /// Returns the value of `quality`, or the default if it is set to an invalid enum value.
         #[must_use]
         pub fn quality(&self) -> Quality {
-            TryFrom::try_from(self.quality).unwrap_or(Quality::Fast)
+            TryFrom::try_from(self.quality).unwrap_or(Quality::Unified)
         }
 
         /// Sets `quality` to the provided enum value.
@@ -550,7 +550,7 @@ pub mod render {
         /// Returns the value of `farm_quality`, or the default if it is set to an invalid enum value.
         #[must_use]
         pub fn farm_quality(&self) -> Quality {
-            TryFrom::try_from(self.farm_quality).unwrap_or(Quality::Accurate)
+            TryFrom::try_from(self.farm_quality).unwrap_or(Quality::Unified)
         }
 
         /// Sets `farm_quality` to the provided enum value.
@@ -589,10 +589,11 @@ pub mod render {
     #[repr(i32)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub enum Quality {
-        /// Sampled gathers: fastest, approximate
+        /// Half-size sampled render with occlusion edges and focus transitions rendered exactly. Formerly `Fast`.
         #[default]
-        Fast = 0,
-        /// Exact source-pixel integration: slowest, highest precision
+        #[cfg_attr(feature = "serde", serde(alias = "Fast"))]
+        Unified = 0,
+        /// Exact source-pixel integration everywhere: slowest, the reference the unified render follows
         Accurate = 1,
     }
 
@@ -610,7 +611,7 @@ pub mod render {
         #[must_use]
         pub fn as_str_name(&self) -> &'static str {
             match self {
-                Self::Fast => "FAST",
+                Self::Unified => "UNIFIED",
                 Self::Accurate => "ACCURATE",
             }
         }
@@ -619,7 +620,7 @@ pub mod render {
         #[must_use]
         pub fn from_str_name(value: &str) -> Option<Self> {
             match value {
-                "FAST" => Some(Self::Fast),
+                "UNIFIED" | "FAST" => Some(Self::Unified),
                 "ACCURATE" => Some(Self::Accurate),
                 _ => None,
             }
@@ -637,7 +638,7 @@ pub mod render {
 
         fn try_from(value: i32) -> Result<Self, UnknownEnumValue> {
             match value {
-                0 => Ok(Self::Fast),
+                0 => Ok(Self::Unified),
                 1 => Ok(Self::Accurate),
                 _ => Err(UnknownEnumValue(value)),
             }

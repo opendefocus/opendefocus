@@ -12,12 +12,24 @@ const HALF_PIXEL: f32 = 0.5;
 impl PreparedLayers {
     /// Resolve focus bands narrower than one pixel after either CPU or GPU
     /// gathering. Focused surfaces with a focused neighbor remain sharp.
+    #[cfg(test)]
     pub(crate) fn resolve_subpixel_focus(&self, output: &mut Array3<f32>) {
+        self.resolve_written_subpixel_focus(output, |_, _| true);
+    }
+
+    /// [`Self::resolve_subpixel_focus`] of an output whose pixel `(x, y)` holds a gathered value only where
+    /// `written(x, y)`: a crossing that would read an unwritten pixel stays as it is.
+    pub(crate) fn resolve_written_subpixel_focus(
+        &self,
+        output: &mut Array3<f32>,
+        written: impl Fn(usize, usize) -> bool,
+    ) {
         resolve_subpixel_focus_with(
             self.width,
             self.height,
             [0, 0],
             |x, y| self.pixels[y * self.width + x],
+            written,
             output,
         );
     }
@@ -58,14 +70,16 @@ impl PreparedLayers {
 /// Resolve narrow focus bands using a global prepared-pixel accessor while
 /// writing only the supplied frame-space output region. Streamed callers can
 /// read neighboring prepared cores without materializing a full-frame copy.
-pub(crate) fn resolve_subpixel_focus_with<F>(
+pub(crate) fn resolve_subpixel_focus_with<F, W>(
     frame_width: usize,
     frame_height: usize,
     output_origin: [usize; 2],
     pixel_at: F,
+    written: W,
     output: &mut Array3<f32>,
 ) where
     F: Fn(usize, usize) -> AdaptiveLayerPixel,
+    W: Fn(usize, usize) -> bool,
 {
     let output_height = output.dim().0;
     let output_width = output.dim().1;
@@ -91,7 +105,8 @@ pub(crate) fn resolve_subpixel_focus_with<F>(
         for local_x in 0..output_width {
             let x = output_origin[0] + local_x;
             let pixel = pixel_at(x, y);
-            if pixel.near_valid < 0.999 || pixel.near_coc.abs() > 0.25 {
+            if pixel.near_valid < 0.999 || pixel.near_coc.abs() > 0.25 || !written(local_x, local_y)
+            {
                 continue;
             }
             let mut crossing = None;
@@ -107,6 +122,8 @@ pub(crate) fn resolve_subpixel_focus_with<F>(
                     || local_y < 4 * dy
                     || local_x + 4 * dx >= output_width
                     || local_y + 4 * dy >= output_height
+                    || !written(local_x - 4 * dx, local_y - 4 * dy)
+                    || !written(local_x + 4 * dx, local_y + 4 * dy)
                 {
                     continue;
                 }

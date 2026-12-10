@@ -9,6 +9,6 @@ The most important parameters are:
 * **Size**: the size of the defocus in pixels (default 5).
 * **Max Size**: in Depth mode, the maximum defocus value (default 10). ([<i class="fa-solid fa-bullseye"></i> Defocus size](../detailed/defocus_size.md))
 * **Focal Plane**: the depth value that stays in focus (default 0). ([<i class="fa-solid fa-arrows-to-eye"></i> Focal plane](../detailed/focal_plane_setup.md))
-* **Quality**: `Fast` or `Accurate` (default). ([<i class="fa-solid fa-star"></i> Quality](./quality.md))
+* **Quality**: `Unified` (default) or `Accurate`. ([<i class="fa-solid fa-star"></i> Quality](./quality.md))
 
 The Defocus tab also has **Protect** (the width of the in-focus band around the focal plane), **Size Multiplier** and **Gamma**.

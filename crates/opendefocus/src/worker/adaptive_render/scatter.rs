@@ -12,6 +12,8 @@ use eclipse::{Eclipse, FRONT_COC};
 pub(super) use lens::Lens;
 use ndarray::{Array2, Array3, ArrayView2, ArrayViewMut3, Axis};
 
+/// Index of the alpha channel.
+const ALPHA: usize = 3;
 /// Rows per band of [`splat`].
 const SPLAT_BAND_ROWS: usize = 8;
 /// Smallest disc radius in half-size pixels that is scattered; smaller discs are gathered well.
@@ -189,7 +191,16 @@ fn highlight_at(
         x,
         radius,
         coc: coc[[y, x]],
-        rgba: std::array::from_fn(|channel| rgba[[y, x, channel]] * share),
+        // Only the colour is scattered. A disc that took the alpha too drew it sharply, while the alpha the normalised
+        // gather lost spread over its soft half-size kernel, so alpha around a highlight in an opaque area ranged from
+        // 0.96 to 1.08. The highlight's opacity belongs to its surface and stays in the gather.
+        rgba: std::array::from_fn(|channel| {
+            if channel == ALPHA {
+                0.0
+            } else {
+                rgba[[y, x, channel]] * share
+            }
+        }),
     })
 }
 
@@ -543,11 +554,12 @@ mod tests {
         (rgba, Array2::from_elem((40, 40), coc_radius))
     }
 
-    /// Sums the RGBA values of the array, without its transmittance.
+    /// Sums the colour values of the array: highlights move colour only, alpha stays with the gather, and the
+    /// transmittance is no energy.
     fn total(array: &Array3<f32>) -> f32 {
         array
             .indexed_iter()
-            .filter(|((_, _, channel), _)| *channel < 4)
+            .filter(|((_, _, channel), _)| *channel < ALPHA)
             .map(|(_, value)| value)
             .sum()
     }
@@ -583,6 +595,10 @@ mod tests {
         let before = total(&rgba);
         let highlights = extract(&mut rgba, &coc, 32.0);
         assert_eq!(highlights.len(), 1);
+        assert_eq!(
+            (highlights[0].rgba[ALPHA], rgba[[20, 20, ALPHA]]),
+            (0.0, 40.0)
+        );
         assert!(total(&rgba).abs() < 1e-3);
         splat_into(&mut rgba, &canvas(&coc, false, ROUND), &highlights);
         assert!((total(&rgba) - before).abs() < 1e-2);

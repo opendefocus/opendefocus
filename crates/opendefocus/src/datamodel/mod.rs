@@ -287,7 +287,7 @@ fn non_uniform_to_flags(settings: &non_uniform::Settings) -> NonUniformFlags {
 pub fn get_samples(settings: &render::Settings, size: i32) -> u32 {
     let quality = settings.get_quality();
     match quality {
-        render::Quality::Fast => (size as f32 * 0.1).clamp(8.0, 20.0) as u32,
+        render::Quality::Unified => (size as f32 * 0.1).clamp(8.0, 20.0) as u32,
         render::Quality::Accurate => (size as f32 * 0.5).clamp(30.0, 100.0) as u32,
     }
 }
@@ -543,7 +543,7 @@ mod tests {
     fn sample_counts_follow_quality_and_clamp() {
         let mut settings = render::Settings {
             gui: true,
-            quality: render::Quality::Fast as i32,
+            quality: render::Quality::Unified as i32,
             ..Default::default()
         };
         assert_eq!(get_samples(&settings, 10), 8);
@@ -561,7 +561,7 @@ mod tests {
     fn samples_use_farm_quality_when_not_in_gui() {
         let settings = render::Settings {
             gui: false,
-            quality: render::Quality::Fast as i32,
+            quality: render::Quality::Unified as i32,
             farm_quality: render::Quality::Accurate as i32,
             ..Default::default()
         };

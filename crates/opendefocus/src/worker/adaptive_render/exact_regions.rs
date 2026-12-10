@@ -17,8 +17,11 @@ use super::{
     region::{grow_clamped, intersection, origin},
 };
 use crate::datamodel::{IVector4, Settings, render::Quality};
-use crate::{error::Result, runners::WgpuRunner};
-use ndarray::{Array2, Array3, ArrayViewMut3, s};
+use crate::{
+    error::Result,
+    runners::{WgpuRunner, adaptive::SPARSE_TILE},
+};
+use ndarray::{Array2, Array3, ArrayView3, ArrayViewMut3, s};
 
 /// Tile edge in pixels, as a count.
 const TILE: usize = ADAPTIVE_TILE_SIZE as usize;
@@ -214,11 +217,20 @@ fn gathered_cells(
     cells
 }
 
-/// Returns the quadrants of every classifier tile of `block` that lie outside `cells`, as the gather expects them: one
-/// value per tile, row-major, bit `2 * row + column` for each skipped quadrant. `cells` covers the tile grid over
-/// `full`.
+/// The cells of a frame that the exact gather writes, and how densely.
+pub(super) struct GatherCells {
+    /// [`CELL`]-pixel cells of the tile grid over the frame that the gather writes.
+    written: Array2<bool>,
+    /// Hard tiles of the tile grid over the frame. The gather writes every pixel of them, and only the pixels at
+    /// even coordinates of the other written cells, where the exact render fades out and [`blend`] interpolates.
+    hard: Array2<bool>,
+}
+
+/// Returns the quadrants of every classifier tile of `block` that lie outside the written cells, as the gather expects
+/// them: one value per tile, row-major, bit `2 * row + column` for each skipped quadrant, and [`SPARSE_TILE`] for a
+/// written tile that is not hard. `cells` covers the tile grid over `full`.
 pub(super) fn skipped_quadrants(
-    cells: &Array2<bool>,
+    cells: &GatherCells,
     full: &IVector4,
     block: &IVector4,
 ) -> Vec<u32> {
@@ -230,19 +242,33 @@ pub(super) fn skipped_quadrants(
     let cell_of = |global: i32, start: i32, count: usize| {
         (((global - start).max(0) as usize) / CELL).min(count - 1)
     };
-    let (cells_y, cells_x) = cells.dim();
+    let (cells_y, cells_x) = cells.written.dim();
     (0..tiles_y * tiles_x)
         .map(|index| {
-            (0..4).fold(0, |skipped, quadrant| {
-                let x = left + (index % tiles_x) * tile + (quadrant % 2) * CELL as i32;
-                let y = top + (index / tiles_x) * tile + (quadrant / 2) * CELL as i32;
-                let written = cells[(cell_of(y, origin_y, cells_y), cell_of(x, origin_x, cells_x))];
-                if written {
+            let (x, y) = (
+                left + (index % tiles_x) * tile,
+                top + (index / tiles_x) * tile,
+            );
+            let skipped = (0..4).fold(0, |skipped, quadrant| {
+                let cell = (
+                    cell_of(y + (quadrant / 2) * CELL as i32, origin_y, cells_y),
+                    cell_of(x + (quadrant % 2) * CELL as i32, origin_x, cells_x),
+                );
+                if cells.written[cell] {
                     skipped
                 } else {
                     skipped | 1 << quadrant
                 }
-            })
+            });
+            let hard = cells.hard[(
+                cell_of(y, origin_y, cells_y) / 2,
+                cell_of(x, origin_x, cells_x) / 2,
+            )];
+            if skipped == 0b1111 || hard {
+                skipped
+            } else {
+                skipped | SPARSE_TILE
+            }
         })
         .collect()
 }
@@ -251,8 +277,8 @@ pub(super) fn skipped_quadrants(
 struct Exact {
     /// Blend weight of every pixel of the full frame.
     weights: Array2<f32>,
-    /// Rendered blocks: the block, the region of it to blend, and the block's gather output.
-    parts: Vec<(IVector4, IVector4, Array3<f32>)>,
+    /// Rendered blocks.
+    parts: Vec<Part>,
 }
 
 /// Returns the bounding box of the cells marked in `cells`, the tile grid over `full`, in global coordinates,
@@ -334,8 +360,11 @@ async fn render_exact(
     let offset = grid_offset(&frame.full);
     let hard = hard_tiles(&source.coc, max_radius, offset);
     let weights = feather_weights(&hard, source.coc.dim(), offset);
-    let cells = gathered_cells(&hard, source.coc.dim(), offset);
-    let Some(bounds) = cell_bounds(&cells, &frame.full, &frame.requested) else {
+    let cells = GatherCells {
+        written: gathered_cells(&hard, source.coc.dim(), offset),
+        hard,
+    };
+    let Some(bounds) = cell_bounds(&cells.written, &frame.full, &frame.requested) else {
         return Ok(Exact {
             weights,
             parts: Vec::new(),
@@ -361,7 +390,7 @@ async fn render_exact(
         gather_cells: Some(&cells),
     };
     let mut parts = Vec::new();
-    for region in exact_regions(&plan.strategy, bounds, &cells, &frame.full) {
+    for region in exact_regions(&plan.strategy, bounds, &cells.written, &frame.full) {
         let block = grow_clamped(&region, plan.halo, &frame.full);
         parts.push((
             block,
@@ -372,27 +401,157 @@ async fn render_exact(
     Ok(Exact { weights, parts })
 }
 
-/// Blends the exact renders into `target`, which covers the requested region of `frame`.
-fn blend(target: &mut ArrayViewMut3<'_, f32>, frame: &FrameGeometry, exact: &Exact) {
+/// A rendered block: the block, the region of it to blend, and the block's gather output.
+type Part = (IVector4, IVector4, Array3<f32>);
+
+/// Blends the exact renders into the requested region of `frame` in `target`, which covers `readable` and holds the
+/// half-size render there. Outside hard tiles the gather skipped the pixels at odd coordinates (see [`GatherCells`]); those take the
+/// difference between the exact render and `target` from the gathered pixels around them, so they keep the half-size
+/// render's own detail. They are blended first, while their neighbours still hold the half-size render.
+fn blend(
+    target: &mut ArrayViewMut3<'_, f32>,
+    frame: &FrameGeometry,
+    readable: &IVector4,
+    exact: &Exact,
+) {
+    for skipped in [true, false] {
+        for part in &exact.parts {
+            blend_part(target, (frame, readable), exact, part, skipped);
+        }
+    }
+}
+
+/// Blends the weighted pixels of `part` that the gather skipped, or with `skipped` false the ones it wrote; see
+/// [`blend`].
+fn blend_part(
+    target: &mut ArrayViewMut3<'_, f32>,
+    (frame, readable): (&FrameGeometry, &IVector4),
+    exact: &Exact,
+    (block, region, output): &Part,
+    skipped: bool,
+) {
     let [full_x, full_y] = origin(&frame.full);
-    let [requested_x, requested_y] = origin(&frame.requested);
+    let [readable_x, readable_y] = origin(readable);
     let channels = frame.channels.min(4);
-    for (block, region, output) in &exact.parts {
-        for y in region.y..region.w {
-            for x in region.x..region.z {
-                let weight = exact.weights[((y - full_y) as usize, (x - full_x) as usize)];
-                if weight <= 0.0 {
+    for y in region.y..region.w {
+        for x in region.x..region.z {
+            let weight = exact.weights[((y - full_y) as usize, (x - full_x) as usize)];
+            // Only hard tiles weigh 1, and the gather skips odd pixels only outside them.
+            let odd = weight < 1.0 && (x.rem_euclid(2) == 1 || y.rem_euclid(2) == 1);
+            if weight <= 0.0 || odd != skipped {
+                continue;
+            }
+            let value = if odd {
+                let Some(value) = interpolated_exact(
+                    &target.view(),
+                    (frame, readable),
+                    exact,
+                    (block, output),
+                    (y, x),
+                ) else {
                     continue;
-                }
-                let (ty, tx) = ((y - requested_y) as usize, (x - requested_x) as usize);
+                };
+                value
+            } else {
                 let (oy, ox) = ((y - block.y) as usize, (x - block.x) as usize);
-                for channel in 0..channels {
-                    let value = &mut target[(ty, tx, channel)];
-                    *value += (output[(oy, ox, channel)] - *value) * weight;
-                }
+                std::array::from_fn(|channel| output[(oy, ox, channel)])
+            };
+            let (ty, tx) = ((y - readable_y) as usize, (x - readable_x) as usize);
+            for (channel, &exact_value) in value.iter().enumerate().take(channels) {
+                let blended = &mut target[(ty, tx, channel)];
+                *blended += (exact_value - *blended) * weight;
             }
         }
     }
+}
+
+/// Returns the exact render at pixel `(y, x)`, which the gather of `block` skipped: the pixel's value in `target`,
+/// which covers `readable`, plus the bilinear interpolation of the difference between `output` and `target` at the
+/// gathered pixels two apart around it. Returns `None` when none of those pixels was gathered.
+fn interpolated_exact(
+    target: &ArrayView3<'_, f32>,
+    (frame, readable): (&FrameGeometry, &IVector4),
+    exact: &Exact,
+    (block, output): (&IVector4, &Array3<f32>),
+    (y, x): (i32, i32),
+) -> Option<[f32; 4]> {
+    let [full_x, full_y] = origin(&frame.full);
+    let [readable_x, readable_y] = origin(readable);
+    let at = |(y, x): (i32, i32)| ((y - readable_y) as usize, (x - readable_x) as usize);
+    let (low_y, low_x) = (y - y.rem_euclid(2), x - x.rem_euclid(2));
+    let (along_y, along_x) = (y.rem_euclid(2) as f32 / 2.0, x.rem_euclid(2) as f32 / 2.0);
+    let mut sum = [0.0_f32; 4];
+    let mut total = 0.0;
+    for (sy, share_y) in [(low_y, 1.0 - along_y), (low_y + 2, along_y)] {
+        for (sx, share_x) in [(low_x, 1.0 - along_x), (low_x + 2, along_x)] {
+            let share = share_y * share_x;
+            // Weighted pixels lie in written cells, and in the gather's process region around `region`.
+            let gathered = share > 0.0
+                && contains(readable, (sy, sx))
+                && contains(block, (sy, sx))
+                && exact.weights[((sy - full_y) as usize, (sx - full_x) as usize)] > 0.0;
+            if !gathered {
+                continue;
+            }
+            let (oy, ox) = ((sy - block.y) as usize, (sx - block.x) as usize);
+            let (ty, tx) = at((sy, sx));
+            for (channel, sum) in sum
+                .iter_mut()
+                .enumerate()
+                .take(output.dim().2.min(target.dim().2))
+            {
+                *sum += (output[(oy, ox, channel)] - target[(ty, tx, channel)]) * share;
+            }
+            total += share;
+        }
+    }
+    let (ty, tx) = at((y, x));
+    (total > 0.0).then(|| {
+        std::array::from_fn(|channel| {
+            target.get((ty, tx, channel)).copied().unwrap_or(0.0) + sum[channel] / total
+        })
+    })
+}
+
+/// Returns the global pixels `(y, x)` of `outer` that lie outside `inner`, row by row.
+fn ring(inner: &IVector4, outer: &IVector4) -> Vec<(i32, i32)> {
+    let mut pixels = Vec::new();
+    for y in outer.y..outer.w {
+        if (inner.y..inner.w).contains(&y) {
+            pixels.extend((outer.x..inner.x).chain(inner.z..outer.z).map(|x| (y, x)));
+        } else {
+            pixels.extend((outer.x..outer.z).map(|x| (y, x)));
+        }
+    }
+    pixels
+}
+
+/// Returns every channel of the global pixels `pixels` of `image`, which covers `full`, in order.
+fn keep(image: &ArrayViewMut3<'_, f32>, full: &IVector4, pixels: &[(i32, i32)]) -> Vec<f32> {
+    pixels
+        .iter()
+        .flat_map(|&(y, x)| image.slice(s![y - full.y, x - full.x, ..]).to_vec())
+        .collect()
+}
+
+/// Writes the channels that [`keep`] returned for `pixels` back into `image`, which covers `full`.
+fn put_back(
+    image: &mut ArrayViewMut3<'_, f32>,
+    full: &IVector4,
+    pixels: &[(i32, i32)],
+    kept: &[f32],
+) {
+    let channels = image.dim().2;
+    for (&(y, x), values) in pixels.iter().zip(kept.chunks_exact(channels)) {
+        image
+            .slice_mut(s![y - full.y, x - full.x, ..])
+            .assign(&ndarray::ArrayView1::from(values));
+    }
+}
+
+/// Returns whether `region` holds the global pixel `(y, x)`.
+fn contains(region: &IVector4, (y, x): (i32, i32)) -> bool {
+    (region.x..region.z).contains(&x) && (region.y..region.w).contains(&y)
 }
 
 /// Runs `future` to completion on the calling thread. The runner's futures are ready once the device has been
@@ -433,6 +592,15 @@ pub(super) async fn render_fast(
 ) -> Result<()> {
     let exact_filter = filter.clone();
     let source = &source;
+    // Skipped pixels at the edge of the requested region interpolate from the half-size render one pixel beyond it,
+    // which is rendered too and put back afterwards, so that only the requested region is written.
+    let readable = grow_clamped(&frame.requested, 1, &frame.full);
+    let ring = ring(&frame.requested, &readable);
+    let kept = keep(image, &frame.full, &ring);
+    let half_frame = FrameGeometry {
+        requested: readable,
+        ..frame
+    };
     #[cfg(not(target_arch = "wasm32"))]
     let exact = std::thread::scope(|scope| {
         let exact = scope.spawn(|| {
@@ -448,7 +616,7 @@ pub(super) async fn render_fast(
         let half = block_on(render_half(
             runner,
             settings,
-            frame,
+            half_frame,
             image,
             source,
             filter,
@@ -464,7 +632,7 @@ pub(super) async fn render_fast(
         render_half(
             runner,
             settings,
-            frame,
+            half_frame,
             image,
             source,
             filter,
@@ -483,10 +651,11 @@ pub(super) async fn render_fast(
     };
     let [full_x, full_y] = origin(&frame.full);
     let mut target = image.slice_mut(s![
-        (frame.requested.y - full_y) as usize..(frame.requested.w - full_y) as usize,
-        (frame.requested.x - full_x) as usize..(frame.requested.z - full_x) as usize,
+        (readable.y - full_y) as usize..(readable.w - full_y) as usize,
+        (readable.x - full_x) as usize..(readable.z - full_x) as usize,
         ..frame.channels
     ]);
-    blend(&mut target, &frame, &exact);
+    blend(&mut target, &frame, &readable, &exact);
+    put_back(image, &frame.full, &ring, &kept);
     Ok(())
 }

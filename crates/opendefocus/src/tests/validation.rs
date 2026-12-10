@@ -89,13 +89,13 @@ fn unknown_mode_and_quality_values_report_their_reason() {
     settings.render.farm_quality = Quality::Accurate as i32;
     assert_eq!(rejection(&settings), "unknown renderer quality");
 
-    settings.render.quality = Quality::Fast as i32;
+    settings.render.quality = Quality::Unified as i32;
     settings.render.gui = false;
     settings.render.farm_quality = 99;
     assert_eq!(rejection(&settings), "unknown renderer quality");
 
     settings.render.quality = 99;
-    settings.render.farm_quality = Quality::Fast as i32;
+    settings.render.farm_quality = Quality::Unified as i32;
     assert!(validate_adaptive_settings(&settings).is_ok());
 }
 

@@ -323,7 +323,7 @@ fn ui_render_uses_one_adaptive_request_and_matches_full_frame() -> Result<()> {
         }
         assert_eq!(processor.image.as_ref().unwrap(), &source);
         for (quality, gpu_height) in [
-            (opendefocus::datamodel::render::Quality::Fast, 256),
+            (opendefocus::datamodel::render::Quality::Unified, 256),
             (opendefocus::datamodel::render::Quality::Accurate, 64),
         ] {
             settings.render.set_quality(quality);

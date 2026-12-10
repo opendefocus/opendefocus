@@ -40,7 +40,7 @@ fn adaptive_quality_and_result_modes_are_supported() {
     settings.render.gui = true;
 
     for quality in [
-        opendefocus::datamodel::render::Quality::Fast,
+        opendefocus::datamodel::render::Quality::Unified,
         opendefocus::datamodel::render::Quality::Accurate,
     ] {
         settings.render.set_quality(quality);

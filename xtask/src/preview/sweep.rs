@@ -86,6 +86,7 @@ fn workload(root: &Path, focal: f32, settings_folder: &Path, index: usize) -> Re
             "--settings".into(),
             path_text(settings_path),
             "--quality".into(),
+            // The sweep also runs the base branch's CLI, which may predate the "unified" name; "fast" is its alias.
             "fast".into(),
             "--render-mode".into(),
             "full".into(),

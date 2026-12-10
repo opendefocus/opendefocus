@@ -60,7 +60,7 @@ impl Entry {
             return None;
         }
         let quality = match *flags.get("quality")? {
-            "fast" => Quality::Fast as i32,
+            "fast" => Quality::Unified as i32,
             "accurate" => Quality::Accurate as i32,
             other => panic!("{name}: unsupported quality {other}"),
         };

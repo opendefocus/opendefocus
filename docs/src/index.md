@@ -38,7 +38,7 @@ Looking for specific features? Look at the [detailed](./detailed.md) section whi
 * Native integration for camera data to match convolution to real world camera data.
 * GPU accelerated (Vulkan/Metal)
 * Both simple 2D defocus as well as depth based (1/Z, real or direct math based)
-* Fast and Accurate quality modes: Fast for quick previews, Accurate for exact final renders.
+* A unified render that is exact where it is seen and fast elsewhere, with an exact Accurate mode as reference.
 * Lots of non uniform artifacts:
   * [Catseye](https://opendefocus.github.io/opendefocus/detailed/non_uniform/catseye.html)
   * [Barndoors](https://opendefocus.github.io/opendefocus/detailed/non_uniform/barndoors.html)
@@ -52,7 +52,7 @@ Looking for specific features? Look at the [detailed](./detailed.md) section whi
 ## <i class="fa-solid fa-gears"></i> Technical features
 * Process each pixel coordinate and channel on the image with a custom filter kernel. For a simple `RGBA` 1920x1080 image, that is at least 8.294.400 custom kernels!
 * Written in Rust (stable channel) with WGSL shaders run through WGPU; no Protobuf, C++ or CMake toolchain is needed.
-* One GPU renderer for both quality modes, distributed as an OpenFX plugin, a CLI and a viewer.
+* One GPU renderer for both qualities, distributed as an OpenFX plugin, a CLI and a viewer.
 * Easy to use and open API to hook into your own application or DCC.
 * Lots of control over the output, [take a look at all options available](https://docs.rs/opendefocus/latest/opendefocus/datamodel/index.html).
 

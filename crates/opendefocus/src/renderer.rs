@@ -215,7 +215,7 @@ impl OpenDefocusRenderer {
             return 32;
         }
         match settings.render.get_quality() {
-            datamodel::render::Quality::Fast => 256,
+            datamodel::render::Quality::Unified => 256,
             datamodel::render::Quality::Accurate => 64,
         }
     }
@@ -568,7 +568,7 @@ mod tests {
                 &prepared,
                 &features,
                 12.0,
-                AdaptiveSampleBudget::for_quality(Quality::Fast),
+                AdaptiveSampleBudget::for_quality(Quality::Unified),
             )
             .await
             .unwrap();

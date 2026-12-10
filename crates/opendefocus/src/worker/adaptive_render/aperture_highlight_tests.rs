@@ -1,4 +1,5 @@
-//! Hardware test that Fast draws a highlight behind a generated aperture as Accurate does, without a dot pattern.
+//! Hardware test that Fast draws a highlight behind a generated aperture as Accurate does, without a dot pattern and
+//! with the opaque frame's alpha.
 use ndarray::{Array2, Array3, Axis};
 
 use crate::{
@@ -32,8 +33,14 @@ const EXTENT_TOLERANCE: f32 = 0.15;
 const BOKEH_LEVEL: f32 = 0.1;
 /// Largest mean difference to Accurate inside the bokeh, relative to Accurate's mean there: a dot pattern exceeds it.
 const PATTERN_TOLERANCE: f32 = 0.1;
+/// Largest difference of the alpha of the opaque frame from 1.
+const ALPHA_TOLERANCE: f32 = 1e-6;
 
 /// Renders one bright pixel on opaque black behind a generated aperture at `quality` and returns the green channel.
+///
+/// # Panics
+///
+/// Panics if the alpha of the opaque frame moves away from 1.
 async fn render(quality: Quality) -> Array2<f32> {
     let mut settings = Settings::default();
     settings.defocus.set_defocus_mode(DefocusMode::Depth);
@@ -55,6 +62,12 @@ async fn render(quality: Quality) -> Array2<f32> {
         .render(settings, image.view_mut(), Some(depth), None)
         .await
         .unwrap();
+    for &alpha in image.index_axis(Axis(2), 3) {
+        assert!(
+            (alpha - 1.0).abs() <= ALPHA_TOLERANCE,
+            "{quality:?}: alpha {alpha}"
+        );
+    }
     image.index_axis(Axis(2), 1).to_owned()
 }
 
@@ -75,7 +88,7 @@ fn extent(image: &Array2<f32>, level: f32) -> [f32; 2] {
 /// wider and as a dot pattern.
 async fn hardware_fast_draws_aperture_highlights_like_accurate() {
     let accurate = render(Quality::Accurate).await;
-    let fast = render(Quality::Fast).await;
+    let fast = render(Quality::Unified).await;
     let energy = fast.sum() / accurate.sum();
     assert!(
         (energy - 1.0).abs() <= ENERGY_TOLERANCE,

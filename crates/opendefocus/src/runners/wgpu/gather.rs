@@ -18,7 +18,7 @@ use crate::convolve_settings::{ConvolveSettings, GlobalFlags};
 use crate::error::{Error, Result};
 use crate::renders::resize::MipmapBuffer;
 use crate::runners::adaptive::{
-    EMPTY_TOPOLOGY, NearMap, NearMapPart, PreparedLayers, SKIPPED_QUADRANTS_SHIFT,
+    EMPTY_TOPOLOGY, NearMap, NearMapPart, PreparedLayers, SKIPPED_QUADRANTS_SHIFT, SPARSE_TILE,
     adaptive_gather_tile_class, adaptive_layer_search_radii, gather_integral_topology,
 };
 pub(super) use aperture::APERTURE_VIEW;
@@ -57,7 +57,7 @@ impl WgpuRunner {
             prepared,
             features,
             max_radius_px,
-            AdaptiveSampleBudget::for_quality(crate::datamodel::render::Quality::Fast),
+            AdaptiveSampleBudget::for_quality(crate::datamodel::render::Quality::Unified),
         )
         .await
     }
@@ -141,7 +141,8 @@ impl WgpuRunner {
     /// Gathers a frame with the lens `lens` and an optional aperture mip chain, and returns all
     /// [`GATHER_OUTPUT_CHANNELS`] channels: RGBA and the sampled front-layer transmittance.
     /// `skipped_quadrants` holds one value per tile of `features`, whose low four bits mark the 8 px quadrants
-    /// (row-major) the gather leaves unwritten; `None` gathers every pixel.
+    /// (row-major) the gather leaves unwritten and whose [`SPARSE_TILE`] bit leaves the tile's pixels at odd
+    /// coordinates unwritten; `None` gathers every pixel.
     /// # Errors
     /// Returns an error when the inputs are invalid or GPU work fails.
     pub(crate) async fn gather_adaptive_frame_with_transmittance(
@@ -368,7 +369,9 @@ impl WgpuRunner {
         let mut gathered = self
             .run_gather(&pipelines, &bindings, (width, height), geometry.output_size)
             .await?;
-        prepared.resolve_subpixel_focus(&mut gathered);
+        prepared.resolve_written_subpixel_focus(&mut gathered, |x, y| {
+            gathered_pixel(&classes, &geometry, x, y)
+        });
         Ok(gathered)
     }
 }
@@ -501,6 +504,29 @@ struct GatherRequest<'a> {
     /// Quadrants per tile that the gather leaves unwritten; see
     /// [`WgpuRunner::gather_adaptive_frame_with_transmittance`].
     skipped_quadrants: Option<&'a [u32]>,
+}
+
+/// Edge in pixels of a gather tile.
+const TILE: usize = 16;
+
+/// Returns whether the gather writes pixel `(x, y)` of the frame of `geometry`, whose tiles have `classes`: the
+/// pixels of skipped quadrants and the pixels at odd coordinates of sparse tiles stay unwritten.
+fn gathered_pixel(
+    classes: &[u32],
+    geometry: &validation::GatherGeometry,
+    x: usize,
+    y: usize,
+) -> bool {
+    let (gx, gy) = (
+        x + geometry.tile_origin.x as usize,
+        y + geometry.tile_origin.y as usize,
+    );
+    let Some(&class) = classes.get(gy / TILE * geometry.tiles_x as usize + gx / TILE) else {
+        return true;
+    };
+    let mask = class >> SKIPPED_QUADRANTS_SHIFT;
+    let quadrant = gy % TILE / (TILE / 2) * 2 + gx % TILE / (TILE / 2);
+    mask & (1 << quadrant) == 0 && (mask & SPARSE_TILE == 0 || (gx % 2 == 0 && gy % 2 == 0))
 }
 
 /// Returns the gather's class of every tile of `features`, with the tile's skipped quadrants (see

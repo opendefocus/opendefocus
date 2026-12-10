@@ -23,6 +23,14 @@ def test_json_round_trip_keeps_types() -> None:
     assert restored.render.quality is Quality.ACCURATE
 
 
+def test_unified_is_the_default_and_fast_its_former_name() -> None:
+    """Both qualities default to Unified, and `Quality.FAST` still names it."""
+    render = Settings().render
+    assert render.quality is Quality.UNIFIED
+    assert render.farm_quality is Quality.UNIFIED
+    assert Quality.FAST is Quality.UNIFIED
+
+
 def test_missing_keys_keep_defaults() -> None:
     """`from_dict` keeps the defaults for keys the dict leaves out."""
     settings = Settings.from_dict({"defocus": {"circle_of_confusion": {"size": 20.0}}})

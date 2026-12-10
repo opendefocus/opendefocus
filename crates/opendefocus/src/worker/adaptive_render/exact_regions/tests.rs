@@ -87,7 +87,8 @@ fn gathered_cells_cover_every_weighted_pixel() {
 }
 
 #[test]
-/// Quadrants map to the cells of the frame, also for a block that starts off the tile grid.
+/// Quadrants map to the cells of the frame, also for a block that starts off the tile grid, and written tiles outside
+/// the hard ones are sparse.
 fn skipped_quadrants_follow_cells() {
     let full = IVector4 {
         x: 0,
@@ -98,6 +99,13 @@ fn skipped_quadrants_follow_cells() {
     let mut cells = Array2::from_elem((SIZE / CELL, SIZE / CELL), false);
     cells[(0, 1)] = true;
     cells[(3, 2)] = true;
+    cells[(0, 2)] = true;
+    let mut hard = Array2::from_elem((SIZE / TILE, SIZE / TILE), false);
+    hard[(0, 1)] = true;
+    let cells = GatherCells {
+        written: cells,
+        hard,
+    };
     let skipped = skipped_quadrants(
         &cells,
         &full,
@@ -108,9 +116,17 @@ fn skipped_quadrants_follow_cells() {
             w: 32,
         },
     );
+    let sparse = SPARSE_TILE;
     assert_eq!(
         skipped,
-        vec![0b1101, 0b1111, 0b1111, 0b1111, 0b1011, 0b1111]
+        vec![
+            0b1101 | sparse,
+            0b1110,
+            0b1111,
+            0b1111,
+            0b1011 | sparse,
+            0b1111
+        ]
     );
 }
 
@@ -148,7 +164,7 @@ fn blend_uses_weights() {
         )],
     };
     let mut image = Array3::<f32>::zeros((1, 4, 4));
-    blend(&mut image.view_mut(), &frame, &exact);
+    blend(&mut image.view_mut(), &frame, &frame.requested, &exact);
     assert_eq!(
         image
             .index_axis(ndarray::Axis(2), 0)
@@ -157,6 +173,50 @@ fn blend_uses_weights() {
             .collect::<Vec<_>>(),
         vec![0.0, 1.0, 2.0, 0.0]
     );
+}
+
+#[test]
+/// A pixel the gather skipped takes the exact render's difference from the half-size render around it: a difference
+/// that changes linearly comes back exactly, over half-size detail the exact render does not have there.
+fn blend_interpolates_skipped_pixels() {
+    let full = IVector4 {
+        x: 0,
+        y: 0,
+        z: 5,
+        w: 3,
+    };
+    let frame = FrameGeometry {
+        width: 5,
+        height: 3,
+        full,
+        requested: full,
+        channels: 4,
+    };
+    let difference = |y: usize, x: usize| 0.25 * x as f32 - 0.5 * y as f32;
+    let half = Array3::from_shape_fn((3, 5, 4), |(y, x, channel)| {
+        ((x * 7 + y * 3 + channel) % 5) as f32
+    });
+    let output = Array3::from_shape_fn((3, 5, 5), |(y, x, channel)| {
+        let gathered = x % 2 == 0 && y % 2 == 0;
+        if gathered {
+            half[(y, x, channel.min(3))] + difference(y, x)
+        } else {
+            f32::NAN
+        }
+    });
+    let exact = Exact {
+        weights: Array2::from_elem((3, 5), 0.5),
+        parts: vec![(full, full, output)],
+    };
+    let mut image = half.clone();
+    blend(&mut image.view_mut(), &frame, &frame.requested, &exact);
+    for ((y, x, channel), &value) in image.indexed_iter() {
+        let expected = half[(y, x, channel)] + 0.5 * difference(y, x);
+        assert!(
+            (value - expected).abs() < 1e-5,
+            "({y},{x},{channel}): {value} != {expected}"
+        );
+    }
 }
 
 #[test]

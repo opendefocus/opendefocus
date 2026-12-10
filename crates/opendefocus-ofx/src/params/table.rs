@@ -90,10 +90,10 @@ pub const PARAMS: &[ParamDef] = &[
     ParamDef {
         name: "quality",
         label: "Quality",
-        hint: "Fast: quick preview-grade approximation of Accurate. Accurate: exact, slower",
+        hint: "Unified: renders occlusion edges and focus transitions exactly and the rest at half size; within a fraction of a percent of Accurate. Accurate: exact everywhere, several times slower",
         kind: ParamKind::Choice {
-            options: &["Fast", "Accurate"],
-            default: Quality::Accurate as i32,
+            options: &["Unified", "Accurate"],
+            default: Quality::Unified as i32,
         },
         group: "defocus",
         // The CLI renders with farm quality (gui = false) and sets both fields when given

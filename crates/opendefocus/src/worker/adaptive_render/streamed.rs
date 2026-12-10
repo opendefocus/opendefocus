@@ -75,6 +75,7 @@ pub(super) async fn render_streamed(
         frame.height,
         [(repair.x - full.x) as usize, (repair.y - full.y) as usize],
         |x, y| prepared_pixel_at(&stream.chunks, full.x + x as i32, full.y + y as i32),
+        |_, _| true,
         &mut streamed,
     );
     copy_region(

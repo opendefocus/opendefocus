@@ -10,15 +10,15 @@ fn viewer() -> (Viewer, Receiver<Job>) {
     (Viewer::from_channels(jobs, results), input)
 }
 
-/// Checks the startup settings: 2D mode, reciprocal depth, disc bokeh and accurate quality.
+/// Checks the startup settings: 2D mode, reciprocal depth, disc bokeh and unified quality.
 #[test]
-fn evaluation_settings_start_in_depth_mode_with_disc_accurate_quality() {
+fn evaluation_settings_start_in_depth_mode_with_disc_unified_quality() {
     let settings = evaluation_settings();
     assert_eq!(settings.defocus.defocus_mode(), DefocusMode::Twod);
     assert!(!settings.defocus.use_direct_math);
     assert_eq!(settings.defocus.circle_of_confusion.math, 1);
     assert_eq!(settings.bokeh.filter_type(), FilterType::Disc);
-    assert_eq!(settings.render.quality(), Quality::Accurate);
+    assert_eq!(settings.render.quality(), Quality::Unified);
 }
 
 /// Checks that a new viewer has no image and reports the startup status line.

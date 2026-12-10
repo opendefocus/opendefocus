@@ -371,7 +371,7 @@ async fn hardware_point_source_psf_has_unit_energy_and_pixel_centre_disc_support
         previous = Some((radius, peak));
         let low = render(
             radius,
-            AdaptiveSampleBudget::for_quality(crate::datamodel::render::Quality::Fast),
+            AdaptiveSampleBudget::for_quality(crate::datamodel::render::Quality::Unified),
         )
         .await;
         let sum: f64 = low
@@ -396,7 +396,7 @@ async fn hardware_point_source_psf_has_unit_energy_and_pixel_centre_disc_support
 async fn hardware_sampled_psf_varies_smoothly_across_mip_blend_radii() {
     let runner = runner().await;
     let (n, c) = (101usize, 50usize);
-    for quality in [crate::datamodel::render::Quality::Fast] {
+    for quality in [crate::datamodel::render::Quality::Unified] {
         let budget = AdaptiveSampleBudget::for_quality(quality);
         let mut previous: Option<f64> = None;
         for k in 0..60 {
