@@ -1,16 +1,10 @@
 name: CodeQL
 
 # Static analysis of the Rust code, the Python bindings and tests, and the workflow files
-# themselves. Results appear under Security, Code scanning.
+# themselves. Results appear under Security, Code scanning. It runs on main, weekly and on demand rather
+# than on every pull request: the Rust analysis takes 12 minutes and findings surface within a merge.
 
 on:
-  pull_request:
-    paths:
-      - 'crates/**'
-      - 'xtask/**'
-      - 'test/natron/**'
-      - '.github/workflows/**'
-      - '.github/workflows/codeql.yaml'
   push:
     branches: [main]
     paths:
@@ -26,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: codeql-${{ github.event.pull_request.number || github.ref }}
+  group: codeql-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
