@@ -31,6 +31,10 @@ pub const PAGES: &[PageDef] = &[
         name: "pageNonUniform",
         label: "Non-Uniform",
     },
+    PageDef {
+        name: "pagePost",
+        label: "Post",
+    },
 ];
 
 /// A group (sub-section) that parameters are placed in.
@@ -97,6 +101,18 @@ pub const GROUPS: &[GroupDef] = &[
         label: "Barndoors",
         page: "pageNonUniform",
         parent: Some("nonUniform"),
+    },
+    GroupDef {
+        name: "diffusion",
+        label: "Diffusion",
+        page: "pagePost",
+        parent: None,
+    },
+    GroupDef {
+        name: "bloom",
+        label: "Bloom",
+        page: "pagePost",
+        parent: None,
     },
 ];
 

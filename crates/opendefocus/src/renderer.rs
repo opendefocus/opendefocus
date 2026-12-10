@@ -200,14 +200,15 @@ impl OpenDefocusRenderer {
     }
 
     /// Source context needed by preparation followed by Adaptive gathering.
-    /// Keep aperture image resolution separate from this buffer padding.
+    /// Keep aperture image resolution separate from this buffer padding. Enabled diffusion and bloom add the reach of
+    /// their halos.
     pub fn padding(&self, settings: &datamodel::Settings) -> u32 {
         if is_bokeh_filter_preview(settings)
             || settings.render.result_mode() == datamodel::render::ResultMode::FocalPlaneSetup
         {
             return 0;
         }
-        adaptive_source_padding(settings)
+        adaptive_source_padding(settings) + crate::post::extra_padding(settings)
     }
 
     /// Automatic stripe height for interactive hosts and viewers.

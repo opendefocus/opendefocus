@@ -76,6 +76,7 @@ fn exposed_defaults_match_settings_default_field_by_field() {
     assert_eq!(tc.camera_data, cc.camera_data, "camera_data");
     assert_eq!(table.bokeh, core.bokeh, "bokeh");
     assert_eq!(table.non_uniform, core.non_uniform, "non_uniform");
+    assert_eq!(table.post, core.post, "post");
     assert_eq!(table.render.quality, core.render.quality, "quality");
     assert_eq!(
         table.render.farm_quality, core.render.farm_quality,

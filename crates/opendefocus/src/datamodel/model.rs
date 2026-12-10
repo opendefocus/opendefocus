@@ -771,6 +771,9 @@ pub mod render {
     }
 }
 
+/// Diffusion and bloom settings.
+pub mod post;
+
 /// Settings object that contains all `OpenDefocus` settings.
 #[derive(Clone, Debug, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -781,6 +784,9 @@ pub struct Settings {
     pub defocus: defocus::Settings,
     /// Non-uniform defocus settings
     pub non_uniform: non_uniform::Settings,
+    /// Post effects that scatter light across the rendered frame
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub post: post::Settings,
     /// Rendering settings
     pub render: render::Settings,
 }

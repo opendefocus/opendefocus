@@ -416,6 +416,61 @@ class NonUniform:
 
 
 @dataclass
+class Diffusion:
+    """Diffusion filter or veiling glare: a share of all light scatters into a halo.
+
+    The total light stays the same and alpha does not scatter.
+
+    See https://opendefocus.github.io/opendefocus/detailed/diffusion_bloom.html.
+
+    Attributes:
+        enable: Turn the effect on.
+        amount: Share of the light that scatters into the halo, 0 to 1.
+        size: Halo radius as a share of the frame width, 0 to 1.
+    """
+
+    enable: bool = False
+    amount: float = 0.2
+    size: float = 0.02
+
+
+@dataclass
+class Bloom:
+    """Bloom: the light above a threshold scatters into a soft halo around highlights.
+
+    The total light stays the same and alpha does not scatter.
+
+    See https://opendefocus.github.io/opendefocus/detailed/diffusion_bloom.html.
+
+    Attributes:
+        enable: Turn the effect on.
+        amount: Share of the light above the threshold that scatters into the halo,
+            0 to 1.
+        size: Halo radius as a share of the frame width, 0 to 1.
+        threshold: Luminance above which light scatters, in linear scene units, 0
+            to 1000. The change is gradual over half the threshold on either side.
+    """
+
+    enable: bool = False
+    amount: float = 0.1
+    size: float = 0.05
+    threshold: float = 1.0
+
+
+@dataclass
+class Post:
+    """Effects that scatter light across the frame; diffusion runs before bloom.
+
+    Attributes:
+        diffusion: Diffusion filter.
+        bloom: Bloom.
+    """
+
+    diffusion: Diffusion = field(default_factory=Diffusion)
+    bloom: Bloom = field(default_factory=Bloom)
+
+
+@dataclass
 class UVector2:
     """Unsigned integer pair.
 
@@ -497,12 +552,14 @@ class Settings:
         bokeh: Generated bokeh shape.
         defocus: Blur size and defocus mode.
         non_uniform: Lens effects that change the bokeh across the frame.
+        post: Diffusion and bloom.
         render: How the render runs.
     """
 
     bokeh: Bokeh = field(default_factory=Bokeh)
     defocus: Defocus = field(default_factory=Defocus)
     non_uniform: NonUniform = field(default_factory=NonUniform)
+    post: Post = field(default_factory=Post)
     render: Render = field(default_factory=Render)
 
     def to_dict(self) -> dict[str, Any]:

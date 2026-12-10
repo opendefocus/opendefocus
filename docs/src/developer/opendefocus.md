@@ -40,7 +40,7 @@ source chunks; limiting context to the destination region changes the result.
 
 ## Validation
 
-`cargo xtask --compile --gpu` checks all five WGSL sources with Naga on stable
+`cargo xtask --compile --gpu` checks all seven WGSL sources with Naga on stable
 Rust. Shader syntax and ordinary unit tests do not establish hardware rendering
 quality. Renderer changes also need explicit ignored GPU tests, independent
 image/motion checks, and matched release benchmarks.

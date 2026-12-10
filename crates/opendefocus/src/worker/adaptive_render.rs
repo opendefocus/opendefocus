@@ -28,6 +28,14 @@ mod half;
 mod inputs;
 /// Request validation and the choice between blocks and the astigmatic stream.
 mod plan;
+/// Diffusion and bloom after the gather.
+mod post;
+#[cfg(test)]
+/// Hardware tests of the halo kernel.
+mod post_kernel_tests;
+#[cfg(test)]
+/// Hardware tests of diffusion and bloom.
+mod post_tests;
 /// Rectangle maths and window copies.
 mod region;
 #[cfg(test)]
@@ -114,9 +122,48 @@ pub(crate) async fn render(
 }
 
 /// Renders with an explicit per-block pixel limit. [`render`] passes the device limit, so smaller limits split the frame into more blocks.
+/// When diffusion or bloom is enabled, the light is scattered after the gather; otherwise the render is unchanged.
 /// # Errors
 /// Returns an error when the render inputs are invalid or GPU work fails.
 async fn render_with_block_limit(
+    runner: &WgpuRunner,
+    render_specs: &RenderSpecs,
+    settings: &Settings,
+    image: ArrayViewMut3<'_, f32>,
+    depth: Option<Array2<f32>>,
+    filter: Option<Array3<f32>>,
+    max_block_pixels: usize,
+) -> Result<()> {
+    let passes = crate::post::scatter_passes(settings);
+    if passes.is_empty() {
+        return render_region(
+            runner,
+            render_specs,
+            settings,
+            image,
+            depth,
+            filter,
+            max_block_pixels,
+        )
+        .await;
+    }
+    post::render_scattered(
+        runner,
+        render_specs,
+        settings,
+        image,
+        depth,
+        filter,
+        max_block_pixels,
+        &passes,
+    )
+    .await
+}
+
+/// Renders `render_specs.render_region` of `image` without any post effect.
+/// # Errors
+/// Returns an error when the render inputs are invalid or GPU work fails.
+async fn render_region(
     runner: &WgpuRunner,
     render_specs: &RenderSpecs,
     settings: &Settings,
