@@ -1,8 +1,9 @@
-//! Dispatches the diffusion and bloom scatter passes on the WGPU runner.
+//! Dispatches the post pass on the WGPU runner: the lateral chromatic aberration resample, then the diffusion and
+//! bloom scatter passes, in one submission.
 use super::{PostParams, WgpuRunner};
 use crate::abort::get_aborted;
 use crate::error::{Error, Result};
-use crate::post::{BLOOM_KNEE, Scatter, ScatterPass};
+use crate::post::{Aberration, BLOOM_KNEE, Scatter, ScatterPass};
 use crate::runners::wgpu::dispatch_pass;
 use ndarray::ArrayViewMut3;
 
@@ -13,9 +14,11 @@ const RGBA_CHANNELS: usize = 4;
 /// Bytes per RGBA pixel.
 const PIXEL_BYTES: u64 = (RGBA_CHANNELS * std::mem::size_of::<f32>()) as u64;
 
-/// The three compute pipelines of the post shader.
+/// The four compute pipelines of the post shader.
 #[derive(Debug, Clone)]
 pub(super) struct PostPipelines {
+    /// Resamples red and blue radially.
+    aberrate: wgpu::ComputePipeline,
     /// Halves a level.
     downsample: wgpu::ComputePipeline,
     /// Adds the upsampled coarser level to a level.
@@ -45,6 +48,7 @@ impl PostPipelines {
             })
         };
         Self {
+            aberrate: make("aberrate"),
             downsample: make("downsample"),
             upsample: make("upsample_accumulate"),
             composite: make("composite"),
@@ -126,15 +130,18 @@ struct Step<'a> {
 }
 
 impl WgpuRunner {
-    /// Scatters a share of the light of `image`, a window of the frame, into the halo of each of `passes` in turn.
-    /// Only RGB changes. Light beyond the window is not scattered into it, and texels outside it do not count.
+    /// Runs the post pass on `image`, a window of the frame: first the lateral chromatic aberration `lateral`, given
+    /// with the full-frame position of the window's first texel, then the scatter `passes`, which move a share of the light into the halo of each in turn; only RGB changes, and light
+    /// beyond the window is not scattered into it. Texels beyond the window
+    /// clamp to its edge, so the caller widens the window by the reach of each stage.
     ///
     /// # Errors
     /// Returns `SizeLimitExceeded` when the window does not fit a storage buffer, `AdaptiveCancelled` when aborted,
     /// and a GPU error when the work or the readback fails.
-    pub(crate) async fn scatter_light(
+    pub(crate) async fn post_process(
         &self,
         image: &mut ArrayViewMut3<'_, f32>,
+        lateral: Option<(&Aberration, [i32; 2])>,
         passes: &[ScatterPass],
     ) -> Result<()> {
         let (height, width, _) = image.dim();
@@ -155,22 +162,50 @@ impl WgpuRunner {
         let pipelines = self.post.get_or_init(|| PostPipelines::new(&self.device));
         let view = image.view();
         let rgba = rgba_from_view(&view);
-        let frame = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Post frame"),
-            size: bytes,
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::COPY_SRC
-                | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let frame_buffer = || {
+            self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Post frame"),
+                size: bytes,
+                usage: wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_SRC
+                    | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let mut frame = frame_buffer();
         self.queue
             .write_buffer(&frame, 0, bytemuck::cast_slice(&rgba));
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Scatter light"),
+                label: Some("Post pass"),
             });
-        let mut keep_alive = Vec::new();
+        let mut keep_alive: Vec<Box<dyn std::any::Any>> = Vec::new();
+        if let Some((aberration, origin)) = lateral {
+            let shifted = frame_buffer();
+            let params = aberration_params(aberration, origin, size);
+            let uniform = self.uniform_buffer("Post parameters", bytemuck::bytes_of(&params));
+            let bind_group = self.buffer_bind_group(
+                "Post aberrate",
+                &pipelines.aberrate,
+                &[(0, &uniform), (1, &frame), (2, &shifted)],
+            );
+            dispatch_pass(
+                &mut encoder,
+                "Post aberrate",
+                &pipelines.aberrate,
+                &bind_group,
+                [
+                    size.0.div_ceil(WORKGROUP_EDGE),
+                    size.1.div_ceil(WORKGROUP_EDGE),
+                ],
+            );
+            keep_alive.push(Box::new((
+                uniform,
+                bind_group,
+                std::mem::replace(&mut frame, shifted),
+            )));
+        }
         for pass in passes {
             self.encode_scatter(&mut encoder, pipelines, &frame, size, pass, &mut keep_alive);
         }
@@ -307,6 +342,30 @@ fn post_params(pass: &ScatterPass, step: &Step<'_>) -> PostParams {
             threshold.unwrap_or(0.0),
             threshold.map_or(0.0, |value| value * BLOOM_KNEE),
             f32::from(u8::from(threshold.is_some())),
+            0.0,
+        ],
+        lens: [0.0; 4],
+        lateral: [0.0; 4],
+    }
+}
+
+/// Builds the uniform parameters of the aberration resample of a window of `size` texels whose first texel is at the
+/// full-frame pixel `origin`.
+fn aberration_params(aberration: &Aberration, origin: [i32; 2], size: (u32, u32)) -> PostParams {
+    PostParams {
+        sizes: [size.0, size.1, size.0, size.1],
+        weights: [origin[0] as f32, origin[1] as f32, 0.0, 0.0],
+        bloom: [0.0; 4],
+        lens: [
+            aberration.centre[0],
+            aberration.centre[1],
+            aberration.shift(1.0),
+            aberration.half_diagonal(),
+        ],
+        lateral: [
+            aberration.gamma,
+            aberration.aspect[0],
+            aberration.aspect[1],
             0.0,
         ],
     }

@@ -437,12 +437,34 @@ class NonUniform:
 
 
 @dataclass
+class LateralChromaticAberration:
+    """Lateral chromatic aberration: red and blue magnified differently.
+
+    Colour fringes grow towards the frame edge on sharp and blurred detail alike. Green
+    and alpha stay. The centre is `render.center`.
+
+    See https://opendefocus.github.io/opendefocus/detailed/post_effects.html.
+
+    Attributes:
+        enable: Turn the effect on.
+        amount: Red-blue separation at the frame corner as a share of the frame
+            diagonal, -0.05 to 0.05. A negative amount swaps the sides.
+        gamma: Growth of the shift with the distance from the centre, above 0 up to
+            4. 1 is linear, a pure magnification difference.
+    """
+
+    enable: bool = False
+    amount: float = 0.002
+    gamma: float = 1.0
+
+
+@dataclass
 class Diffusion:
     """Diffusion filter or veiling glare: a share of all light scatters into a halo.
 
     The total light stays the same and alpha does not scatter.
 
-    See https://opendefocus.github.io/opendefocus/detailed/diffusion_bloom.html.
+    See https://opendefocus.github.io/opendefocus/detailed/post_effects.html.
 
     Attributes:
         enable: Turn the effect on.
@@ -461,7 +483,7 @@ class Bloom:
 
     The total light stays the same and alpha does not scatter.
 
-    See https://opendefocus.github.io/opendefocus/detailed/diffusion_bloom.html.
+    See https://opendefocus.github.io/opendefocus/detailed/post_effects.html.
 
     Attributes:
         enable: Turn the effect on.
@@ -480,13 +502,17 @@ class Bloom:
 
 @dataclass
 class Post:
-    """Effects that scatter light across the frame; diffusion runs before bloom.
+    """Effects on the formed image: lateral chromatic aberration, diffusion, bloom.
 
     Attributes:
+        lateral_chromatic_aberration: Lateral chromatic aberration.
         diffusion: Diffusion filter.
         bloom: Bloom.
     """
 
+    lateral_chromatic_aberration: LateralChromaticAberration = field(
+        default_factory=LateralChromaticAberration,
+    )
     diffusion: Diffusion = field(default_factory=Diffusion)
     bloom: Bloom = field(default_factory=Bloom)
 
@@ -573,7 +599,7 @@ class Settings:
         bokeh: Generated bokeh shape.
         defocus: Blur size and defocus mode.
         non_uniform: Lens effects that change the bokeh across the frame.
-        post: Diffusion and bloom.
+        post: Lateral chromatic aberration, diffusion and bloom.
         render: How the render runs.
     """
 

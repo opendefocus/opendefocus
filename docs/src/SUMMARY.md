@@ -22,7 +22,7 @@
     - [Depth](./detailed/depth_math.md)
     - [Size](./detailed/defocus_size.md)
     - [Focal plane](./detailed/focal_plane_setup.md)
-    - [Diffusion and bloom](./detailed/diffusion_bloom.md)
+    - [Post effects](./detailed/post_effects.md)
     - [Non uniform](./detailed/non_uniform/index.md)
       - [Catseye](./detailed/non_uniform/catseye.md)
       - [Barndoors](./detailed/non_uniform/barndoors.md)

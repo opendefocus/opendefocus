@@ -109,6 +109,12 @@ pub const GROUPS: &[GroupDef] = &[
         parent: Some("nonUniform"),
     },
     GroupDef {
+        name: "lateralChromaticAberration",
+        label: "Lateral chromatic aberration",
+        page: "pagePost",
+        parent: None,
+    },
+    GroupDef {
         name: "diffusion",
         label: "Diffusion",
         page: "pagePost",

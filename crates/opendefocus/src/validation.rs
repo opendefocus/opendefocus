@@ -112,13 +112,29 @@ pub fn validate_adaptive_settings(settings: &datamodel::Settings) -> Result<()> 
     validate_post_effects(&settings.post)
 }
 
-/// Rejects diffusion and bloom parameters that are non-finite or outside their range: amounts from 0 to 1, sizes from
-/// 0 to 1 of the frame width, and a nonnegative threshold. Disabled effects are not checked.
+/// Largest magnitude of the lateral chromatic aberration amount, as a share of the frame diagonal.
+const MAX_LATERAL_AMOUNT: f32 = 0.05;
+/// Largest lateral chromatic aberration gamma.
+const MAX_LATERAL_GAMMA: f32 = 4.0;
+
+/// Rejects post effect parameters that are non-finite or outside their range: a lateral aberration amount within
+/// plus or minus 0.05 and a gamma above 0 up to 4, diffusion and bloom amounts from 0 to 1, sizes from 0 to 1 of the
+/// frame width, and a nonnegative threshold. Disabled effects are not checked.
 ///
 /// # Errors
 /// Returns [`Error::AdaptiveSettingsUnsupported`] naming the rejected setting.
 fn validate_post_effects(post: &datamodel::post::Settings) -> Result<()> {
     let unit = |value: f32| (0.0..=1.0).contains(&value);
+    let lateral = &post.lateral_chromatic_aberration;
+    if lateral.enable
+        && !((-MAX_LATERAL_AMOUNT..=MAX_LATERAL_AMOUNT).contains(&lateral.amount)
+            && lateral.gamma > 0.0
+            && lateral.gamma <= MAX_LATERAL_GAMMA)
+    {
+        return reject(
+            "lateral chromatic aberration amount must be within 0.05 and gamma within 0 and 4",
+        );
+    }
     if post.diffusion.enable && !(unit(post.diffusion.amount) && unit(post.diffusion.size)) {
         return reject("diffusion amount and size must be between 0 and 1");
     }

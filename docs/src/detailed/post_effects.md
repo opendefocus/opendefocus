@@ -1,7 +1,27 @@
-# <i class="fa-solid fa-sun"></i> Diffusion and bloom
+# <i class="fa-solid fa-sun"></i> Post effects
+The Post tab holds effects of the image the lens forms. They work on the defocused image, after the blur, in this order: lateral chromatic aberration, diffusion, bloom. Each is off by default, and a disabled effect costs nothing and leaves the output bit-identical.
+
+---
+
+## Lateral chromatic aberration
+A lens images each colour at a slightly different magnification. Red and blue land a little closer to or farther from the lens centre than green, so colour fringes appear on edges, growing from nothing at the centre to the largest at the frame corner. It shows on sharp and blurred detail alike, which is why it is applied to the finished image. Green and alpha never move.
+
+The shift of red at field height `h` (the distance from the lens centre over half the frame diagonal) is `amount * diagonal / 2 * h^gamma` pixels, outward; blue moves inward by the same. The lens centre is the same as for the other lens effects.
+
+| Parameter | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| Enable | off | | Turns the effect on. |
+| Amount | 0.002 | -0.05 to 0.05 | Red-blue separation at the frame corner as a share of the frame diagonal. Negative swaps the sides. |
+| Gamma | 1.0 | above 0 to 4 | Growth of the shift with the field height. 1 is linear, a pure magnification difference; higher values keep the centre cleaner and concentrate the fringes at the edge. |
+
+The default separates red and blue by about 4 pixels at the corner of a 1080p frame. The image is resampled with a cubic filter so that sharp detail stays sharp. The result is limited to the range of the nearest texels, so highlights do not ring or go negative. Region and stripe renders match the full frame; the margin grows by the largest shift.
+
+---
+
+## Diffusion and bloom
 A diffusion filter in front of the lens, or veiling glare inside it, scatters a share of the light by small angles. The scattered light forms a wide, soft halo around everything it lights, and more visibly around highlights. The halo does not depend on focus, so both effects work on the defocused image, after the blur.
 
-The Post tab has two independent effects. Diffusion runs first, then bloom.
+Diffusion and bloom are independent effects. Diffusion runs first, then bloom.
 
 ---
 
@@ -34,4 +54,4 @@ Bloom scatters only the light above a threshold: `out = image - amount * H + amo
 - **Regions and stripes** render a margin around the requested region so that the halo of nearby light reaches it. Hosts that fetch source with the renderer's padding get this automatically. The margin is about four times the coarsest level, so a large size means a large margin.
 - **Previews** of the focal plane and the bokeh shape do not scatter.
 
-Python: `settings.post.diffusion` and `settings.post.bloom`. Command line: the same names in the `--settings` JSON, for example `{"post": {"diffusion": {"enable": true, "amount": 0.3}}}`.
+Python: `settings.post.lateral_chromatic_aberration`, `settings.post.diffusion` and `settings.post.bloom`. Command line: the same names in the `--settings` JSON, for example `{"post": {"diffusion": {"enable": true, "amount": 0.3}}}`.

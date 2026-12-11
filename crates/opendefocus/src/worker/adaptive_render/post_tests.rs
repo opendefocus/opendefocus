@@ -11,9 +11,9 @@ use crate::{
 use ndarray::s;
 
 /// Frame width of the tests in pixels.
-const WIDTH: usize = 1024;
+pub(super) const WIDTH: usize = 1024;
 /// Frame height of the tests in pixels.
-const HEIGHT: usize = 768;
+pub(super) const HEIGHT: usize = 768;
 /// Defocus radius in pixels of the 2D render under the post effects.
 const DEFOCUS_SIZE: f32 = 3.0;
 /// Share of the RGB total that diffusion and bloom may gain or lose, as the issue requires.
@@ -209,13 +209,17 @@ pub(super) async fn render_roi(
     (image, full)
 }
 
-/// Asserts that `requested` of a ROI render matches the full frame and that nothing outside it was written.
-async fn check_roi_matches_full_frame(quality: Quality, requested: IVector4) {
-    let settings = with_both_effects(settings(quality));
-    let source = scene();
-    let full_frame = render_full(&settings, &source).await;
+/// Asserts that `requested` of a ROI render of `source` with `settings` matches the full frame and that nothing
+/// outside it was written.
+pub(super) async fn check_roi_matches_full_frame(
+    settings: &Settings,
+    quality: Quality,
+    source: &Array3<f32>,
+    requested: IVector4,
+) {
+    let full_frame = render_full(settings, source).await;
     let peak = full_frame.fold(0.0f32, |peak, value| peak.max(*value));
-    let (roi, full) = render_roi(&settings, &source, requested).await;
+    let (roi, full) = render_roi(settings, source, requested).await;
     let mut worst = 0.0f32;
     for y in full.y..full.w {
         for x in full.x..full.z {
@@ -274,7 +278,13 @@ async fn hardware_scatter_roi_and_stripes_match_full_frame() {
                 w: 388,
             },
         ] {
-            check_roi_matches_full_frame(quality, requested).await;
+            check_roi_matches_full_frame(
+                &with_both_effects(settings(quality)),
+                quality,
+                &scene(),
+                requested,
+            )
+            .await;
         }
     }
 }

@@ -125,6 +125,30 @@ def test_diffusion_and_bloom_scatter_light(renderer: opendefocus.Renderer) -> No
     assert np.array_equal(result[..., 3], plain[..., 3])
 
 
+def test_lateral_chromatic_aberration_moves_red_and_blue_apart(
+    renderer: opendefocus.Renderer,
+) -> None:
+    """Red and blue of an off-centre point move apart; green and alpha stay."""
+    image = np.zeros((SIZE, SIZE, 4), dtype=np.float32)
+    image[..., 3] = 1.0
+    y, x = SIZE // 2, SIZE - 8
+    image[y, x, :3] = 10.0
+    settings = opendefocus.Settings()
+    plain = renderer.render(image, settings=settings)
+    settings.post.lateral_chromatic_aberration.enable = True
+    settings.post.lateral_chromatic_aberration.amount = 0.05
+    result = renderer.render(image, settings=settings)
+    columns = np.arange(SIZE, dtype=np.float64)
+
+    def centroid(channel: int) -> float:
+        weights = result[y - 4 : y + 5, :, channel].sum(axis=0).astype(np.float64)
+        return float((weights * columns).sum() / weights.sum())
+
+    assert centroid(0) > centroid(1) > centroid(2)
+    assert np.array_equal(result[..., 1], plain[..., 1])
+    assert np.array_equal(result[..., 3], plain[..., 3])
+
+
 def test_unknown_setting_is_an_error(renderer: opendefocus.Renderer) -> None:
     """An unknown setting raises `Error` naming its path."""
     with pytest.raises(

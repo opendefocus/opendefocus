@@ -12,7 +12,7 @@ mod error;
 mod kernel;
 /// Band-wise work on several threads.
 mod parallel;
-/// Planning of the diffusion and bloom post effects.
+/// Planning of the lateral chromatic aberration, diffusion and bloom post effects.
 mod post;
 /// Public renderer object and its render entry points.
 mod renderer;

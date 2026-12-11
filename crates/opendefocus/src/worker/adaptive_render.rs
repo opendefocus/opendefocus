@@ -26,9 +26,12 @@ mod exact_regions;
 mod half;
 /// Preparation of the CoC, aperture and RGBA inputs.
 mod inputs;
+#[cfg(test)]
+/// Hardware tests of lateral chromatic aberration.
+mod lateral_tests;
 /// Request validation and the choice between blocks and the astigmatic stream.
 mod plan;
-/// Diffusion and bloom after the gather.
+/// Lateral chromatic aberration, diffusion and bloom after the gather.
 mod post;
 #[cfg(test)]
 /// Hardware tests of the halo kernel.
@@ -125,7 +128,8 @@ pub(crate) async fn render(
 }
 
 /// Renders with an explicit per-block pixel limit. [`render`] passes the device limit, so smaller limits split the frame into more blocks.
-/// When diffusion or bloom is enabled, the light is scattered after the gather; otherwise the render is unchanged.
+/// When lateral chromatic aberration, diffusion or bloom is enabled, they run after the gather; otherwise the render
+/// is unchanged.
 /// # Errors
 /// Returns an error when the render inputs are invalid or GPU work fails.
 async fn render_with_block_limit(
@@ -138,7 +142,8 @@ async fn render_with_block_limit(
     max_block_pixels: usize,
 ) -> Result<()> {
     let passes = crate::post::scatter_passes(settings);
-    if passes.is_empty() {
+    let lateral = crate::post::Aberration::new(settings);
+    if passes.is_empty() && lateral.is_none() {
         return render_region(
             runner,
             render_specs,
@@ -150,7 +155,7 @@ async fn render_with_block_limit(
         )
         .await;
     }
-    post::render_scattered(
+    post::render_post(
         runner,
         render_specs,
         settings,
@@ -158,6 +163,7 @@ async fn render_with_block_limit(
         depth,
         filter,
         max_block_pixels,
+        lateral.as_ref(),
         &passes,
     )
     .await

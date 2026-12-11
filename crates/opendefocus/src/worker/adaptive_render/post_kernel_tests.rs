@@ -22,7 +22,7 @@ async fn impulse_response(
     let mut image = Array3::<f32>::zeros((side, side, 4));
     image[[y, x, 0]] = 1.0;
     runner
-        .scatter_light(&mut image.view_mut(), &[pass])
+        .post_process(&mut image.view_mut(), None, &[pass])
         .await
         .unwrap();
     image
@@ -107,7 +107,7 @@ async fn hardware_constant_frames_are_unchanged() {
             let pass = ScatterPass::new(scatter, 0.5, 0.3, 100);
             let mut image = Array3::from_elem((height, width, 4), value);
             runner
-                .scatter_light(&mut image.view_mut(), &[pass])
+                .post_process(&mut image.view_mut(), None, &[pass])
                 .await
                 .unwrap();
             let worst = image
@@ -119,7 +119,7 @@ async fn hardware_constant_frames_are_unchanged() {
         let pass = ScatterPass::new(Scatter::Highlights { threshold: 1.0 }, 0.5, 0.3, 100);
         let mut dim = Array3::from_elem((height, width, 4), 0.3f32);
         runner
-            .scatter_light(&mut dim.view_mut(), &[pass])
+            .post_process(&mut dim.view_mut(), None, &[pass])
             .await
             .unwrap();
         assert!(dim.iter().all(|value| value.to_bits() == 0.3f32.to_bits()));

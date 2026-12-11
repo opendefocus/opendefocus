@@ -27,6 +27,13 @@ pub(super) const GATED_BY_TOGGLE: &[(&str, &[&str])] = &[
         "astigmatismEnable",
         &["astigmatismAmount", "astigmatismGamma"],
     ),
+    (
+        "lateralChromaticAberrationEnable",
+        &[
+            "lateralChromaticAberrationAmount",
+            "lateralChromaticAberrationGamma",
+        ],
+    ),
     ("diffusionEnable", &["diffusionAmount", "diffusionSize"]),
     (
         "bloomEnable",
