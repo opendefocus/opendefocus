@@ -22,8 +22,7 @@ Rust tests run
 the complete workspace in release mode with the checked-in lockfile, even when
 xtask is invoked from a crate directory. Incomplete build commands return usage errors instead of silently succeeding.
 
-Documentation tasks require `cargo-about`,
-`mdbook`, and `mdbook-toc`.
+Documentation tasks require `cargo-about` and `mdbook`.
 
 Compare the OFX plugin with the CLI in Natron with `cargo xtask --test-natron`. It
 builds the bundle, renders `test/natron/render_occlusion.py` headlessly with

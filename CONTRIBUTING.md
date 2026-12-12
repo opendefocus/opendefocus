@@ -35,7 +35,7 @@ Install only the tools needed for your task:
 | Validate authored GPU shaders | `cargo xtask --compile --gpu` uses Naga on stable Rust. Shader changes also need hardware correctness and performance checks. The excluded historical SPIR-V utility alone uses its pinned nightly. |
 | Python tests and checks | [uv](https://docs.astral.sh/uv/getting-started/installation/); each Python crate under `crates/` manages its own environment. |
 | Contributor pre-commit hooks | Run `uvx pre-commit run --all-files`; the hook runs `cargo xtask --precommit`, which uses `uvx` for `ty` and validates shaders when kernel files change. |
-| Build or serve documentation | `cargo install --locked cargo-about mdbook mdbook-toc` |
+| Build or serve documentation | `cargo install --locked cargo-about mdbook` |
 | Browser viewer | `rustup target add wasm32-unknown-unknown`, then `cargo install --locked wasm-bindgen-cli --version 0.2.129`; build with `cargo xtask --compile --web`. |
 | OpenFX plugin bundle | Nothing beyond stable Rust 1.95+ and native linker/build tools; build with `cargo xtask --bundle-ofx`. |
 

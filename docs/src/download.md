@@ -1,14 +1,5 @@
 # <i class="fa-solid fa-download"></i> Download
 
-This page contains all releases for OpenDefocus and their changelogs. The releases are hosted at the [GitHub repository](https://github.com/opendefocus/opendefocus/releases).
-
----
-## Contents
-
-<!-- toc -->
-
----
-
-## Releases
+Pick the newest installer for your system, then follow the [installation guide](./installation.md). A dash means the release has no installer for that system.
 
 {{#include ./downloads.md}}
