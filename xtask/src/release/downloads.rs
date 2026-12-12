@@ -120,7 +120,11 @@ impl Release {
 fn releases_to_markdown(releases: &[Release]) -> String {
     let rows: String = releases.iter().map(table_row).collect();
     format!(
-        "| Version | Date | Linux | macOS | Windows | Changes |\n| - | - | - | - | - | - |\n{rows}"
+        "| Version | Date \
+         | <i class=\"fa-brands fa-linux\"></i> Linux \
+         | <i class=\"fa-brands fa-apple\"></i> macOS \
+         | <i class=\"fa-brands fa-windows\"></i> Windows \
+         | Changes |\n| - | - | - | - | - | - |\n{rows}"
     )
 }
 
