@@ -43,6 +43,170 @@ fn foreground(value: f32) -> bool {
     return value <= 0.0;
 }
 
+// CoC at `position`, or zero outside the frame, with `inside` telling them apart.
+fn coc_at(position: vec2<i32>, inside: ptr<function, bool>) -> f32 {
+    if (any(position < vec2<i32>(0)) || position.x >= i32(params.width) || position.y >= i32(params.height)) {
+        *inside = false;
+        return 0.0;
+    }
+    return coc[pixel_index(u32(position.x), u32(position.y))];
+}
+
+fn source_at(position: vec2<i32>) -> vec4<f32> {
+    let inside = clamp(position, vec2<i32>(0), vec2<i32>(i32(params.width), i32(params.height)) - vec2<i32>(1));
+    let i = pixel_index(u32(inside.x), u32(inside.y)) * 4u;
+    return vec4<f32>(source[i], source[i + 1u], source[i + 2u], source[i + 3u]);
+}
+
+// Pixels on the far side of a silhouette whose colour may still hold the surface in front: an antialiased or soft
+// edge, or a depth that misses the edge of the colour.
+const EDGE_BAND: i32 = 3;
+// CoC step across a silhouette that is required per pixel of distance to the surface in front. A smaller step blurs
+// the far side too little to hide that its detail was replaced, and may be one slanted surface.
+const EDGE_COC_STEP: f32 = 4.0;
+// Smallest CoC rise per pixel that is followed towards the surface in front.
+const EDGE_OWN_STEP: f32 = 0.25;
+// CoC change per pixel, relative to the rise at the silhouette, below which the depth has levelled off. A slanted
+// surface rises evenly, also through the focal plane, and never does.
+const EDGE_LEVEL_RATIO: f32 = 0.25;
+// Coverage at which a far pixel starts to count as mixed, and from which its far colour is replaced entirely.
+const EDGE_MIN_COVERAGE: f32 = 0.02;
+const EDGE_FULL_COVERAGE: f32 = 0.1;
+// Squared distance from the line between both colours, relative to the squared length of the line or of the colour,
+// whichever is smaller, up to which a colour is a mixture of the two, and from which it is another colour. Relative
+// to the line alone, every colour beside a bright light passed as a mixture with it, which repeated the light. A
+// single limit left holes in textured edges.
+const EDGE_MIN_RESIDUAL: f32 = 0.02;
+const EDGE_MAX_RESIDUAL: f32 = 0.1;
+// Pixels from a mixed pixel within which the depth has to level off on both sides.
+const EDGE_LEVEL_REACH: i32 = 2 * EDGE_BAND + 1;
+// Directions in which the surface in front is searched.
+const EDGE_DIRECTIONS = array<vec2<i32>, 8>(
+    vec2<i32>(1, 0), vec2<i32>(-1, 0), vec2<i32>(0, 1), vec2<i32>(0, -1),
+    vec2<i32>(1, 1), vec2<i32>(-1, -1), vec2<i32>(1, -1), vec2<i32>(-1, 1),
+);
+
+// A far pixel's share of the surface in front of it, with the colour and CoC of the background beside it and the
+// CoC of that surface. Coverage is zero for a pixel that is not mixed.
+struct EdgeMixture { coverage: f32, back: vec4<f32>, back_coc: f32, front_coc: f32 };
+
+// Share of `front` in `color`, which is zero unless `color` is a mixture of `front` and `back`.
+fn mixture_coverage(color: vec4<f32>, front: vec4<f32>, back: vec4<f32>) -> f32 {
+    let line = front - back;
+    let length_squared = dot(line, line);
+    if (length_squared <= 1e-6) { return 0.0; }
+    let delta = color - back;
+    let coverage = clamp(dot(delta, line) / length_squared, 0.0, 1.0);
+    let residual = delta - line * coverage;
+    let scale = max(min(length_squared, dot(color.rgb, color.rgb)), 1e-6);
+    return coverage * (1.0 - smoothstep(EDGE_MIN_RESIDUAL, EDGE_MAX_RESIDUAL, dot(residual, residual) / scale));
+}
+
+// Where the depth levels off on one side of a silhouette, if it does within reach.
+struct EdgeSide { position: vec2<i32>, coc: f32, levelled: bool };
+
+// Follows the depth from `start` along `direction`, in which the CoC rises (`rise_sign` 1) or falls (-1) by about
+// `slope` per pixel, to one pixel past where it levels off, as the first pixel there may still be mixed. Takes at
+// least `least_steps` steps while the CoC does not turn back, and at most `most_steps`.
+fn edge_side(start: vec2<i32>, direction: vec2<i32>, rise_sign: f32, slope: f32, least_steps: i32, most_steps: i32) -> EdgeSide {
+    var inside = true;
+    var side = EdgeSide(start, coc_at(start, &inside), false);
+    var steepest = slope;
+    for (var step = 1; step <= most_steps; step += 1) {
+        let next = side.position + direction;
+        let next_coc = coc_at(next, &inside);
+        let rise = (next_coc - side.coc) * rise_sign;
+        steepest = max(steepest, rise);
+        // The frame ends here, or another surface starts.
+        if (!inside || rise < -EDGE_LEVEL_RATIO * steepest) {
+            side.levelled = true;
+            return side;
+        }
+        side.position = next;
+        side.coc = next_coc;
+        side.levelled = rise < EDGE_LEVEL_RATIO * steepest;
+        if (side.levelled && step >= least_steps) { return side; }
+    }
+    return side;
+}
+
+// Mixture of the far pixel at `pixel` with a less blurred surface up to EDGE_BAND pixels away. Every pixel between
+// that surface and `pixel` has to be mixed at least as much, so background detail of a similar colour stays.
+fn edge_mixture(pixel: vec2<i32>) -> EdgeMixture {
+    var result = EdgeMixture(0.0, vec4<f32>(0.0), 0.0, 0.0);
+    let own_coc = coc[pixel_index(u32(pixel.x), u32(pixel.y))];
+    // Steepest rise in every direction, and the sum of the rises. The sum leads across the silhouette, also out of a
+    // notch, whose sides are as steep as its end.
+    var slopes = array<f32, 8>();
+    var slope_steps = array<i32, 8>();
+    var gradient = vec2<f32>(0.0);
+    for (var k = 0; k < 8; k += 1) {
+        let unit = length(vec2<f32>(EDGE_DIRECTIONS[k]));
+        slopes[k] = EDGE_OWN_STEP;
+        for (var step = 1; step <= EDGE_BAND; step += 1) {
+            let distance = f32(step) * unit;
+            var inside = true;
+            let front_coc = coc_at(pixel + EDGE_DIRECTIONS[k] * step, &inside);
+            if (!inside || distance > f32(EDGE_BAND)) { break; }
+            let slope = (front_coc - own_coc) / distance;
+            gradient += vec2<f32>(EDGE_DIRECTIONS[k]) * (max(slope, 0.0) / unit);
+            if (slope > slopes[k]) {
+                slopes[k] = slope;
+                slope_steps[k] = step;
+            }
+        }
+    }
+    var direction = vec2<i32>(0);
+    var steps = 0;
+    var steepest = 0.0;
+    var front_distance = 0.0;
+    var alignment = 0.0;
+    for (var k = 0; k < 8; k += 1) {
+        let unit = length(vec2<f32>(EDGE_DIRECTIONS[k]));
+        let along = dot(vec2<f32>(EDGE_DIRECTIONS[k]), gradient) / unit;
+        if (slope_steps[k] > 0 && along > alignment) {
+            alignment = along;
+            direction = EDGE_DIRECTIONS[k];
+            steps = slope_steps[k];
+            steepest = slopes[k];
+            front_distance = f32(steps) * unit;
+        }
+    }
+    if (steps == 0) { return result; }
+    let front = edge_side(pixel + direction * steps, direction, 1.0, steepest, 1, EDGE_LEVEL_REACH - steps);
+    let back = edge_side(pixel, -direction, -1.0, steepest, EDGE_BAND + 1 - steps, EDGE_LEVEL_REACH);
+    if (!front.levelled || !back.levelled || all(back.position == pixel)) { return result; }
+    // A filtered depth puts the pixel between both sides, about halfway at the silhouette.
+    let coc_step = max(front.coc - own_coc, 0.5 * (front.coc - back.coc));
+    if (coc_step < EDGE_COC_STEP * front_distance) { return result; }
+    result.front_coc = front.coc;
+    result.back_coc = back.coc;
+    result.back = source_at(back.position);
+    let front_color = source_at(front.position);
+    // Only a surface brighter than the background glows. A darker one next to a brighter object further back would
+    // pull that object to the silhouette, so there only the antialiased pixel itself is split.
+    let brightest = max(dot(front_color.rgb, vec3<f32>(1.0)), dot(source_at(pixel).rgb, vec3<f32>(1.0)));
+    let glows = brightest > dot(result.back.rgb, vec3<f32>(1.0));
+    if (!glows && front_distance > 1.5) { return result; }
+    var coverage = 1.0;
+    for (var step = 0; step < steps; step += 1) {
+        coverage = min(coverage, mixture_coverage(source_at(pixel + direction * step), front_color, result.back));
+    }
+    if (!glows && own_coc - coc[pixel_index(u32(pixel.x - direction.x), u32(pixel.y - direction.y))] < EDGE_LEVEL_RATIO * steepest) {
+        // Where the depth is not filtered, an antialiased pixel is the last mixed one. The same colour further out is
+        // an object of the background. Its edge may cross the silhouette, so straight outward is not enough.
+        var outward = 0.0;
+        for (var k = 0; k < 8; k += 1) {
+            let turn = dot(vec2<f32>(EDGE_DIRECTIONS[k]), vec2<f32>(-direction));
+            if (turn <= 0.0) { continue; }
+            outward = max(outward, mixture_coverage(source_at(pixel + EDGE_DIRECTIONS[k]), front_color, result.back));
+        }
+        coverage -= outward;
+    }
+    result.coverage = select(0.0, coverage, coverage > EDGE_MIN_COVERAGE);
+    return result;
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn initialize(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= params.width || gid.y >= params.height) { return; }
@@ -66,7 +230,9 @@ fn initialize(@builtin(global_invocation_id) gid: vec3<u32>) {
     // the background so this color is not spread into the defocused halo.
     let pixel_coc = coc[pixel];
     let own = vec2<i32>(gid.xy);
-    seeds_out[i] = pack_seed(select(vec2<i32>(-1), own, !foreground(pixel_coc) && !near_edge));
+    var seeds_far = !foreground(pixel_coc) && !near_edge;
+    if (seeds_far) { seeds_far = edge_mixture(own).coverage <= 0.0; }
+    seeds_out[i] = pack_seed(select(vec2<i32>(-1), own, seeds_far));
     // A second nearest-seed field carries exact-focus color for local opaque
     // background continuation beneath defocused near layers. Keep its seeds
     // one pixel inside the focus region at positive-defocus boundaries.
@@ -144,15 +310,6 @@ const RAMP_PROBE: f32 = 3.0;
 const RAMP_RATIO: f32 = 0.25;
 const SILHOUETTE_RATIO: f32 = 0.5;
 
-// CoC at `position`, or zero outside the frame, with `inside` telling them apart.
-fn coc_at(position: vec2<i32>, inside: ptr<function, bool>) -> f32 {
-    if (any(position < vec2<i32>(0)) || position.x >= i32(params.width) || position.y >= i32(params.height)) {
-        *inside = false;
-        return 0.0;
-    }
-    return coc[pixel_index(u32(position.x), u32(position.y))];
-}
-
 // One where the surface at `seed` runs on through the focal plane as the
 // foreground at `pixel`, zero where `pixel` belongs to a silhouette in front of
 // it: the CoC is linear across the seed and extrapolates to the pixel's own.
@@ -172,12 +329,6 @@ fn ramp_weight(seed: vec2<i32>, pixel: vec2<i32>) -> f32 {
     let expected = min(center + (ahead - behind) * (0.5 * distance / length(vec2<f32>(step))), params.max_radius);
     let mismatch = abs(pixel_coc - expected) / max(max(pixel_coc, expected), 1.0);
     return 1.0 - smoothstep(RAMP_RATIO, SILHOUETTE_RATIO, max(curvature, mismatch));
-}
-
-fn source_at(position: vec2<i32>) -> vec4<f32> {
-    let inside = clamp(position, vec2<i32>(0), vec2<i32>(i32(params.width), i32(params.height)) - vec2<i32>(1));
-    let i = pixel_index(u32(inside.x), u32(inside.y)) * 4u;
-    return vec4<f32>(source[i], source[i + 1u], source[i + 2u], source[i + 3u]);
 }
 
 // Colour with which a ramp continues as itself at `pixel`: its own, without
@@ -248,6 +399,24 @@ fn blended_continuation(pixel: vec2<i32>, ring: f32, use_focus: bool, far_reach:
     }
     if (weight_sum <= 0.0) { return sums; }
     return Continuation(sums.color / weight_sum, sums.coc / weight_sum);
+}
+
+// Splits the far pixel at `pixel` into the surface in front of it and the background beside it, and writes both to its
+// layers at `output_i`. Without this the mixed colour spread into a glow of the background's blur radius, and the
+// silhouette kept only whole pixels.
+fn compose_edge_mixture(pixel: vec2<i32>, output_i: u32) {
+    let edge = edge_mixture(pixel);
+    if (edge.coverage <= 0.0) { return; }
+    let replaced = smoothstep(EDGE_MIN_COVERAGE, EDGE_FULL_COVERAGE, edge.coverage);
+    // A blurred surface reaches this pixel with its own disc once that spans the band; until then its share stays here.
+    let covered = edge.coverage * (1.0 - smoothstep(1.0, f32(EDGE_BAND), abs(edge.front_coc)));
+    let front = max(source_at(pixel) - edge.back * (1.0 - edge.coverage), vec4<f32>(0.0)) * (covered / edge.coverage);
+    for (var c = 0u; c < 4u; c += 1u) {
+        prepared[output_i + c] = front[c];
+        prepared[output_i + 4u + c] = mix(prepared[output_i + 4u + c], edge.back[c], replaced);
+    }
+    prepared[output_i + 9u] = mix(prepared[output_i + 9u], edge.back_coc, replaced);
+    prepared[output_i + 10u] = covered;
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -380,6 +549,7 @@ fn compose_layers(@builtin(global_invocation_id) gid: vec3<u32>) {
         for (var c = 0u; c < 4u; c += 1u) { prepared[output_i + 4u + c] = source[far_source_i + c]; }
         prepared[output_i + 9u] = coc[pixel];
         prepared[output_i + 11u] = 1.0;
+        compose_edge_mixture(vec2<i32>(gid.xy), output_i);
         return;
     }
     // The defocused far plate continues behind focused occluders as before.

@@ -18,7 +18,7 @@ async fn hardware_cropped_halo_preparation_matches_full_frame() {
     let runner = WgpuRunner::new_adaptive()
         .await
         .expect("hardware GPU required");
-    let (width, height) = (120usize, 100usize);
+    let (width, height) = (140usize, 100usize);
     let max_radius = 8.0f32;
     let halo = preparation_halo(max_radius).unwrap();
     let source = Array3::from_shape_fn((height, width, 4), |(y, x, channel)| {
@@ -57,7 +57,7 @@ async fn hardware_cropped_halo_preparation_matches_full_frame() {
         .prepare_adaptive_layers(&source, &coc, max_radius, CocPolarity::PositiveForeground)
         .await
         .unwrap();
-    let regions = plan_source_regions(&full, halo, 112 * 112, 112).unwrap();
+    let regions = plan_source_regions(&full, halo, 124 * 124, 124).unwrap();
     assert!(regions.len() > 1, "fixture must require source partitions");
 
     let boundary = regions
