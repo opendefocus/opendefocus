@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1](https://github.com/opendefocus/opendefocus/compare/v0.4.0...v0.4.1) - 2026-12-12
+
+### Fixed
+
+- *(opendefocus)* keep sharp silhouettes clean when depth and colour do not match exactly ([#310](https://github.com/opendefocus/opendefocus/pull/310))
+
 ## [0.4.0](https://github.com/opendefocus/opendefocus/compare/v0.3.5...v0.4.0) - 2026-12-11
 
 ### Added
