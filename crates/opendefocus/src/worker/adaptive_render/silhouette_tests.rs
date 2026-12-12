@@ -124,3 +124,36 @@ async fn hardware_background_light_beside_silhouette_keeps_its_bokeh() {
     let blue = output[[light.1, light.0 + 8, 2]];
     assert!(blue > 2.0 * BACKGROUND[2], "bokeh lost: {blue}");
 }
+
+#[tokio::test]
+#[ignore = "requires a hardware GPU"]
+/// Where an edge inside the background crosses the silhouette of a darker subject, the darker side of that edge has the
+/// colour of a mixture of the subject and the brighter side. It stays background: no pixel of it is drawn sharp.
+async fn hardware_background_edge_crossing_a_dark_silhouette_stays_background() {
+    let on_subject = |x: usize, y: usize| x + y < SIDE;
+    let image = Array3::from_shape_fn((SIDE, SIDE, 4), |(y, x, channel)| {
+        if channel == 3 {
+            1.0
+        } else if on_subject(x, y) {
+            0.05
+        } else if y < SIDE / 2 {
+            0.15
+        } else {
+            0.6
+        }
+    });
+    let coc = Array2::from_shape_fn((SIDE, SIDE), |(y, x)| {
+        if on_subject(x, y) {
+            0.0
+        } else {
+            BACKGROUND_COC
+        }
+    });
+    let output = render(image, coc, Quality::Accurate).await;
+    // The background is blurred, so along the silhouette pixels 4 px apart differ little.
+    for y in SIDE / 2 - 8..SIDE / 2 + 8 {
+        let edge = (0..SIDE).find(|&x| !on_subject(x, y)).unwrap();
+        let step = (output[[y, edge, 0]] - output[[y, edge + 4, 0]]).abs();
+        assert!(step < 0.1, "speck with a step of {step} at ({edge}, {y})");
+    }
+}

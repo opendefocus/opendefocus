@@ -194,8 +194,14 @@ fn edge_mixture(pixel: vec2<i32>) -> EdgeMixture {
     }
     if (!glows && own_coc - coc[pixel_index(u32(pixel.x - direction.x), u32(pixel.y - direction.y))] < EDGE_LEVEL_RATIO * steepest) {
         // Where the depth is not filtered, an antialiased pixel is the last mixed one. The same colour further out is
-        // an object of the background.
-        coverage -= mixture_coverage(source_at(pixel - direction), front_color, result.back);
+        // an object of the background. Its edge may cross the silhouette, so straight outward is not enough.
+        var outward = 0.0;
+        for (var k = 0; k < 8; k += 1) {
+            let turn = dot(vec2<f32>(EDGE_DIRECTIONS[k]), vec2<f32>(-direction));
+            if (turn <= 0.0) { continue; }
+            outward = max(outward, mixture_coverage(source_at(pixel + EDGE_DIRECTIONS[k]), front_color, result.back));
+        }
+        coverage -= outward;
     }
     result.coverage = select(0.0, coverage, coverage > EDGE_MIN_COVERAGE);
     return result;
