@@ -17,6 +17,17 @@ Work is driven by [GitHub issues](https://github.com/opendefocus/opendefocus/iss
 
 Report security vulnerabilities privately, as described in [SECURITY.md](SECURITY.md).
 
+## Your contribution
+
+By opening a pull request you confirm that you wrote the work, or have the right
+to contribute it under this project's licence (EUPL-1.2).
+
+- If you work in the industry, check that your employer allows it. Never include
+  code, footage or other material from a studio or client.
+- Name the source and licence of anything you took from elsewhere.
+- You may use AI tools, but you are responsible for the result: understand it,
+  test it, and be able to explain it.
+
 ## Development
 
 ### Working with coding agents

@@ -22,3 +22,8 @@ before/after medians, maxima, adapter and memory from TESTING.md. -->
 
 <!-- Gates you could not run (hardware, hosts, platforms) and known limits.
 File follow-up issues and link them here. Write "None" if everything ran. -->
+
+## Your contribution
+
+- [ ] I have the right to contribute this work, and I named any code or assets
+  from others (see [CONTRIBUTING.md](https://github.com/opendefocus/opendefocus/blob/main/CONTRIBUTING.md#your-contribution)).
