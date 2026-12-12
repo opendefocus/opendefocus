@@ -43,5 +43,5 @@ versions.
 Ignored hardware tests must be run explicitly for renderer changes
 (`cargo test --release -p opendefocus --lib --locked -- --ignored --test-threads=1`).
 
-For local documentation, install `cargo-about`, `mdbook`, and `mdbook-toc`, then
+For local documentation, install `cargo-about` and `mdbook`, then
 run `cargo xtask --serve-docs`. Use `cargo xtask --help` for the remaining tasks.

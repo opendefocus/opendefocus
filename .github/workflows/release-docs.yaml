@@ -35,7 +35,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-about@0.9.2,mdbook@0.5.4,mdbook-toc@0.15.4,wasm-bindgen-cli@0.2.129
+          tool: cargo-about@0.9.2,mdbook@0.5.4,wasm-bindgen-cli@0.2.129
       - run: cargo xtask --release-docs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
