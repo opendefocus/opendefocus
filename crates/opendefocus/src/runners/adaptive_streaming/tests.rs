@@ -28,8 +28,8 @@ fn source_resource_cache_selection_respects_aggregate_budget() {
 #[test]
 /// Verifies the halo covers every jump-flood step and the cleanup reach.
 fn preparation_halo_covers_all_jump_flood_and_cleanup_reach() {
-    assert_eq!(preparation_halo(8.0).unwrap(), 45);
-    assert_eq!(preparation_halo(0.0).unwrap(), 7);
+    assert_eq!(preparation_halo(8.0).unwrap(), 51);
+    assert_eq!(preparation_halo(0.0).unwrap(), 13);
     assert!(preparation_halo(f32::INFINITY).is_err());
 }
 
@@ -112,10 +112,10 @@ fn source_cache_selection_prefers_largest_then_lowest_index() {
 #[test]
 /// Verifies the preparation halo is the next power of two above the ceiling radius, plus the dependency margin and the continuation blend reach.
 fn preparation_halo_follows_next_power_of_two() {
-    assert_eq!(preparation_halo(0.0).unwrap(), 7);
-    assert_eq!(preparation_halo(1.0).unwrap(), 10);
-    assert_eq!(preparation_halo(2.5).unwrap(), 16);
-    assert_eq!(preparation_halo(4.0).unwrap(), 25);
+    assert_eq!(preparation_halo(0.0).unwrap(), 13);
+    assert_eq!(preparation_halo(1.0).unwrap(), 16);
+    assert_eq!(preparation_halo(2.5).unwrap(), 22);
+    assert_eq!(preparation_halo(4.0).unwrap(), 31);
     assert!(matches!(
         preparation_halo(-0.5),
         Err(Error::InvalidParameter)

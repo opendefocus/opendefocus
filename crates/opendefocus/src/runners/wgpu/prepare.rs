@@ -320,7 +320,12 @@ impl WgpuRunner {
         let init_group = self.buffer_bind_group(
             "Adaptive seed initialization bindings",
             pipelines.initialize,
-            &[(0, &init_params), (2, input_coc), (4, &seed_a)],
+            &[
+                (0, &init_params),
+                (1, input_color),
+                (2, input_coc),
+                (4, &seed_a),
+            ],
         );
         let compose_params = self.prepare_params(size, 0, max_radius_px);
         let final_seeds = if steps.len().is_multiple_of(2) {

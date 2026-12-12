@@ -46,6 +46,9 @@ mod region;
 mod render_tests;
 mod scatter;
 #[cfg(test)]
+/// Hardware tests of sharp silhouettes over a blurred background.
+mod silhouette_tests;
+#[cfg(test)]
 /// Hardware tests of spherical aberration.
 mod spherical_tests;
 /// Streamed executor for astigmatic frames that exceed the block limits.

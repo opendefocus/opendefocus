@@ -223,15 +223,15 @@ struct SeamPlan {
 
 /// Plan of the focus ramp and far occluder scenes.
 const SEAM_PLAN: SeamPlan = SeamPlan {
-    width: 120,
+    width: 136,
     max_radius: 8.0,
-    max_pixels: 11_000,
+    max_pixels: 12_000,
     max_core_pixels: 10_000,
     eclipsed: false,
 };
 /// Largest radius of the nearly hidden scene, in pixels: its background `CoC`.
 const HIDDEN_MAX_RADIUS: f32 = 32.0;
-/// Plan of the nearly hidden scene: a wider frame, so that source chunks with the 165 pixel halo of its radius fit
+/// Plan of the nearly hidden scene: a wider frame, so that source chunks with the 171 pixel halo of its radius fit
 /// the chunk budget while the core budget splits the frame.
 const HIDDEN_PLAN: SeamPlan = SeamPlan {
     width: 480,

@@ -65,6 +65,10 @@ pub(crate) fn plan_stream_source_cache(resource_bytes: &[u64], budget: u64) -> V
 /// neighbour's seed: the focused reach adds 2.5, rounded up.
 const CONTINUATION_BLEND_REACH: u64 = 3;
 
+/// Pixels around a seed that decide whether it is clean: the surface in front is found up to `EDGE_BAND` (3) pixels
+/// away and followed up to four more.
+const SEED_EDGE_REACH: u64 = 7;
+
 /// A core receives exactly the same jump-flood candidate chain as the full
 /// frame when its halo covers the sum of all pass offsets. The shader starts
 /// at the first power of two strictly greater than ceil(radius). The blended
@@ -85,9 +89,9 @@ pub(crate) fn preparation_halo(max_radius_px: f32) -> Result<i32> {
     let dependency = step
         .checked_mul(2)
         .and_then(|sum| sum.checked_sub(1))
-        // The first seeded frontier examines the 3x3 neighborhood, then the
-        // CPU cleanup pass may inspect two additional pixels.
-        .and_then(|sum| sum.checked_add(3))
+        // The first seeded frontier examines the surroundings of each seed,
+        // then the CPU cleanup pass may inspect two additional pixels.
+        .and_then(|sum| sum.checked_add(SEED_EDGE_REACH + 2))
         .and_then(|sum| sum.checked_add(radius.checked_add(CONTINUATION_BLEND_REACH)?))
         .ok_or(Error::SizeLimitExceeded)?;
     i32::try_from(dependency).map_err(|_| Error::SizeLimitExceeded)
