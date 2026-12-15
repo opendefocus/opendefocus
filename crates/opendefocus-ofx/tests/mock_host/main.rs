@@ -80,6 +80,8 @@ use opendefocus_ofx::params::{
 use opendefocus_ofx::plugin::OfxGetPlugin;
 use opendefocus_ofx::render::effect_settings;
 
+mod bokeh_image;
+mod bokeh_input;
 mod camera_faults;
 mod camera_input;
 mod camera_suite;

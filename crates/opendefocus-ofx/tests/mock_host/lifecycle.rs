@@ -80,12 +80,16 @@ fn assert_effect_properties(session: &Session) {
         c"OfxImageEffectPropTemporalClipAccess",
         c"OfxImageEffectPropMultipleClipDepths",
         c"OfxImageEffectPluginPropFieldRenderTwiceAlways",
-        c"OfxImageEffectPropSupportsMultiResolution",
         c"OfxImageEffectPluginPropHostFrameThreading",
         c"OfxImageEffectPropSupportsMultipleClipPARs",
     ] {
         assert_eq!(prop_int(fx, flag, 0), Some(0), "{flag:?}");
     }
+    // Hosts keep an optional Bokeh image at its own size instead of conforming it to the Source.
+    assert_eq!(
+        prop_int(fx, c"OfxImageEffectPropSupportsMultiResolution", 0),
+        Some(1)
+    );
 }
 
 /// Checks that Source and Output are required RGBA clips and Depth is optional RGBA or Alpha.

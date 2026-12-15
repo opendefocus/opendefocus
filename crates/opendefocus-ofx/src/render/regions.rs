@@ -2,9 +2,10 @@
 //! (and Depth) window the renderer needs, in canonical coordinates.
 
 use super::{
-    CLIP_DEPTH, CLIP_SOURCE, Failure, OFX_IMAGE_CLIP_PROP_CONNECTED,
-    OFX_IMAGE_CLIP_PROP_ROI_PREFIX, OFX_IMAGE_EFFECT_PROP_REGION_OF_INTEREST, OFX_PROP_TIME,
-    OFX_STAT_FAILED, OFX_STAT_OK, OfxImageEffectHandle, OfxPropertySetHandle, OfxStatus, Outcome,
+    CLIP_BOKEH, CLIP_DEPTH, CLIP_SOURCE, Failure, FilterMode, OFX_IMAGE_CLIP_PROP_CONNECTED,
+    OFX_IMAGE_CLIP_PROP_ROI_PREFIX, OFX_IMAGE_EFFECT_PROP_REGION_OF_DEFINITION,
+    OFX_IMAGE_EFFECT_PROP_REGION_OF_INTEREST, OFX_PROP_TIME, OFX_STAT_FAILED, OFX_STAT_OK,
+    OFX_STAT_REPLY_DEFAULT, OfxImageEffectHandle, OfxPropertySetHandle, OfxStatus, Outcome,
     PixelMap, Props, Rect, c_string, clip_handles, clip_pixel_aspect, clip_region_of_definition,
     fail, instance_mut, read_doubles, read_effect_settings, reads_remote_source, render_scale,
     report, set_frame, source_request, stored_suites,
@@ -18,6 +19,15 @@ pub(super) fn set_roi(out: &Props<'_>, clip: &str, map: PixelMap, rect: Rect) ->
     }
     Ok(())
 }
+/// Writes one clip's `RoI` as the given canonical rectangle.
+fn set_roi_canonical(out: &Props<'_>, clip: &str, rect: [f64; 4]) -> Outcome<()> {
+    let name = c_string(&format!("{OFX_IMAGE_CLIP_PROP_ROI_PREFIX}{clip}"))?;
+    for (i, value) in rect.into_iter().enumerate() {
+        out.set_double(&name, i as i32, value)?;
+    }
+    Ok(())
+}
+
 /// The `GetRegionsOfInterest` action. Source and Depth both request the same padded window (see
 /// [`source_request`]). Returns `kOfxStatFailed` on any error; never unwinds.
 pub fn regions_of_interest(
@@ -78,6 +88,49 @@ pub(super) fn try_regions_of_interest(
     let (_, depth_props) = clip_handles(&suites, effect, CLIP_DEPTH)?;
     if Props::new(depth_props, suites.property).get_int(OFX_IMAGE_CLIP_PROP_CONNECTED, 0)? != 0 {
         set_roi(&out_props, "Depth", map, request)?;
+    }
+    // The bokeh image is the same for every tile, so the whole clip is requested.
+    if settings.render.filter.mode() == FilterMode::Image {
+        let (bokeh_clip, bokeh_props) = clip_handles(&suites, effect, CLIP_BOKEH)?;
+        if Props::new(bokeh_props, suites.property).get_int(OFX_IMAGE_CLIP_PROP_CONNECTED, 0)? != 0
+        {
+            let bokeh_rod = clip_region_of_definition(&suites, bokeh_clip, time)?;
+            set_roi_canonical(&out_props, "Bokeh", bokeh_rod)?;
+        }
+    }
+    Ok(())
+}
+
+/// The `GetRegionOfDefinition` action: the output is as large as the Source. Without it the host
+/// takes the union of all inputs, so a Bokeh image larger than the Source would enlarge the output.
+/// Answers the host default when the Source region is unavailable, and never unwinds.
+pub fn region_of_definition(
+    effect: OfxImageEffectHandle,
+    in_args: OfxPropertySetHandle,
+    out_args: OfxPropertySetHandle,
+) -> OfxStatus {
+    match try_region_of_definition(effect, in_args, out_args) {
+        Ok(()) => OFX_STAT_OK,
+        Err(_) => OFX_STAT_REPLY_DEFAULT,
+    }
+}
+
+/// Writes the Source region of definition to the out-args.
+fn try_region_of_definition(
+    effect: OfxImageEffectHandle,
+    in_args: OfxPropertySetHandle,
+    out_args: OfxPropertySetHandle,
+) -> Outcome<()> {
+    if in_args.is_null() || out_args.is_null() {
+        return fail("region of definition arguments are missing");
+    }
+    let suites = stored_suites()?;
+    let time = Props::new(in_args, suites.property).get_double(OFX_PROP_TIME, 0)?;
+    let (source_clip, _) = clip_handles(&suites, effect, CLIP_SOURCE)?;
+    let rod = clip_region_of_definition(&suites, source_clip, time)?;
+    let out = Props::new(out_args, suites.property);
+    for (i, value) in rod.into_iter().enumerate() {
+        out.set_double(OFX_IMAGE_EFFECT_PROP_REGION_OF_DEFINITION, i as i32, value)?;
     }
     Ok(())
 }

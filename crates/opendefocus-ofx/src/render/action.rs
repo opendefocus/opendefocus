@@ -2,13 +2,14 @@
 //! images, and draws the window through the Adaptive WGPU renderer.
 
 use super::{
-    Array2, CLIP_DEPTH, CLIP_OUTPUT, CLIP_SOURCE, COMPONENTS_ALPHA, COMPONENTS_RGBA, DefocusMode,
-    Failure, HostSuites, Image, Instance, OFX_IMAGE_CLIP_PROP_CONNECTED, OFX_PROP_TIME,
-    OFX_STAT_FAILED, OFX_STAT_OK, OfxImageClipHandle, OfxImageEffectHandle, OfxPropertySetHandle,
-    OfxStatus, OfxTime, Outcome, Props, Rect, RenderSpecs, Settings, check_abort, check_image,
-    clear_window, clip_handles, clip_pixel_aspect, fail, fetch_image, instance_mut, intersect,
-    read_effect_settings, read_window, reads_remote_source, rect_text, render_scale, render_window,
-    report, s, set_frame, source_request, stored_suites, top_down, with_context, write_window,
+    Array2, Array3, CLIP_BOKEH, CLIP_DEPTH, CLIP_OUTPUT, CLIP_SOURCE, COMPONENTS_ALPHA,
+    COMPONENTS_RGBA, DefocusMode, Failure, FilterMode, HostSuites, Image, Instance,
+    OFX_IMAGE_CLIP_PROP_CONNECTED, OFX_PROP_TIME, OFX_STAT_FAILED, OFX_STAT_OK, OfxImageClipHandle,
+    OfxImageEffectHandle, OfxPropertySetHandle, OfxStatus, OfxTime, Outcome, Props, Rect,
+    RenderSpecs, Settings, check_abort, check_image, clear_window, clip_handles, clip_pixel_aspect,
+    fail, fetch_image, instance_mut, intersect, read_effect_settings, read_window,
+    reads_remote_source, rect_text, render_scale, render_window, report, s, set_frame,
+    source_request, stored_suites, top_down, with_context, write_window,
 };
 
 /// The Render action. Returns `kOfxStatFailed` on any error; never unwinds.
@@ -51,6 +52,16 @@ pub(super) fn try_render(
         return fail("Depth clip is not connected");
     }
 
+    let bokeh_clip = if settings.render.filter.mode() == FilterMode::Image {
+        let (clip, props) = clip_handles(&suites, effect, CLIP_BOKEH)?;
+        if Props::new(props, suites.property).get_int(OFX_IMAGE_CLIP_PROP_CONNECTED, 0)? == 0 {
+            return fail("Bokeh clip is not connected");
+        }
+        Some(clip)
+    } else {
+        None
+    };
+
     let (source_clip, source_props) = clip_handles(&suites, effect, CLIP_SOURCE)?;
     let (output_clip, _) = clip_handles(&suites, effect, CLIP_OUTPUT)?;
     let par = clip_pixel_aspect(source_props, &suites);
@@ -67,6 +78,7 @@ pub(super) fn try_render(
         FrameInputs {
             depth_mode,
             depth_clip,
+            bokeh_clip,
             time,
             window,
             par,
@@ -87,6 +99,8 @@ pub(super) struct FrameInputs {
     pub(super) depth_mode: bool,
     /// Handle of the Depth clip; only fetched when `depth_mode` is set.
     pub(super) depth_clip: OfxImageClipHandle,
+    /// Handle of the Bokeh clip; set only when the Image filter type needs it.
+    pub(super) bokeh_clip: Option<OfxImageClipHandle>,
     /// Render time, passed to every image fetch.
     pub(super) time: OfxTime,
     /// Output window in full-frame pixel coordinates.
@@ -114,6 +128,7 @@ pub(super) fn render_frame(
     let FrameInputs {
         depth_mode,
         depth_clip,
+        bokeh_clip,
         time,
         window,
         par,
@@ -149,6 +164,9 @@ pub(super) fn render_frame(
     } else {
         None
     };
+    let filter = bokeh_clip
+        .map(|clip| read_bokeh(suites, clip, time).map_err(|e| with_context(e, &context)))
+        .transpose()?;
     draw(
         suites,
         effect,
@@ -156,6 +174,7 @@ pub(super) fn render_frame(
         settings,
         source,
         depth_image.as_ref(),
+        filter,
         output,
         Frame {
             window,
@@ -189,6 +208,7 @@ pub(super) fn draw(
     settings: &Settings,
     source: &Image<'_>,
     depth_image: Option<&Image<'_>>,
+    filter: Option<Array3<f32>>,
     output: &mut Image<'_>,
     frame: Frame<'_>,
 ) -> Outcome<()> {
@@ -259,7 +279,7 @@ pub(super) fn draw(
         settings.clone(),
         result.view_mut(),
         depth,
-        None,
+        filter,
     ))
     .map_err(|error| Failure::Message(format!("OpenDefocus render failed: {error} {context}")))?;
     check_abort(suites, effect)?;
@@ -277,4 +297,35 @@ pub(super) fn draw(
     // the output of a render.
     unsafe { write_window(output, window, &rendered) };
     Ok(())
+}
+
+/// Reads the whole Bokeh clip as a top-down RGBA array, whatever window is rendered. An alpha-only
+/// clip is spread over all four channels.
+fn read_bokeh(
+    suites: &HostSuites,
+    clip: OfxImageClipHandle,
+    time: OfxTime,
+) -> Outcome<Array3<f32>> {
+    let image = fetch_image(suites, clip, time, "Bokeh")?;
+    let bounds = image.bounds;
+    if bounds.width() == 0 || bounds.height() == 0 {
+        return fail("Bokeh image is empty");
+    }
+    let channels = check_image(
+        &image,
+        "Bokeh",
+        bounds,
+        &[COMPONENTS_RGBA, COMPONENTS_ALPHA],
+    )?;
+    // SAFETY: the image was fetched in this action, `bounds` is its own bounds, and it is only read.
+    let values = unsafe { read_window(&image, bounds, channels) };
+    if channels == 4 {
+        return Ok(values);
+    }
+    let mut rgba = Array3::<f32>::zeros((bounds.height(), bounds.width(), 4));
+    for channel in 0..4 {
+        rgba.slice_mut(s![.., .., channel])
+            .assign(&values.slice(s![.., .., 0]));
+    }
+    Ok(rgba)
 }

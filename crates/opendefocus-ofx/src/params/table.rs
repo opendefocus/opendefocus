@@ -255,22 +255,23 @@ pub const PARAMS: &[ParamDef] = &[
     ParamDef {
         name: "bokehFilterType",
         label: "Filter Type",
-        hint: "Simple uses the fast built-in filter and ignores the other Bokeh settings. Disc and Blade generate the bokeh shape: round or polygon blades",
+        hint: "Simple uses the fast built-in filter and ignores the other Bokeh settings. Disc and Blade generate the bokeh shape: round or polygon blades. Image uses the Bokeh input as the shape; crop it to the bounds of the bokeh",
         kind: ParamKind::Choice {
-            // Index 0 is Simple (FilterMode::Simple). Indices 1 and 2 are the bokeh
-            // creator's Disc (0) and Blade (1) filter types.
-            options: &["Simple", "Disc", "Blade"],
+            // Index 0 is Simple (FilterMode::Simple), indices 1 and 2 are the bokeh
+            // creator's Disc (0) and Blade (1) filter types, and index 3 is the Bokeh clip
+            // (FilterMode::Image). New options go last so saved projects keep their choice.
+            options: &["Simple", "Disc", "Blade", "Image"],
             default: 0,
         },
         group: "bokeh",
         apply: |s, v| {
             let index = choice(v);
-            s.render.filter.set_mode(if index == 0 {
-                FilterMode::Simple
-            } else {
-                FilterMode::BokehCreator
+            s.render.filter.set_mode(match index {
+                0 => FilterMode::Simple,
+                3 => FilterMode::Image,
+                _ => FilterMode::BokehCreator,
             });
-            s.bokeh.filter_type = (index - 1).max(0);
+            s.bokeh.filter_type = (index - 1).clamp(0, 1);
         },
     },
     ParamDef {

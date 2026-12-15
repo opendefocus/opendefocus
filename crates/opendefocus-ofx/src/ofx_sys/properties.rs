@@ -68,6 +68,9 @@ pub const OFX_IMAGE_PROP_ROW_BYTES: &CStr = c"OfxImagePropRowBytes";
 pub const OFX_IMAGE_PROP_BOUNDS: &CStr = c"OfxImagePropBounds";
 /// kOfxImagePropPixelAspectRatio (ofxImageEffect.h:1283). Also a clip property.
 pub const OFX_IMAGE_PROP_PIXEL_ASPECT_RATIO: &CStr = c"OfxImagePropPixelAspectRatio";
+/// kOfxImageEffectPropRegionOfDefinition (ofxImageEffect.h:1000)
+pub const OFX_IMAGE_EFFECT_PROP_REGION_OF_DEFINITION: &CStr =
+    c"OfxImageEffectPropRegionOfDefinition";
 /// kOfxImagePropRegionOfDefinition (ofxImageEffect.h:1565)
 pub const OFX_IMAGE_PROP_REGION_OF_DEFINITION: &CStr = c"OfxImagePropRegionOfDefinition";
 /// kOfxImageEffectPropPixelDepth (ofxImageEffect.h:1092)
