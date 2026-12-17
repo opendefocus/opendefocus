@@ -48,6 +48,8 @@ OFX_PLUGIN_PATH=/path/to/folder-with-bundle /path/to/Natron
 3. On the **Defocus** tab set **Defocus Mode** to **Depth**.
 4. Set **Math** to what your depth map contains, and **Focal Plane** to the value that should stay sharp. See [Depth math](./detailed/depth_math.md) and [Focal plane](./detailed/focal_plane_setup.md).
 
+The Depth image does not have to match the Source. Where it is smaller or offset, the missing pixels read as zero depth.
+
 The screenshot uses the bundled occlusion scene: a depth map with **Math** set to **Direct**, where each depth value is already a blur size in pixels.
 
 From Python:

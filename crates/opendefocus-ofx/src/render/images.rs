@@ -91,14 +91,9 @@ pub(super) fn fetch_image<'a>(
         components: props.get_string(OFX_IMAGE_EFFECT_PROP_COMPONENTS, 0)?,
     })
 }
-/// Checks pixel depth, components and that the image covers `required`.
+/// Checks pixel depth and components, without looking at the bounds.
 /// Returns the number of channels stored per pixel.
-pub(super) fn check_image(
-    image: &Image<'_>,
-    what: &str,
-    required: Rect,
-    allowed: &[&str],
-) -> Outcome<usize> {
+pub(super) fn check_format(image: &Image<'_>, what: &str, allowed: &[&str]) -> Outcome<usize> {
     if image.pixel_depth != BIT_DEPTH_FLOAT {
         return fail(format!(
             "{what} clip must be float, found {}",
@@ -111,11 +106,22 @@ pub(super) fn check_image(
             image.components
         ));
     }
-    let channels = if image.components == COMPONENTS_ALPHA {
+    Ok(if image.components == COMPONENTS_ALPHA {
         1
     } else {
         4
-    };
+    })
+}
+
+/// Checks pixel depth, components and that the image covers `required`.
+/// Returns the number of channels stored per pixel.
+pub(super) fn check_image(
+    image: &Image<'_>,
+    what: &str,
+    required: Rect,
+    allowed: &[&str],
+) -> Outcome<usize> {
+    let channels = check_format(image, what, allowed)?;
     if !image.bounds.contains(required) {
         return fail(format!(
             "{what} image bounds {} do not cover the requested region {}",
@@ -154,6 +160,41 @@ pub(super) unsafe fn read_window(image: &Image<'_>, window: Rect, channels: usiz
             *value = f32::from_ne_bytes(*chunk);
         }
     }
+    out
+}
+
+/// Like [`read_window`], but `window` may extend past `image.bounds`: pixels outside the image are
+/// zero, which is what hosts that conform clips (no multi-resolution support) fill with.
+///
+/// # Safety
+///
+/// Same contract as [`read_window`], except that `window` need not lie inside `image.bounds`.
+pub(super) unsafe fn read_window_padded(
+    image: &Image<'_>,
+    window: Rect,
+    channels: usize,
+) -> Array3<f32> {
+    let mut out = Array3::<f32>::zeros((window.height(), window.width(), channels));
+    let overlap = Rect {
+        x1: window.x1.max(image.bounds.x1),
+        y1: window.y1.max(image.bounds.y1),
+        x2: window.x2.min(image.bounds.x2),
+        y2: window.y2.min(image.bounds.y2),
+    };
+    if overlap.x1 >= overlap.x2 || overlap.y1 >= overlap.y2 {
+        return out;
+    }
+    // SAFETY: `overlap` lies inside `image.bounds`, as `read_window` requires.
+    let part = unsafe { read_window(image, overlap, channels) };
+    // Row 0 is the top of the window, which is its highest OFX row.
+    let top = (window.y2 - overlap.y2) as usize;
+    let left = (overlap.x1 - window.x1) as usize;
+    out.slice_mut(ndarray::s![
+        top..top + overlap.height(),
+        left..left + overlap.width(),
+        ..
+    ])
+    .assign(&part);
     out
 }
 

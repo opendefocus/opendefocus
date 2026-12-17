@@ -6,10 +6,10 @@ use super::{
     COMPONENTS_RGBA, DefocusMode, Failure, FilterMode, HostSuites, Image, Instance,
     OFX_IMAGE_CLIP_PROP_CONNECTED, OFX_PROP_TIME, OFX_STAT_FAILED, OFX_STAT_OK, OfxImageClipHandle,
     OfxImageEffectHandle, OfxPropertySetHandle, OfxStatus, OfxTime, Outcome, Props, Rect,
-    RenderSpecs, Settings, check_abort, check_image, clear_window, clip_handles, clip_pixel_aspect,
-    fail, fetch_image, instance_mut, intersect, read_effect_settings, read_window,
-    reads_remote_source, rect_text, render_scale, render_window, report, s, set_frame,
-    source_request, stored_suites, top_down, with_context, write_window,
+    RenderSpecs, Settings, check_abort, check_format, check_image, clear_window, clip_handles,
+    clip_pixel_aspect, fail, fetch_image, instance_mut, intersect, read_effect_settings,
+    read_window, read_window_padded, reads_remote_source, rect_text, render_scale, render_window,
+    report, s, set_frame, source_request, stored_suites, top_down, with_context, write_window,
 };
 
 /// The Render action. Returns `kOfxStatFailed` on any error; never unwinds.
@@ -153,13 +153,9 @@ pub(super) fn render_frame(
         .map_err(|e| with_context(e, &context))?;
     let depth_image = if depth_mode {
         let image = fetch_image(suites, depth_clip, time, "Depth")?;
-        check_image(
-            &image,
-            "Depth",
-            window,
-            &[COMPONENTS_RGBA, COMPONENTS_ALPHA],
-        )
-        .map_err(|e| with_context(e, &context))?;
+        // Depth need not cover the window: pixels outside its bounds read as zero in `draw`.
+        check_format(&image, "Depth", &[COMPONENTS_RGBA, COMPONENTS_ALPHA])
+            .map_err(|e| with_context(e, &context))?;
         Some(image)
     } else {
         None
@@ -195,8 +191,8 @@ pub(super) struct Frame<'a> {
     pub(super) context: &'a str,
 }
 /// Renders the window into `output`. The request is the window grown by the renderer's padding and
-/// clamped to the region of definition and to the bounds of every input image, so a host image
-/// that is a pixel smaller than the padded request still renders the window.
+/// clamped to the region of definition and to the Source bounds, so a Source a pixel smaller than
+/// the padded request still renders the window. Depth outside its own bounds reads as zero.
 #[allow(
     clippy::too_many_arguments,
     reason = "the draw step takes the independent host handles, instance state and frame inputs it needs"
@@ -227,10 +223,7 @@ pub(super) fn draw(
         renderer.padding(settings),
         reads_remote_source(settings),
     );
-    let mut request = intersect(padded, source.bounds);
-    if let Some(image) = depth_image {
-        request = intersect(request, image.bounds);
-    }
+    let request = intersect(padded, source.bounds);
     if !request.contains(window) {
         return fail(format!(
             "Source image bounds do not cover the requested region {context}"
@@ -240,13 +233,8 @@ pub(super) fn draw(
         .map_err(|e| with_context(e, context))?;
     let depth_channels = match depth_image {
         Some(image) => Some(
-            check_image(
-                image,
-                "Depth",
-                request,
-                &[COMPONENTS_RGBA, COMPONENTS_ALPHA],
-            )
-            .map_err(|e| with_context(e, context))?,
+            check_format(image, "Depth", &[COMPONENTS_RGBA, COMPONENTS_ALPHA])
+                .map_err(|e| with_context(e, context))?,
         ),
         None => None,
     };
@@ -258,8 +246,9 @@ pub(super) fn draw(
     let depth: Option<Array2<f32>> = match (depth_image, depth_channels) {
         // The first channel is used verbatim, like the CLI `--depth` input.
         (Some(image), Some(channels)) => {
-            // SAFETY: as above; the depth image is fetched and its bounds cover the request.
-            let values = unsafe { read_window(image, request, channels) };
+            // SAFETY: as above; the depth image is fetched, and the padded read stays inside its
+            // bounds and zero-fills the rest of the request.
+            let values = unsafe { read_window_padded(image, request, channels) };
             Some(values.slice(s![.., .., 0]).to_owned())
         }
         _ => None,

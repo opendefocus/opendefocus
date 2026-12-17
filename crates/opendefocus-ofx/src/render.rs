@@ -68,7 +68,8 @@ use geometry::{
     set_frame, source_request, top_down,
 };
 use images::{
-    Image, check_abort, check_image, clear_window, fetch_image, read_window, write_window,
+    Image, check_abort, check_format, check_image, clear_window, fetch_image, read_window,
+    read_window_padded, write_window,
 };
 pub use instance::*;
 pub use regions::*;

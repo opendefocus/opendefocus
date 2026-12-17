@@ -54,25 +54,39 @@ fn output_bounds_must_cover_the_render_window() {
     assert_eq!(session.images_fetched(), session.images_released());
 }
 
-/// Checks that a single-channel Depth clip is accepted as alpha but must still cover the window.
+/// Checks that a single-channel Depth clip smaller than the Source still renders: pixels outside
+/// its bounds read as zero, like a host that conforms the clip.
 #[test]
-fn alpha_depth_must_cover_the_render_window_and_the_output_is_cleared() {
+fn alpha_depth_smaller_than_the_source_is_padded() {
     let session = ready_session();
     session.set_param_value("defocusMode", Value::Int(1));
     session.set_clip_image("Source", [0, 0, 16, 16], 4, &vec![0.0; 16 * 16 * 4], false);
     session.set_clip_image("Depth", [0, 0, 8, 8], 1, &vec![0.0; 8 * 8], false);
     session.set_clip_image("Output", [0, 0, 16, 16], 4, &vec![1.0; 16 * 16 * 4], false);
-    assert_eq!(session.render([0, 0, 16, 16], 0.0), OFX_STAT_FAILED);
-    let text = message_text(&session).unwrap_or_default();
-    assert!(
-        text.starts_with(
-            "Depth image bounds [0 0 8 8] do not cover the requested region [0 0 16 16]"
-        ),
-        "message: {text}"
+    assert_eq!(
+        session.render([0, 0, 16, 16], 0.0),
+        OFX_STAT_OK,
+        "message: {:?}",
+        session.last_message()
     );
-    assert!(session.clip_logical("Output").iter().all(|&v| v == 0.0));
     assert_eq!(session.images_fetched(), 3);
     assert_eq!(session.images_released(), 3);
+}
+
+/// Checks that a Depth clip that does not overlap the Source at all still renders.
+#[test]
+fn depth_outside_the_source_is_padded() {
+    let session = ready_session();
+    session.set_param_value("defocusMode", Value::Int(1));
+    session.set_clip_image("Source", [0, 0, 16, 16], 4, &vec![0.0; 16 * 16 * 4], false);
+    session.set_clip_image("Depth", [100, 100, 108, 108], 1, &vec![0.0; 8 * 8], false);
+    session.set_clip_image("Output", [0, 0, 16, 16], 4, &vec![1.0; 16 * 16 * 4], false);
+    assert_eq!(
+        session.render([0, 0, 16, 16], 0.0),
+        OFX_STAT_OK,
+        "message: {:?}",
+        session.last_message()
+    );
 }
 
 /// Checks that a failed render clears only its window, at the window's offset in a host buffer
