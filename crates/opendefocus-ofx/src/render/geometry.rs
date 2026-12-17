@@ -2,9 +2,10 @@
 //! between canonical and pixel coordinates, and the renderer's frame coordinates.
 
 use super::{
-    HostSuites, IVector4, OFX_IMAGE_EFFECT_PROP_PROJECT_OFFSET, OFX_IMAGE_EFFECT_PROP_PROJECT_SIZE,
-    OFX_IMAGE_EFFECT_PROP_RENDER_SCALE, OFX_IMAGE_PROP_PIXEL_ASPECT_RATIO, OfxImageEffectHandle,
-    OfxPropertySetHandle, Props, Settings, UVector2, Vector2, effect_props,
+    HostSuites, IVector4, OFX_IMAGE_CLIP_PROP_FORMAT, OFX_IMAGE_EFFECT_PROP_PROJECT_OFFSET,
+    OFX_IMAGE_EFFECT_PROP_PROJECT_SIZE, OFX_IMAGE_EFFECT_PROP_RENDER_SCALE,
+    OFX_IMAGE_PROP_PIXEL_ASPECT_RATIO, OfxImageEffectHandle, OfxPropertySetHandle, Props, Settings,
+    UVector2, Vector2, effect_props,
 };
 
 /// Inclusive-exclusive pixel rectangle in OFX coordinates (x1, y1, x2, y2).
@@ -137,13 +138,40 @@ pub(super) fn clip_pixel_aspect(clip_props: OfxPropertySetHandle, suites: &HostS
         .get_double(OFX_IMAGE_PROP_PIXEL_ASPECT_RATIO, 0)
         .unwrap_or(1.0)
 }
-/// The project extent in pixels, the frame the host conformed clips to before multi-resolution
-/// support. `None` when the host does not report a usable project size.
-pub(super) fn project_frame(
+/// The frame the lens effects belong to, in pixels: the Output format where the host reports one
+/// (Natron), else the project extent. `None` when the host reports neither.
+///
+/// The Output format is the frame the viewer shows. The Source format and the project size are not
+/// reliable in Natron: behind a Reformat that moves no pixels, both can still report the format
+/// from before the Reformat.
+pub(super) fn lens_frame(
     suites: &HostSuites,
     effect: OfxImageEffectHandle,
+    output_props: OfxPropertySetHandle,
     map: PixelMap,
 ) -> Option<Rect> {
+    format_frame(suites, output_props, map).or_else(|| project_frame(suites, effect, map))
+}
+
+/// The clip's format scaled to the render scale. Formats are in pixels, so the pixel aspect ratio
+/// does not apply.
+fn format_frame(
+    suites: &HostSuites,
+    clip_props: OfxPropertySetHandle,
+    map: PixelMap,
+) -> Option<Rect> {
+    let props = Props::new(clip_props, suites.property);
+    let mut format = [0.0; 4];
+    for (index, value) in format.iter_mut().enumerate() {
+        let index = i32::try_from(index).ok()?;
+        *value = f64::from(props.get_int(OFX_IMAGE_CLIP_PROP_FORMAT, index).ok()?);
+    }
+    let frame = PixelMap { par: 1.0, ..map }.to_pixels(format);
+    (frame.width() > 0 && frame.height() > 0).then_some(frame)
+}
+
+/// The project extent in pixels, `None` when the host does not report a usable project size.
+fn project_frame(suites: &HostSuites, effect: OfxImageEffectHandle, map: PixelMap) -> Option<Rect> {
     let props = effect_props(suites, effect).ok()?;
     let size = [
         props
@@ -171,7 +199,7 @@ pub(super) fn project_frame(
 }
 
 /// Sets the renderer's `resolution` and lens `center` for the frame the lens effects are centred
-/// on and scaled to (the project extent), or the Source region of definition when the host reports
+/// on and scaled to (see `lens_frame`), or the Source region of definition when the host reports
 /// none. Returns that frame. The renderer's frame coordinates must be relative to it (see
 /// `top_down`), so the centre is always its middle: the renderer also divides screen positions by
 /// the centre. A Source larger than the frame therefore has negative coordinates outside it.

@@ -357,4 +357,23 @@ fn hardware_lens_effects_follow_the_project_when_the_source_is_larger() {
         .map(|(a, b)| (a - b).abs())
         .fold(0.0_f32, f32::max);
     assert!(worst < 1.0e-3, "max abs diff {worst}");
+
+    // Natron: the project size can report another frame than the one shown, and the Output format
+    // then says which frame the effects belong to.
+    session.set_project([-23.0, -9.0], [156.0, 104.0]);
+    session.set_clip_format("Output", FULL);
+    // The Source format of an image from before a Reformat must not move the effects.
+    session.set_clip_format("Source", [0, 0, 2 * TILE_W as c_int, 2 * TILE_H as c_int]);
+    let formatted = interior(render([
+        -23,
+        -9,
+        TILE_W as c_int + 37,
+        TILE_H as c_int + 15,
+    ]));
+    let worst = exact
+        .iter()
+        .zip(&formatted)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0_f32, f32::max);
+    assert!(worst < 1.0e-3, "max abs diff with a clip format {worst}");
 }

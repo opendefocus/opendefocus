@@ -99,6 +99,9 @@ pub const OFX_IMAGE_EFFECT_PROP_RENDER_SCALE: &CStr = c"OfxImageEffectPropRender
 pub const OFX_IMAGE_EFFECT_PROP_PROJECT_SIZE: &CStr = c"OfxImageEffectPropProjectSize";
 /// kOfxImageEffectPropProjectOffset (ofxImageEffect.h:1240). Two doubles, canonical units.
 pub const OFX_IMAGE_EFFECT_PROP_PROJECT_OFFSET: &CStr = c"OfxImageEffectPropProjectOffset";
+/// kOfxImageClipPropFormat, a Natron extension (ofxNatron.h): the clip's format as four ints in
+/// full-resolution pixels.
+pub const OFX_IMAGE_CLIP_PROP_FORMAT: &CStr = c"OfxImageClipPropFormat";
 /// Prefix of the per-clip `RoI` out-args property, followed by the clip name (ofxImageEffect.h:182).
 pub const OFX_IMAGE_CLIP_PROP_ROI_PREFIX: &str = "OfxImageClipPropRoI_";
 /// kOfxPropTime (ofxCore.h:696)

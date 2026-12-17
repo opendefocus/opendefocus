@@ -2,7 +2,8 @@
 
 use super::*;
 use opendefocus_ofx::ofx_sys::{
-    OFX_IMAGE_EFFECT_PROP_PROJECT_OFFSET, OFX_IMAGE_EFFECT_PROP_PROJECT_SIZE,
+    OFX_IMAGE_CLIP_PROP_FORMAT, OFX_IMAGE_EFFECT_PROP_PROJECT_OFFSET,
+    OFX_IMAGE_EFFECT_PROP_PROJECT_SIZE,
 };
 
 /// One mock host session. Holds the test serialization lock for its lifetime, resets the
@@ -312,6 +313,31 @@ impl Session {
                 ),
                 0,
                 Value::Double(par),
+            );
+        }
+    }
+
+    /// Reports a format on the named clip, as Natron does.
+    ///
+    /// # Panics
+    ///
+    /// Panics if no clip named `name` was defined by `DescribeInContext`.
+    pub fn set_clip_format(&self, name: &str, format: [c_int; 4]) {
+        let props = with(|s| {
+            s.clips
+                .iter()
+                .find(|c| c.name == name)
+                .expect("clip is defined by Describe in context")
+                .props
+        });
+        for (index, value) in format.into_iter().enumerate() {
+            store(
+                (
+                    props,
+                    OFX_IMAGE_CLIP_PROP_FORMAT.to_string_lossy().into_owned(),
+                ),
+                index.try_into().expect("four entries"),
+                Value::Int(value),
             );
         }
     }

@@ -7,7 +7,7 @@ use super::{
     OFX_IMAGE_CLIP_PROP_CONNECTED, OFX_PROP_TIME, OFX_STAT_FAILED, OFX_STAT_OK, OfxImageClipHandle,
     OfxImageEffectHandle, OfxPropertySetHandle, OfxStatus, OfxTime, Outcome, PixelMap, Props, Rect,
     RenderSpecs, Settings, check_abort, check_format, check_image, clear_window, clip_handles,
-    clip_pixel_aspect, fail, fetch_image, instance_mut, intersect, project_frame,
+    clip_pixel_aspect, fail, fetch_image, instance_mut, intersect, lens_frame,
     read_effect_settings, read_window, read_window_padded, reads_remote_source, rect_text,
     render_scale, render_window, report, s, set_frame, source_request, stored_suites, top_down,
     with_context, write_window,
@@ -154,7 +154,8 @@ pub(super) fn render_frame(
         scale_y,
         par,
     };
-    let lens_frame = set_frame(settings, rod, project_frame(suites, effect, map));
+    let (_, output_props) = clip_handles(suites, effect, CLIP_OUTPUT)?;
+    let lens_frame = set_frame(settings, rod, lens_frame(suites, effect, output_props, map));
     check_image(source, "Source", window, &[COMPONENTS_RGBA])
         .map_err(|e| with_context(e, &context))?;
     let depth_image = if depth_mode {
