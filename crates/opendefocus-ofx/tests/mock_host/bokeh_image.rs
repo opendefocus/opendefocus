@@ -7,15 +7,15 @@ use super::*;
 use opendefocus::datamodel::render::FilterMode;
 
 /// Width of the non-square test bokeh image.
-const BOKEH_W: usize = 15;
+pub(super) const BOKEH_W: usize = 15;
 /// Height of the non-square test bokeh image.
-const BOKEH_H: usize = 5;
+pub(super) const BOKEH_H: usize = 5;
 /// Index of the Image option of the Filter Type choice.
 const IMAGE_FILTER: i32 = 3;
 
 /// An asymmetric RGBA bokeh image in OFX order (row 0 bottom): a wide block with one brighter
 /// corner at the bottom left, so a row flip or a transpose changes the render.
-fn bokeh_image() -> Vec<f32> {
+pub(super) fn bokeh_image() -> Vec<f32> {
     let mut out = vec![0.0_f32; BOKEH_W * BOKEH_H * 4];
     for (i, px) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let (x, y) = (i % BOKEH_W, i / BOKEH_W);
