@@ -291,3 +291,70 @@ fn hardware_tiles_at_frame_edges_and_interior_match_full_frame() {
     let stitched = render_windows(&session, &colour, None, &windows, false);
     assert_stitched_matches_full(&full, &stitched);
 }
+
+/// Checks that a Source larger than the project keeps the lens effects centred on and scaled to
+/// the project: inside the project, the render matches one whose Source is exactly the project.
+#[test]
+#[ignore = "needs a WGPU adapter"]
+fn hardware_lens_effects_follow_the_project_when_the_source_is_larger() {
+    let session = ready_session();
+    session.set_param_value("size", Value::Double(6.0));
+    session.set_param_value("catseyeEnable", Value::Int(1));
+    session.set_param_value("catseyeAmount", Value::Double(0.8));
+    session.set_param_value("astigmatismEnable", Value::Int(1));
+    session.set_param_value("astigmatismAmount", Value::Double(0.4));
+    session.set_project([0.0, 0.0], [TILE_W as f64, TILE_H as f64]);
+    let colour = tile_scene_colour();
+    let render = |rod: [c_int; 4]| {
+        let (w, h) = ((rod[2] - rod[0]) as usize, (rod[3] - rod[1]) as usize);
+        // The scene sits on the project; pixels outside it repeat its edge.
+        let mut source = vec![0.0_f32; w * h * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let px = (x as c_int + rod[0]).clamp(0, TILE_W as c_int - 1) as usize;
+                let py = (y as c_int + rod[1]).clamp(0, TILE_H as c_int - 1) as usize;
+                let (dst, src) = ((y * w + x) * 4, (py * TILE_W + px) * 4);
+                source[dst..dst + 4].copy_from_slice(&colour[src..src + 4]);
+            }
+        }
+        session.set_clip_image("Source", rod, 4, &source, false);
+        session.set_clip_image("Output", rod, 4, &vec![0.0; w * h * 4], false);
+        assert_eq!(
+            session.render(rod, 0.0),
+            OFX_STAT_OK,
+            "message: {:?}",
+            session.last_message()
+        );
+        let output = session.clip_logical("Output");
+        let mut project = vec![0.0_f32; TILE_W * TILE_H * 4];
+        for y in 0..TILE_H {
+            let start = ((y as c_int - rod[1]) as usize * w + (-rod[0]) as usize) * 4;
+            project[y * TILE_W * 4..(y + 1) * TILE_W * 4]
+                .copy_from_slice(&output[start..start + TILE_W * 4]);
+        }
+        project
+    };
+    // Compared more than the blur's reach inside the project edge: nearer to it, the pixels
+    // outside the project take part in the blur.
+    let interior = |image: Vec<f32>| -> Vec<f32> {
+        let mut out = vec![0.0_f32; image.len()];
+        for y in 16..TILE_H - 16 {
+            let row = (y * TILE_W + 16) * 4..(y * TILE_W + TILE_W - 16) * 4;
+            out[row.clone()].copy_from_slice(&image[row]);
+        }
+        out
+    };
+    let exact = interior(render(FULL));
+    let larger = interior(render([
+        -24,
+        -8,
+        TILE_W as c_int + 40,
+        TILE_H as c_int + 16,
+    ]));
+    let worst = exact
+        .iter()
+        .zip(&larger)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0_f32, f32::max);
+    assert!(worst < 1.0e-3, "max abs diff {worst}");
+}

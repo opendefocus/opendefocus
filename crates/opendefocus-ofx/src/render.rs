@@ -20,6 +20,7 @@ use crate::camera::read_connected_camera;
 use crate::ofx_sys::{
     OFX_IMAGE_CLIP_PROP_CONNECTED, OFX_IMAGE_CLIP_PROP_ROI_PREFIX,
     OFX_IMAGE_EFFECT_PROP_COMPONENTS, OFX_IMAGE_EFFECT_PROP_PIXEL_DEPTH,
+    OFX_IMAGE_EFFECT_PROP_PROJECT_OFFSET, OFX_IMAGE_EFFECT_PROP_PROJECT_SIZE,
     OFX_IMAGE_EFFECT_PROP_REGION_OF_DEFINITION, OFX_IMAGE_EFFECT_PROP_REGION_OF_INTEREST,
     OFX_IMAGE_EFFECT_PROP_RENDER_SCALE, OFX_IMAGE_EFFECT_PROP_RENDER_WINDOW, OFX_IMAGE_PROP_BOUNDS,
     OFX_IMAGE_PROP_DATA, OFX_IMAGE_PROP_PIXEL_ASPECT_RATIO, OFX_IMAGE_PROP_REGION_OF_DEFINITION,
@@ -64,8 +65,8 @@ pub use action::*;
 use clip::{clip_handles, clip_region_of_definition, read_doubles, read_ints, render_window};
 use failure::{Failure, Outcome, fail, report, with_context};
 use geometry::{
-    PixelMap, Rect, clip_pixel_aspect, intersect, reads_remote_source, rect_text, render_scale,
-    set_frame, source_request, top_down,
+    PixelMap, Rect, clip_pixel_aspect, intersect, project_frame, reads_remote_source, rect_text,
+    render_scale, set_frame, source_request, top_down,
 };
 use images::{
     Image, check_abort, check_format, check_image, clear_window, fetch_image, read_window,

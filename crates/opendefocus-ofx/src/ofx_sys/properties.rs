@@ -95,6 +95,10 @@ pub const OFX_IMAGE_EFFECT_PROP_RENDER_WINDOW: &CStr = c"OfxImageEffectPropRende
 pub const OFX_IMAGE_EFFECT_PROP_REGION_OF_INTEREST: &CStr = c"OfxImageEffectPropRegionOfInterest";
 /// kOfxImageEffectPropRenderScale (ofxImageEffect.h:1381). Two doubles; excludes the pixel aspect ratio.
 pub const OFX_IMAGE_EFFECT_PROP_RENDER_SCALE: &CStr = c"OfxImageEffectPropRenderScale";
+/// kOfxImageEffectPropProjectSize (ofxImageEffect.h:1253). Two doubles, canonical units.
+pub const OFX_IMAGE_EFFECT_PROP_PROJECT_SIZE: &CStr = c"OfxImageEffectPropProjectSize";
+/// kOfxImageEffectPropProjectOffset (ofxImageEffect.h:1240). Two doubles, canonical units.
+pub const OFX_IMAGE_EFFECT_PROP_PROJECT_OFFSET: &CStr = c"OfxImageEffectPropProjectOffset";
 /// Prefix of the per-clip `RoI` out-args property, followed by the clip name (ofxImageEffect.h:182).
 pub const OFX_IMAGE_CLIP_PROP_ROI_PREFIX: &str = "OfxImageClipPropRoI_";
 /// kOfxPropTime (ofxCore.h:696)

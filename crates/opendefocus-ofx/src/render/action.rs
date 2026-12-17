@@ -5,11 +5,12 @@ use super::{
     Array2, Array3, CLIP_BOKEH, CLIP_DEPTH, CLIP_OUTPUT, CLIP_SOURCE, COMPONENTS_ALPHA,
     COMPONENTS_RGBA, DefocusMode, Failure, FilterMode, HostSuites, Image, Instance,
     OFX_IMAGE_CLIP_PROP_CONNECTED, OFX_PROP_TIME, OFX_STAT_FAILED, OFX_STAT_OK, OfxImageClipHandle,
-    OfxImageEffectHandle, OfxPropertySetHandle, OfxStatus, OfxTime, Outcome, Props, Rect,
+    OfxImageEffectHandle, OfxPropertySetHandle, OfxStatus, OfxTime, Outcome, PixelMap, Props, Rect,
     RenderSpecs, Settings, check_abort, check_format, check_image, clear_window, clip_handles,
-    clip_pixel_aspect, fail, fetch_image, instance_mut, intersect, read_effect_settings,
-    read_window, read_window_padded, reads_remote_source, rect_text, render_scale, render_window,
-    report, s, set_frame, source_request, stored_suites, top_down, with_context, write_window,
+    clip_pixel_aspect, fail, fetch_image, instance_mut, intersect, project_frame,
+    read_effect_settings, read_window, read_window_padded, reads_remote_source, rect_text,
+    render_scale, render_window, report, s, set_frame, source_request, stored_suites, top_down,
+    with_context, write_window,
 };
 
 /// The Render action. Returns `kOfxStatFailed` on any error; never unwinds.
@@ -148,7 +149,12 @@ pub(super) fn render_frame(
             "render window must lie inside the Source region of definition {context}"
         ));
     }
-    set_frame(settings, rod);
+    let map = PixelMap {
+        scale_x,
+        scale_y,
+        par,
+    };
+    let lens_frame = set_frame(settings, rod, project_frame(suites, effect, map));
     check_image(source, "Source", window, &[COMPONENTS_RGBA])
         .map_err(|e| with_context(e, &context))?;
     let depth_image = if depth_mode {
@@ -175,6 +181,7 @@ pub(super) fn render_frame(
         Frame {
             window,
             rod,
+            origin: lens_frame,
             context: &context,
         },
     )
@@ -187,6 +194,8 @@ pub(super) struct Frame<'a> {
     pub(super) window: Rect,
     /// Source region of definition; the frame the renderer's coordinates are defined in.
     pub(super) rod: Rect,
+    /// Origin of the renderer's frame coordinates; see `set_frame`.
+    pub(super) origin: Rect,
     /// Diagnostics appended to error messages.
     pub(super) context: &'a str,
 }
@@ -211,6 +220,7 @@ pub(super) fn draw(
     let Frame {
         window,
         rod,
+        origin,
         context,
     } = frame;
     check_image(output, "Output", window, &[COMPONENTS_RGBA])
@@ -258,8 +268,8 @@ pub(super) fn draw(
     // Frame coordinates follow the CLI `--render-mode striped` split: `color` covers the padded
     // request, and only `render_region` is written.
     let specs = RenderSpecs {
-        full_region: top_down(request, rod),
-        render_region: top_down(window, rod),
+        full_region: top_down(request, origin),
+        render_region: top_down(window, origin),
     };
     // The renderer works in place: the colour input goes in and the rendered result comes out.
     let mut result = color;
