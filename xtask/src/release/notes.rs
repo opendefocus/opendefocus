@@ -1,5 +1,6 @@
 //! Collects the "Release notes" sections of the pull requests merged since the previous release
-//! and puts them, grouped by kind, above the generated changelog of a release body.
+//! and puts them, grouped by kind and followed by the release's new contributors, above the generated
+//! changelog of a release body.
 use crate::util::crate_root;
 use anyhow::{Context, Result};
 use duct::cmd;
@@ -22,6 +23,10 @@ const GROUPS: [(&str, &[&str]); 4] = [
     ("Fixes", &["fix"]),
     ("Other changes", &[]),
 ];
+/// Heading of the list of authors whose first merged pull request is in the release.
+const NEW_CONTRIBUTORS_HEADING: &str = "New contributors";
+/// Most merged pull requests read per author to find their first; far above any author's count.
+const MERGED_LIMIT: &str = "1000";
 
 /// Arguments of `cargo xtask release-notes`.
 #[derive(clap::Args, Debug)]
@@ -49,6 +54,36 @@ struct PullRequest {
     title: String,
     /// Description in Markdown.
     body: String,
+    /// Account that opened the pull request.
+    author: Author,
+}
+
+/// The account that opened a pull request.
+#[derive(Deserialize, Debug)]
+struct Author {
+    /// GitHub login, without `@`.
+    login: String,
+    /// Whether the account is a bot or app, which is never listed as a contributor.
+    is_bot: bool,
+}
+
+/// A merged pull request of one author, read to find their first.
+#[derive(Deserialize, Debug)]
+struct Merged {
+    /// Number of the pull request.
+    number: u64,
+    /// Merge time in ISO 8601, which sorts chronologically as text.
+    #[serde(rename = "mergedAt")]
+    merged_at: String,
+}
+
+/// An author whose first merged pull request is in the release.
+#[derive(Debug, PartialEq, Eq)]
+struct NewContributor {
+    /// GitHub login, without `@`.
+    login: String,
+    /// Their first merged pull request.
+    number: u64,
 }
 
 /// Writes the release notes of the pull requests merged in `from..to` into the body file.
@@ -76,7 +111,7 @@ pub fn run(args: &Args) -> Result<()> {
             "--repo",
             &args.repository,
             "--json",
-            "number,title,body"
+            "number,title,body,author"
         )
         .read()
         .with_context(|| format!("Reading pull request #{number}"))?;
@@ -85,7 +120,10 @@ pub fn run(args: &Args) -> Result<()> {
     pull_requests.reverse(); // git log lists the newest first
     let body = fs::read_to_string(&args.body)
         .with_context(|| format!("Reading {}", args.body.display()))?;
-    let notes = render(&pull_requests, &args.repository);
+    let newcomers = new_contributors(&pull_requests, |login| {
+        first_merged(login, &args.repository)
+    })?;
+    let notes = render(&pull_requests, &newcomers, &args.repository);
     fs::write(&args.body, splice(&body, &notes))
         .with_context(|| format!("Writing {}", args.body.display()))?;
     println!(
@@ -97,6 +135,65 @@ pub fn run(args: &Args) -> Result<()> {
         pull_requests.len()
     );
     Ok(())
+}
+
+/// Returns the number of the first merged pull request of `login` in `repository`, or `None` when
+/// the author has none.
+///
+/// # Errors
+/// Fails when the GitHub CLI fails or returns unexpected JSON.
+fn first_merged(login: &str, repository: &str) -> Result<Option<u64>> {
+    let json = cmd!(
+        "gh",
+        "pr",
+        "list",
+        "--repo",
+        repository,
+        "--author",
+        login,
+        "--state",
+        "merged",
+        "--limit",
+        MERGED_LIMIT,
+        "--json",
+        "number,mergedAt"
+    )
+    .read()
+    .with_context(|| format!("Listing the merged pull requests of {login}"))?;
+    let merged: Vec<Merged> = serde_json::from_str(&json)?;
+    Ok(merged
+        .into_iter()
+        .min_by(|a, b| a.merged_at.cmp(&b.merged_at))
+        .map(|pull| pull.number))
+}
+
+/// Returns the authors of `pull_requests` whose first merged pull request, as `first_merged`
+/// reports it, is one of them, in order of that pull request. Bots are skipped.
+///
+/// # Errors
+/// Fails when `first_merged` fails.
+fn new_contributors(
+    pull_requests: &[PullRequest],
+    mut first_merged: impl FnMut(&str) -> Result<Option<u64>>,
+) -> Result<Vec<NewContributor>> {
+    let mut newcomers = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for pull in pull_requests {
+        let login = &pull.author.login;
+        if pull.author.is_bot || !seen.insert(login.as_str()) {
+            continue;
+        }
+        if let Some(number) = first_merged(login)?
+            && pull_requests.iter().any(|other| other.number == number)
+        {
+            newcomers.push(NewContributor {
+                login: login.clone(),
+                number,
+            });
+        }
+    }
+    newcomers.sort_by_key(|newcomer| newcomer.number);
+    Ok(newcomers)
 }
 
 /// Returns the pull request number of a squash-merged commit subject, which GitHub ends with
@@ -152,10 +249,10 @@ fn split_title(title: &str) -> (&str, String) {
     (kind, capitalised)
 }
 
-/// Formats the notes of the pull requests that have them, grouped by kind and followed by a rule
-/// that separates them from the changelog, between the markers. Returns an empty string when
-/// none has notes.
-fn render(pull_requests: &[PullRequest], repository: &str) -> String {
+/// Formats the notes of the pull requests that have them, grouped by kind, then the new
+/// contributors, followed by a rule that separates them from the changelog, between the markers.
+/// Returns an empty string when there is neither.
+fn render(pull_requests: &[PullRequest], newcomers: &[NewContributor], repository: &str) -> String {
     let mut groups: Vec<String> = vec![String::new(); GROUPS.len()];
     for pull in pull_requests {
         let Some(notes) = section(&pull.body) else {
@@ -172,7 +269,7 @@ fn render(pull_requests: &[PullRequest], repository: &str) -> String {
         );
         groups[group].push_str(&entry);
     }
-    if groups.iter().all(String::is_empty) {
+    if groups.iter().all(String::is_empty) && newcomers.is_empty() {
         return String::new();
     }
     let mut text = format!("{START_MARKER}\n## What changed\n\n");
@@ -181,6 +278,19 @@ fn render(pull_requests: &[PullRequest], repository: &str) -> String {
             let group = format!("### {heading}\n\n{entries}");
             text.push_str(&group);
         }
+    }
+    if !newcomers.is_empty() {
+        let list = newcomers
+            .iter()
+            .map(|NewContributor { login, number }| {
+                format!(
+                    "- @{login} made their first contribution in [#{number}](https://github.com/{repository}/pull/{number})\n"
+                )
+            })
+            .collect::<Vec<_>>()
+            .concat();
+        let section = format!("### {NEW_CONTRIBUTORS_HEADING}\n\n{list}\n");
+        text.push_str(&section);
     }
     text.push_str("---\n");
     text.push_str(END_MARKER);
@@ -204,12 +314,21 @@ fn splice(body: &str, notes: &str) -> String {
 mod tests {
     use super::*;
 
-    /// Builds a pull request.
+    /// Builds a pull request by a maintainer.
     fn pull(number: u64, title: &str, body: &str) -> PullRequest {
+        by(number, title, body, "maintainer", false)
+    }
+
+    /// Builds a pull request by `login`.
+    fn by(number: u64, title: &str, body: &str, login: &str, is_bot: bool) -> PullRequest {
         PullRequest {
             number,
             title: title.into(),
             body: body.into(),
+            author: Author {
+                login: login.into(),
+                is_bot,
+            },
         }
     }
 
@@ -258,7 +377,7 @@ mod tests {
             pull(3, "feat: add x", "## Release notes\nNew X."),
             pull(4, "docs: y", "## Release notes\nBetter docs."),
         ];
-        let text = render(&pulls, "o/r");
+        let text = render(&pulls, &[], "o/r");
         let features = text.find("### New features").unwrap();
         let performance = text.find("### Performance").unwrap();
         let other = text.find("### Other changes").unwrap();
@@ -272,18 +391,63 @@ mod tests {
         assert!(
             text.starts_with(START_MARKER) && text.ends_with(&format!("---\n{END_MARKER}\n\n"))
         );
-        assert_eq!(render(&pulls[1..2], "o/r"), "");
+        assert_eq!(render(&pulls[1..2], &[], "o/r"), "");
     }
 
     /// Verifies that the notes go above the changelog and that a second run replaces them.
     #[test]
     fn test_splice_replaces_earlier_notes() {
-        let notes = render(&[pull(1, "feat: x", "## Release notes\nNew.")], "o/r");
+        let notes = render(&[pull(1, "feat: x", "## Release notes\nNew.")], &[], "o/r");
         let once = splice("## [0.3.0]\n- feat: x\n", &notes);
         assert!(once.starts_with(START_MARKER));
         assert!(once.ends_with(&format!("{END_MARKER}\n\n## [0.3.0]\n- feat: x\n")));
         assert_eq!(splice(&once, &notes), once);
         assert_eq!(splice(&once, ""), "## [0.3.0]\n- feat: x\n");
         assert_eq!(strip_comments("a<!-- b -->c<!-- open"), "ac");
+    }
+
+    /// Verifies that only non-bot authors whose first merged pull request is in the range are
+    /// listed, once each, in order of that pull request.
+    #[test]
+    fn test_new_contributors_are_first_timers_only() {
+        let pulls = [
+            by(5, "fix: b", "", "second", false),
+            by(4, "feat: a", "", "newcomer", false),
+            by(6, "fix: c", "", "newcomer", false),
+            by(7, "chore: d", "", "app/dependabot", true),
+            by(8, "fix: e", "", "veteran", false),
+        ];
+        let first = |login: &str| -> Result<Option<u64>> {
+            Ok(match login {
+                "newcomer" => Some(4),
+                "second" => Some(5),
+                "veteran" => Some(2),
+                other => panic!("{other} was looked up"),
+            })
+        };
+        let newcomers = new_contributors(&pulls, first).unwrap();
+        let listed: Vec<_> = newcomers
+            .iter()
+            .map(|n| (n.login.as_str(), n.number))
+            .collect();
+        assert_eq!(listed, [("newcomer", 4), ("second", 5)]);
+    }
+
+    /// Verifies the section's text, and that it renders without any release notes.
+    #[test]
+    fn test_render_lists_new_contributors() {
+        let newcomers = [NewContributor {
+            login: "max".into(),
+            number: 9,
+        }];
+        let text = render(
+            &[pull(9, "feat: x", "## Release notes\nNone")],
+            &newcomers,
+            "o/r",
+        );
+        assert!(text.contains(
+            "### New contributors\n\n- @max made their first contribution in [#9](https://github.com/o/r/pull/9)\n\n---\n"
+        ));
+        assert!(!text.contains("### New features"));
     }
 }
