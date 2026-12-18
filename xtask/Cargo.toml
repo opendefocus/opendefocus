@@ -24,7 +24,7 @@ async-compression = { version = "0.4.50", default-features = false, features = [
 ] }
 astral-tokio-tar = { version = "0.7.0", default-features = false }
 html-to-markdown-rs = { version = "3.17.2", default-features = false }
-naga = { version = "30.0.1", features = ["wgsl-in", "spv-out"] }
+naga = { version = "31.0.1", features = ["wgsl-in", "spv-out"] }
 toml = { version = "1.1.7", default-features = false, features = ["std", "parse", "serde"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "exr"] }
 exr = { version = "1.74", default-features = false }
