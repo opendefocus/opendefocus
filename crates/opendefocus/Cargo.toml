@@ -1,6 +1,6 @@
 [package]
 name = "opendefocus"
-description = "An advanced open-source convolution library for image post-processing"
+description = "Lens-accurate defocus for images and VFX, rendered on the GPU"
 version.workspace = true
 readme.workspace = true
 authors.workspace = true
