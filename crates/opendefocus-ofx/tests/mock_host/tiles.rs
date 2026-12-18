@@ -307,16 +307,7 @@ fn hardware_lens_effects_follow_the_project_when_the_source_is_larger() {
     let colour = tile_scene_colour();
     let render = |rod: [c_int; 4]| {
         let (w, h) = ((rod[2] - rod[0]) as usize, (rod[3] - rod[1]) as usize);
-        // The scene sits on the project; pixels outside it repeat its edge.
-        let mut source = vec![0.0_f32; w * h * 4];
-        for y in 0..h {
-            for x in 0..w {
-                let px = (x as c_int + rod[0]).clamp(0, TILE_W as c_int - 1) as usize;
-                let py = (y as c_int + rod[1]).clamp(0, TILE_H as c_int - 1) as usize;
-                let (dst, src) = ((y * w + x) * 4, (py * TILE_W + px) * 4);
-                source[dst..dst + 4].copy_from_slice(&colour[src..src + 4]);
-            }
-        }
+        let source = scene_with_repeated_edges(&colour, rod);
         session.set_clip_image("Source", rod, 4, &source, false);
         session.set_clip_image("Output", rod, 4, &vec![0.0; w * h * 4], false);
         assert_eq!(
@@ -376,4 +367,95 @@ fn hardware_lens_effects_follow_the_project_when_the_source_is_larger() {
         .map(|(a, b)| (a - b).abs())
         .fold(0.0_f32, f32::max);
     assert!(worst < 1.0e-3, "max abs diff with a clip format {worst}");
+}
+
+/// The scene on the project at the origin, extended over `rod` by repeating its edge pixels.
+fn scene_with_repeated_edges(colour: &[f32], rod: [c_int; 4]) -> Vec<f32> {
+    let (w, h) = ((rod[2] - rod[0]) as usize, (rod[3] - rod[1]) as usize);
+    let mut source = vec![0.0_f32; w * h * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let px = (x as c_int + rod[0]).clamp(0, TILE_W as c_int - 1) as usize;
+            let py = (y as c_int + rod[1]).clamp(0, TILE_H as c_int - 1) as usize;
+            let (dst, src) = ((y * w + x) * 4, (py * TILE_W + px) * 4);
+            source[dst..dst + 4].copy_from_slice(&colour[src..src + 4]);
+        }
+    }
+    source
+}
+
+/// Checks that a Source much larger than the project is rendered whole, and that astigmatism,
+/// which reads support from all over the Source, gives the same result in tiles as in one render.
+#[test]
+#[ignore = "needs a WGPU adapter"]
+fn hardware_astigmatism_tiles_match_the_full_frame_when_the_source_is_larger() {
+    let session = ready_session();
+    session.set_param_value("size", Value::Double(6.0));
+    session.set_param_value("astigmatismEnable", Value::Int(1));
+    session.set_param_value("astigmatismAmount", Value::Double(0.8));
+    session.set_project([0.0, 0.0], [TILE_W as f64, TILE_H as f64]);
+    session.set_clip_format("Output", FULL);
+    let colour = tile_scene_colour();
+    let rod: [c_int; 4] = [-96, -80, TILE_W as c_int + 96, TILE_H as c_int + 80];
+    let (w, h) = ((rod[2] - rod[0]) as usize, (rod[3] - rod[1]) as usize);
+    let source = scene_with_repeated_edges(&colour, rod);
+
+    session.set_clip_image("Source", rod, 4, &source, false);
+    session.set_clip_image("Output", rod, 4, &vec![0.0; w * h * 4], false);
+    assert_eq!(
+        session.render(rod, 0.0),
+        OFX_STAT_OK,
+        "message: {:?}",
+        session.last_message()
+    );
+    let full = session.clip_logical("Output");
+    // The whole bounding box is rendered, not only the project: outside it the picture is
+    // finite and not left empty.
+    assert!(full.iter().all(|v| v.is_finite()));
+    let corner = &full[..4];
+    assert!(
+        corner[3] > 0.0,
+        "the corner of the box is empty: {corner:?}"
+    );
+
+    let mut stitched = vec![f32::NAN; w * h * 4];
+    for window in grid(&[-96, -30, 60, 192], &[-80, 0, 50, 160]) {
+        let (status, roi) = session.regions_of_interest(Some(window.map(f64::from)), 0.0);
+        assert_eq!(status, OFX_STAT_OK, "message: {:?}", session.last_message());
+        let source_roi = roi_of(roi, "Source");
+        let relative = [
+            source_roi[0] - rod[0],
+            source_roi[1] - rod[1],
+            source_roi[2] - rod[0],
+            source_roi[3] - rod[1],
+        ];
+        session.set_clip_image_with_rod(
+            "Source",
+            source_roi,
+            rod,
+            4,
+            &crop_rows(&source, w, relative),
+            false,
+        );
+        let (tw, th) = (
+            (window[2] - window[0]) as usize,
+            (window[3] - window[1]) as usize,
+        );
+        session.set_clip_image("Output", window, 4, &vec![0.0; tw * th * 4], false);
+        assert_eq!(
+            session.render(window, 0.0),
+            OFX_STAT_OK,
+            "message: {:?}",
+            session.last_message()
+        );
+        let tile = session.clip_logical("Output");
+        for y in window[1]..window[3] {
+            for x in window[0]..window[2] {
+                let src = ((y - window[1]) as usize * tw + (x - window[0]) as usize) * 4;
+                let dst = ((y - rod[1]) as usize * w + (x - rod[0]) as usize) * 4;
+                stitched[dst..dst + 4].copy_from_slice(&tile[src..src + 4]);
+            }
+        }
+    }
+    assert_stitched_matches_full(&full, &stitched);
 }
