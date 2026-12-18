@@ -168,3 +168,18 @@ fn frame_follows_the_project_not_the_source() {
         (100.0, 50.0)
     );
 }
+
+/// Checks that astigmatism pads by the whole Source, which can be larger than the frame the
+/// renderer sizes its own padding by, and that nothing else does.
+#[test]
+fn astigmatism_pads_by_the_larger_side_of_the_source() {
+    let rod = Rect::from_ints([-96, -80, 192, 160]);
+    let mut settings = Settings::default();
+    assert_eq!(source_padding(40, &settings, rod), 40);
+    settings.non_uniform.astigmatism.enable = true;
+    settings.non_uniform.astigmatism.amount = 0.5;
+    assert_eq!(source_padding(40, &settings, rod), 288);
+    assert_eq!(source_padding(400, &settings, rod), 400);
+    settings.non_uniform.astigmatism.amount = 0.0;
+    assert_eq!(source_padding(40, &settings, rod), 40);
+}

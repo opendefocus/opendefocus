@@ -8,8 +8,8 @@ use super::{
     OFX_PROP_TIME, OFX_STAT_FAILED, OFX_STAT_OK, OFX_STAT_REPLY_DEFAULT, OfxImageEffectHandle,
     OfxPropertySetHandle, OfxStatus, Outcome, PixelMap, Props, Rect, c_string, clip_handles,
     clip_pixel_aspect, clip_region_of_definition, fail, instance_mut, lens_frame, read_doubles,
-    read_effect_settings, reads_remote_source, render_scale, report, set_frame, source_request,
-    stored_suites,
+    read_effect_settings, reads_remote_source, render_scale, report, set_frame, source_padding,
+    source_request, stored_suites,
 };
 
 /// Writes one clip's `RoI` into the `GetRegionsOfInterest` out-args, in canonical coordinates.
@@ -87,7 +87,7 @@ pub(super) fn try_regions_of_interest(
     let request = source_request(
         roi,
         rod,
-        renderer.padding(&settings),
+        source_padding(renderer.padding(&settings), &settings, rod),
         reads_remote_source(&settings),
     );
     set_roi(&out_props, "Source", map, request)?;

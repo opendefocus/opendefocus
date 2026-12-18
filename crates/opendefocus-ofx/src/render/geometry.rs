@@ -72,6 +72,19 @@ pub(super) fn source_request(window: Rect, rod: Rect, padding: u32, remote: bool
     }
 }
 
+/// The padding in pixels for [`source_request`]: the renderer's own, and with astigmatism, which
+/// can fold support from anywhere in the Source, the larger side of the Source region of
+/// definition. The renderer sizes its padding by the frame, which a larger Source exceeds.
+pub(super) fn source_padding(renderer_padding: u32, settings: &Settings, rod: Rect) -> u32 {
+    let astigmatism = &settings.non_uniform.astigmatism;
+    if astigmatism.enable && astigmatism.amount != 0.0 {
+        let side = u32::try_from(rod.width().max(rod.height())).unwrap_or(u32::MAX);
+        renderer_padding.max(side)
+    } else {
+        renderer_padding
+    }
+}
+
 /// An OFX rectangle in the renderer's frame coordinates: the origin is the top-left corner of
 /// `rod` and y grows downwards (OFX row `rod.y2 - 1` is the top row).
 pub(super) fn top_down(rect: Rect, rod: Rect) -> IVector4 {

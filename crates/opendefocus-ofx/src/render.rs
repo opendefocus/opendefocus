@@ -66,7 +66,7 @@ use clip::{clip_handles, clip_region_of_definition, read_doubles, read_ints, ren
 use failure::{Failure, Outcome, fail, report, with_context};
 use geometry::{
     PixelMap, Rect, clip_pixel_aspect, intersect, lens_frame, reads_remote_source, rect_text,
-    render_scale, set_frame, source_request, top_down,
+    render_scale, set_frame, source_padding, source_request, top_down,
 };
 use images::{
     Image, check_abort, check_format, check_image, clear_window, fetch_image, read_window,
