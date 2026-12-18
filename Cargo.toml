@@ -63,8 +63,8 @@ license = "EUPL-1.2"
 repository = "https://github.com/opendefocus/opendefocus"
 homepage = "https://opendefocus.github.io/opendefocus"
 documentation = "https://docs.rs/opendefocus/"
-keywords = ["defocus", "convolution", "image-processing"]
-categories = ["multimedia", "graphics"]
+keywords = ["defocus", "bokeh", "depth-of-field", "vfx", "gpu"]
+categories = ["multimedia::images", "rendering", "graphics"]
 readme = "README.md"
 
 [profile.release.build-override]
