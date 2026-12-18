@@ -10,6 +10,7 @@ use crate::ofx_sys::{
     OFX_IMAGE_CLIP_PROP_COMPONENTS_OUTPUT, OFX_IMAGE_CLIP_PROP_DEPTH_OUTPUT,
     OFX_IMAGE_CLIP_PROP_OPTIONAL, OFX_IMAGE_COMPONENT_ALPHA, OFX_IMAGE_COMPONENT_RGBA,
     OFX_IMAGE_EFFECT_ACTION_DESCRIBE_IN_CONTEXT, OFX_IMAGE_EFFECT_ACTION_GET_CLIP_PREFERENCES,
+    OFX_IMAGE_EFFECT_ACTION_GET_REGION_OF_DEFINITION,
     OFX_IMAGE_EFFECT_ACTION_GET_REGIONS_OF_INTEREST, OFX_IMAGE_EFFECT_ACTION_IS_IDENTITY,
     OFX_IMAGE_EFFECT_ACTION_RENDER, OFX_IMAGE_EFFECT_CONTEXT_FILTER,
     OFX_IMAGE_EFFECT_CONTEXT_GENERAL, OFX_IMAGE_EFFECT_PLUGIN_API,
@@ -48,6 +49,8 @@ const PLUGIN_GROUPING: &CStr = c"OpenDefocus";
 const CLIP_SOURCE: &CStr = c"Source";
 /// Name of the optional clip that carries the depth map.
 const CLIP_DEPTH: &CStr = c"Depth";
+/// Name of the optional clip that carries the bokeh image for the Image filter type.
+const CLIP_BOKEH: &CStr = c"Bokeh";
 /// Name of the output clip the render writes into.
 const CLIP_OUTPUT: &CStr = c"Output";
 
@@ -160,6 +163,7 @@ const HANDLE_ACTIONS: &[&CStr] = &[
     OFX_ACTION_DESTROY_INSTANCE,
     OFX_IMAGE_EFFECT_ACTION_RENDER,
     OFX_IMAGE_EFFECT_ACTION_GET_REGIONS_OF_INTEREST,
+    OFX_IMAGE_EFFECT_ACTION_GET_REGION_OF_DEFINITION,
     OFX_IMAGE_EFFECT_ACTION_IS_IDENTITY,
     OFX_IMAGE_EFFECT_ACTION_GET_CLIP_PREFERENCES,
     OFX_ACTION_INSTANCE_CHANGED,
@@ -193,6 +197,9 @@ fn dispatch(
     }
     if action == OFX_IMAGE_EFFECT_ACTION_GET_REGIONS_OF_INTEREST {
         return render::regions_of_interest(handle, in_args, out_args);
+    }
+    if action == OFX_IMAGE_EFFECT_ACTION_GET_REGION_OF_DEFINITION {
+        return render::region_of_definition(handle, in_args, out_args);
     }
     if action == OFX_IMAGE_EFFECT_ACTION_GET_CLIP_PREFERENCES {
         return status(clip_preferences(out_args));
@@ -360,7 +367,7 @@ fn describe(effect: OfxImageEffectHandle) -> Result<()> {
         (OFX_IMAGE_EFFECT_PROP_TEMPORAL_CLIP_ACCESS, 0),
         (OFX_IMAGE_EFFECT_PROP_SUPPORTS_MULTIPLE_CLIP_DEPTHS, 0),
         (OFX_IMAGE_EFFECT_PLUGIN_PROP_FIELD_RENDER_TWICE_ALWAYS, 0),
-        (OFX_IMAGE_EFFECT_PROP_SUPPORTS_MULTI_RESOLUTION, 0),
+        (OFX_IMAGE_EFFECT_PROP_SUPPORTS_MULTI_RESOLUTION, 1),
         (OFX_IMAGE_EFFECT_PLUGIN_PROP_HOST_FRAME_THREADING, 0),
         (OFX_IMAGE_EFFECT_PROP_SUPPORTS_MULTIPLE_CLIP_PARS, 0),
     ] {
@@ -384,6 +391,13 @@ fn describe_in_context(effect: OfxImageEffectHandle) -> Result<()> {
         &suites,
         effect,
         CLIP_DEPTH,
+        true,
+        &[OFX_IMAGE_COMPONENT_RGBA, OFX_IMAGE_COMPONENT_ALPHA],
+    )?;
+    define_clip(
+        &suites,
+        effect,
+        CLIP_BOKEH,
         true,
         &[OFX_IMAGE_COMPONENT_RGBA, OFX_IMAGE_COMPONENT_ALPHA],
     )?;

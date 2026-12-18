@@ -206,17 +206,6 @@ fn regions_of_interest_for_an_empty_window_keeps_the_host_default() {
 /// Checks that every fetched image is released when a render fails.
 #[test]
 fn images_are_released_on_every_failure_path() {
-    // Depth is fetched and rejected after Source and Output were fetched.
-    {
-        let session = ready_session();
-        session.set_param_value("defocusMode", Value::Int(1));
-        session.set_clip_image("Source", [0, 0, 16, 16], 4, &vec![0.0; 16 * 16 * 4], false);
-        session.set_clip_image("Depth", [0, 0, 8, 8], 4, &vec![0.0; 8 * 8 * 4], false);
-        session.set_clip_image("Output", [0, 0, 16, 16], 4, &vec![0.0; 16 * 16 * 4], false);
-        assert_eq!(session.render([0, 0, 16, 16], 0.0), OFX_STAT_FAILED);
-        assert_eq!(session.images_fetched(), 3);
-        assert_eq!(session.images_released(), 3);
-    }
     // Output is fetched and rejected after Source was fetched.
     {
         let session = ready_session();

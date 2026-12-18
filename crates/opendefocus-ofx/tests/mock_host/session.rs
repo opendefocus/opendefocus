@@ -1,6 +1,10 @@
 //! Test session for the mock host: installs the host and plugin for one test, runs actions, and exposes clips, parameters and results for assertions.
 
 use super::*;
+use opendefocus_ofx::ofx_sys::{
+    OFX_IMAGE_CLIP_PROP_FORMAT, OFX_IMAGE_EFFECT_PROP_PROJECT_OFFSET,
+    OFX_IMAGE_EFFECT_PROP_PROJECT_SIZE,
+};
 
 /// One mock host session. Holds the test serialization lock for its lifetime, resets the
 /// mock state, passes a host to the plugin, and calls Unload on drop.
@@ -310,6 +314,52 @@ impl Session {
                 0,
                 Value::Double(par),
             );
+        }
+    }
+
+    /// Reports a format on the named clip, as Natron does.
+    ///
+    /// # Panics
+    ///
+    /// Panics if no clip named `name` was defined by `DescribeInContext`.
+    pub fn set_clip_format(&self, name: &str, format: [c_int; 4]) {
+        let props = with(|s| {
+            s.clips
+                .iter()
+                .find(|c| c.name == name)
+                .expect("clip is defined by Describe in context")
+                .props
+        });
+        for (index, value) in format.into_iter().enumerate() {
+            store(
+                (
+                    props,
+                    OFX_IMAGE_CLIP_PROP_FORMAT.to_string_lossy().into_owned(),
+                ),
+                index.try_into().expect("four entries"),
+                Value::Int(value),
+            );
+        }
+    }
+
+    /// Reports a project offset and size in canonical units on the instance, as hosts do.
+    ///
+    /// # Panics
+    ///
+    /// Never: each property has two entries.
+    pub fn set_project(&self, offset: [f64; 2], size: [f64; 2]) {
+        let props = self.effect_props();
+        for (name, values) in [
+            (OFX_IMAGE_EFFECT_PROP_PROJECT_OFFSET, offset),
+            (OFX_IMAGE_EFFECT_PROP_PROJECT_SIZE, size),
+        ] {
+            for (index, value) in values.into_iter().enumerate() {
+                store(
+                    (props, name.to_string_lossy().into_owned()),
+                    index.try_into().expect("two entries"),
+                    Value::Double(value),
+                );
+            }
         }
     }
 

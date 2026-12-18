@@ -68,6 +68,9 @@ pub const OFX_IMAGE_PROP_ROW_BYTES: &CStr = c"OfxImagePropRowBytes";
 pub const OFX_IMAGE_PROP_BOUNDS: &CStr = c"OfxImagePropBounds";
 /// kOfxImagePropPixelAspectRatio (ofxImageEffect.h:1283). Also a clip property.
 pub const OFX_IMAGE_PROP_PIXEL_ASPECT_RATIO: &CStr = c"OfxImagePropPixelAspectRatio";
+/// kOfxImageEffectPropRegionOfDefinition (ofxImageEffect.h:1000)
+pub const OFX_IMAGE_EFFECT_PROP_REGION_OF_DEFINITION: &CStr =
+    c"OfxImageEffectPropRegionOfDefinition";
 /// kOfxImagePropRegionOfDefinition (ofxImageEffect.h:1565)
 pub const OFX_IMAGE_PROP_REGION_OF_DEFINITION: &CStr = c"OfxImagePropRegionOfDefinition";
 /// kOfxImageEffectPropPixelDepth (ofxImageEffect.h:1092)
@@ -92,6 +95,13 @@ pub const OFX_IMAGE_EFFECT_PROP_RENDER_WINDOW: &CStr = c"OfxImageEffectPropRende
 pub const OFX_IMAGE_EFFECT_PROP_REGION_OF_INTEREST: &CStr = c"OfxImageEffectPropRegionOfInterest";
 /// kOfxImageEffectPropRenderScale (ofxImageEffect.h:1381). Two doubles; excludes the pixel aspect ratio.
 pub const OFX_IMAGE_EFFECT_PROP_RENDER_SCALE: &CStr = c"OfxImageEffectPropRenderScale";
+/// kOfxImageEffectPropProjectSize (ofxImageEffect.h:1253). Two doubles, canonical units.
+pub const OFX_IMAGE_EFFECT_PROP_PROJECT_SIZE: &CStr = c"OfxImageEffectPropProjectSize";
+/// kOfxImageEffectPropProjectOffset (ofxImageEffect.h:1240). Two doubles, canonical units.
+pub const OFX_IMAGE_EFFECT_PROP_PROJECT_OFFSET: &CStr = c"OfxImageEffectPropProjectOffset";
+/// kOfxImageClipPropFormat, a Natron extension (ofxNatron.h): the clip's format as four ints in
+/// full-resolution pixels.
+pub const OFX_IMAGE_CLIP_PROP_FORMAT: &CStr = c"OfxImageClipPropFormat";
 /// Prefix of the per-clip `RoI` out-args property, followed by the clip name (ofxImageEffect.h:182).
 pub const OFX_IMAGE_CLIP_PROP_ROI_PREFIX: &str = "OfxImageClipPropRoI_";
 /// kOfxPropTime (ofxCore.h:696)

@@ -2,13 +2,15 @@
 //! images, and draws the window through the Adaptive WGPU renderer.
 
 use super::{
-    Array2, CLIP_DEPTH, CLIP_OUTPUT, CLIP_SOURCE, COMPONENTS_ALPHA, COMPONENTS_RGBA, DefocusMode,
-    Failure, HostSuites, Image, Instance, OFX_IMAGE_CLIP_PROP_CONNECTED, OFX_PROP_TIME,
-    OFX_STAT_FAILED, OFX_STAT_OK, OfxImageClipHandle, OfxImageEffectHandle, OfxPropertySetHandle,
-    OfxStatus, OfxTime, Outcome, Props, Rect, RenderSpecs, Settings, check_abort, check_image,
-    clear_window, clip_handles, clip_pixel_aspect, fail, fetch_image, instance_mut, intersect,
-    read_effect_settings, read_window, reads_remote_source, rect_text, render_scale, render_window,
-    report, s, set_frame, source_request, stored_suites, top_down, with_context, write_window,
+    Array2, Array3, CLIP_BOKEH, CLIP_DEPTH, CLIP_OUTPUT, CLIP_SOURCE, COMPONENTS_ALPHA,
+    COMPONENTS_RGBA, DefocusMode, Failure, FilterMode, HostSuites, Image, Instance,
+    OFX_IMAGE_CLIP_PROP_CONNECTED, OFX_PROP_TIME, OFX_STAT_FAILED, OFX_STAT_OK, OfxImageClipHandle,
+    OfxImageEffectHandle, OfxPropertySetHandle, OfxStatus, OfxTime, Outcome, PixelMap, Props, Rect,
+    RenderSpecs, Settings, check_abort, check_format, check_image, clear_window, clip_handles,
+    clip_pixel_aspect, fail, fetch_image, instance_mut, intersect, lens_frame,
+    read_effect_settings, read_window, read_window_padded, reads_remote_source, rect_text,
+    render_scale, render_window, report, s, set_frame, source_padding, source_request,
+    stored_suites, top_down, with_context, write_window,
 };
 
 /// The Render action. Returns `kOfxStatFailed` on any error; never unwinds.
@@ -51,6 +53,16 @@ pub(super) fn try_render(
         return fail("Depth clip is not connected");
     }
 
+    let bokeh_clip = if settings.render.filter.mode() == FilterMode::Image {
+        let (clip, props) = clip_handles(&suites, effect, CLIP_BOKEH)?;
+        if Props::new(props, suites.property).get_int(OFX_IMAGE_CLIP_PROP_CONNECTED, 0)? == 0 {
+            return fail("Bokeh clip is not connected");
+        }
+        Some(clip)
+    } else {
+        None
+    };
+
     let (source_clip, source_props) = clip_handles(&suites, effect, CLIP_SOURCE)?;
     let (output_clip, _) = clip_handles(&suites, effect, CLIP_OUTPUT)?;
     let par = clip_pixel_aspect(source_props, &suites);
@@ -67,6 +79,7 @@ pub(super) fn try_render(
         FrameInputs {
             depth_mode,
             depth_clip,
+            bokeh_clip,
             time,
             window,
             par,
@@ -87,6 +100,8 @@ pub(super) struct FrameInputs {
     pub(super) depth_mode: bool,
     /// Handle of the Depth clip; only fetched when `depth_mode` is set.
     pub(super) depth_clip: OfxImageClipHandle,
+    /// Handle of the Bokeh clip; set only when the Image filter type needs it.
+    pub(super) bokeh_clip: Option<OfxImageClipHandle>,
     /// Render time, passed to every image fetch.
     pub(super) time: OfxTime,
     /// Output window in full-frame pixel coordinates.
@@ -114,6 +129,7 @@ pub(super) fn render_frame(
     let FrameInputs {
         depth_mode,
         depth_clip,
+        bokeh_clip,
         time,
         window,
         par,
@@ -133,22 +149,27 @@ pub(super) fn render_frame(
             "render window must lie inside the Source region of definition {context}"
         ));
     }
-    set_frame(settings, rod);
+    let map = PixelMap {
+        scale_x,
+        scale_y,
+        par,
+    };
+    let (_, output_props) = clip_handles(suites, effect, CLIP_OUTPUT)?;
+    let lens_frame = set_frame(settings, rod, lens_frame(suites, effect, output_props, map));
     check_image(source, "Source", window, &[COMPONENTS_RGBA])
         .map_err(|e| with_context(e, &context))?;
     let depth_image = if depth_mode {
         let image = fetch_image(suites, depth_clip, time, "Depth")?;
-        check_image(
-            &image,
-            "Depth",
-            window,
-            &[COMPONENTS_RGBA, COMPONENTS_ALPHA],
-        )
-        .map_err(|e| with_context(e, &context))?;
+        // Depth need not cover the window: pixels outside its bounds read as zero in `draw`.
+        check_format(&image, "Depth", &[COMPONENTS_RGBA, COMPONENTS_ALPHA])
+            .map_err(|e| with_context(e, &context))?;
         Some(image)
     } else {
         None
     };
+    let filter = bokeh_clip
+        .map(|clip| read_bokeh(suites, clip, time).map_err(|e| with_context(e, &context)))
+        .transpose()?;
     draw(
         suites,
         effect,
@@ -156,10 +177,12 @@ pub(super) fn render_frame(
         settings,
         source,
         depth_image.as_ref(),
+        filter,
         output,
         Frame {
             window,
             rod,
+            origin: lens_frame,
             context: &context,
         },
     )
@@ -172,12 +195,14 @@ pub(super) struct Frame<'a> {
     pub(super) window: Rect,
     /// Source region of definition; the frame the renderer's coordinates are defined in.
     pub(super) rod: Rect,
+    /// Origin of the renderer's frame coordinates; see `set_frame`.
+    pub(super) origin: Rect,
     /// Diagnostics appended to error messages.
     pub(super) context: &'a str,
 }
 /// Renders the window into `output`. The request is the window grown by the renderer's padding and
-/// clamped to the region of definition and to the bounds of every input image, so a host image
-/// that is a pixel smaller than the padded request still renders the window.
+/// clamped to the region of definition and to the Source bounds, so a Source a pixel smaller than
+/// the padded request still renders the window. Depth outside its own bounds reads as zero.
 #[allow(
     clippy::too_many_arguments,
     reason = "the draw step takes the independent host handles, instance state and frame inputs it needs"
@@ -189,12 +214,14 @@ pub(super) fn draw(
     settings: &Settings,
     source: &Image<'_>,
     depth_image: Option<&Image<'_>>,
+    filter: Option<Array3<f32>>,
     output: &mut Image<'_>,
     frame: Frame<'_>,
 ) -> Outcome<()> {
     let Frame {
         window,
         rod,
+        origin,
         context,
     } = frame;
     check_image(output, "Output", window, &[COMPONENTS_RGBA])
@@ -204,13 +231,10 @@ pub(super) fn draw(
     let padded = source_request(
         window,
         rod,
-        renderer.padding(settings),
+        source_padding(renderer.padding(settings), settings, rod),
         reads_remote_source(settings),
     );
-    let mut request = intersect(padded, source.bounds);
-    if let Some(image) = depth_image {
-        request = intersect(request, image.bounds);
-    }
+    let request = intersect(padded, source.bounds);
     if !request.contains(window) {
         return fail(format!(
             "Source image bounds do not cover the requested region {context}"
@@ -220,13 +244,8 @@ pub(super) fn draw(
         .map_err(|e| with_context(e, context))?;
     let depth_channels = match depth_image {
         Some(image) => Some(
-            check_image(
-                image,
-                "Depth",
-                request,
-                &[COMPONENTS_RGBA, COMPONENTS_ALPHA],
-            )
-            .map_err(|e| with_context(e, context))?,
+            check_format(image, "Depth", &[COMPONENTS_RGBA, COMPONENTS_ALPHA])
+                .map_err(|e| with_context(e, context))?,
         ),
         None => None,
     };
@@ -238,8 +257,9 @@ pub(super) fn draw(
     let depth: Option<Array2<f32>> = match (depth_image, depth_channels) {
         // The first channel is used verbatim, like the CLI `--depth` input.
         (Some(image), Some(channels)) => {
-            // SAFETY: as above; the depth image is fetched and its bounds cover the request.
-            let values = unsafe { read_window(image, request, channels) };
+            // SAFETY: as above; the depth image is fetched, and the padded read stays inside its
+            // bounds and zero-fills the rest of the request.
+            let values = unsafe { read_window_padded(image, request, channels) };
             Some(values.slice(s![.., .., 0]).to_owned())
         }
         _ => None,
@@ -249,8 +269,8 @@ pub(super) fn draw(
     // Frame coordinates follow the CLI `--render-mode striped` split: `color` covers the padded
     // request, and only `render_region` is written.
     let specs = RenderSpecs {
-        full_region: top_down(request, rod),
-        render_region: top_down(window, rod),
+        full_region: top_down(request, origin),
+        render_region: top_down(window, origin),
     };
     // The renderer works in place: the colour input goes in and the rendered result comes out.
     let mut result = color;
@@ -259,7 +279,7 @@ pub(super) fn draw(
         settings.clone(),
         result.view_mut(),
         depth,
-        None,
+        filter,
     ))
     .map_err(|error| Failure::Message(format!("OpenDefocus render failed: {error} {context}")))?;
     check_abort(suites, effect)?;
@@ -277,4 +297,35 @@ pub(super) fn draw(
     // the output of a render.
     unsafe { write_window(output, window, &rendered) };
     Ok(())
+}
+
+/// Reads the whole Bokeh clip as a top-down RGBA array, whatever window is rendered. An alpha-only
+/// clip is spread over all four channels.
+fn read_bokeh(
+    suites: &HostSuites,
+    clip: OfxImageClipHandle,
+    time: OfxTime,
+) -> Outcome<Array3<f32>> {
+    let image = fetch_image(suites, clip, time, "Bokeh")?;
+    let bounds = image.bounds;
+    if bounds.width() == 0 || bounds.height() == 0 {
+        return fail("Bokeh image is empty");
+    }
+    let channels = check_image(
+        &image,
+        "Bokeh",
+        bounds,
+        &[COMPONENTS_RGBA, COMPONENTS_ALPHA],
+    )?;
+    // SAFETY: the image was fetched in this action, `bounds` is its own bounds, and it is only read.
+    let values = unsafe { read_window(&image, bounds, channels) };
+    if channels == 4 {
+        return Ok(values);
+    }
+    let mut rgba = Array3::<f32>::zeros((bounds.height(), bounds.width(), 4));
+    for channel in 0..4 {
+        rgba.slice_mut(s![.., .., channel])
+            .assign(&values.slice(s![.., .., 0]));
+    }
+    Ok(rgba)
 }

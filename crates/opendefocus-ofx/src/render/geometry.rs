@@ -2,8 +2,10 @@
 //! between canonical and pixel coordinates, and the renderer's frame coordinates.
 
 use super::{
-    HostSuites, IVector4, OFX_IMAGE_EFFECT_PROP_RENDER_SCALE, OFX_IMAGE_PROP_PIXEL_ASPECT_RATIO,
-    OfxPropertySetHandle, Props, Settings, UVector2, Vector2,
+    HostSuites, IVector4, OFX_IMAGE_CLIP_PROP_FORMAT, OFX_IMAGE_EFFECT_PROP_PROJECT_OFFSET,
+    OFX_IMAGE_EFFECT_PROP_PROJECT_SIZE, OFX_IMAGE_EFFECT_PROP_RENDER_SCALE,
+    OFX_IMAGE_PROP_PIXEL_ASPECT_RATIO, OfxImageEffectHandle, OfxPropertySetHandle, Props, Settings,
+    UVector2, Vector2, effect_props,
 };
 
 /// Inclusive-exclusive pixel rectangle in OFX coordinates (x1, y1, x2, y2).
@@ -67,6 +69,19 @@ pub(super) fn source_request(window: Rect, rod: Rect, padding: u32, remote: bool
         y1: window.y1.saturating_sub(padding).max(rod.y1),
         x2: window.x2.saturating_add(padding).min(rod.x2),
         y2: window.y2.saturating_add(padding).min(rod.y2),
+    }
+}
+
+/// The padding in pixels for [`source_request`]: the renderer's own, and with astigmatism, which
+/// can fold support from anywhere in the Source, the larger side of the Source region of
+/// definition. The renderer sizes its padding by the frame, which a larger Source exceeds.
+pub(super) fn source_padding(renderer_padding: u32, settings: &Settings, rod: Rect) -> u32 {
+    let astigmatism = &settings.non_uniform.astigmatism;
+    if astigmatism.enable && astigmatism.amount != 0.0 {
+        let side = u32::try_from(rod.width().max(rod.height())).unwrap_or(u32::MAX);
+        renderer_padding.max(side)
+    } else {
+        renderer_padding
     }
 }
 
@@ -136,18 +151,82 @@ pub(super) fn clip_pixel_aspect(clip_props: OfxPropertySetHandle, suites: &HostS
         .get_double(OFX_IMAGE_PROP_PIXEL_ASPECT_RATIO, 0)
         .unwrap_or(1.0)
 }
-/// Sets the renderer's `resolution` and lens `center` for a frame with this region of
-/// definition. The centre is the middle of the full frame, in the frame's own pixels, so catseye,
-/// astigmatism, barndoors and the other lens effects stay centred whatever tile is rendered.
-pub(super) fn set_frame(settings: &mut Settings, rod: Rect) {
+/// The frame the lens effects belong to, in pixels: the Output format where the host reports one
+/// (Natron), else the project extent. `None` when the host reports neither.
+///
+/// The Output format is the frame the viewer shows. The Source format and the project size are not
+/// reliable in Natron: behind a Reformat that moves no pixels, both can still report the format
+/// from before the Reformat.
+pub(super) fn lens_frame(
+    suites: &HostSuites,
+    effect: OfxImageEffectHandle,
+    output_props: OfxPropertySetHandle,
+    map: PixelMap,
+) -> Option<Rect> {
+    format_frame(suites, output_props, map).or_else(|| project_frame(suites, effect, map))
+}
+
+/// The clip's format scaled to the render scale. Formats are in pixels, so the pixel aspect ratio
+/// does not apply.
+fn format_frame(
+    suites: &HostSuites,
+    clip_props: OfxPropertySetHandle,
+    map: PixelMap,
+) -> Option<Rect> {
+    let props = Props::new(clip_props, suites.property);
+    let mut format = [0.0; 4];
+    for (index, value) in format.iter_mut().enumerate() {
+        let index = i32::try_from(index).ok()?;
+        *value = f64::from(props.get_int(OFX_IMAGE_CLIP_PROP_FORMAT, index).ok()?);
+    }
+    let frame = PixelMap { par: 1.0, ..map }.to_pixels(format);
+    (frame.width() > 0 && frame.height() > 0).then_some(frame)
+}
+
+/// The project extent in pixels, `None` when the host does not report a usable project size.
+fn project_frame(suites: &HostSuites, effect: OfxImageEffectHandle, map: PixelMap) -> Option<Rect> {
+    let props = effect_props(suites, effect).ok()?;
+    let size = [
+        props
+            .get_double(OFX_IMAGE_EFFECT_PROP_PROJECT_SIZE, 0)
+            .ok()?,
+        props
+            .get_double(OFX_IMAGE_EFFECT_PROP_PROJECT_SIZE, 1)
+            .ok()?,
+    ];
+    let offset = [
+        props
+            .get_double(OFX_IMAGE_EFFECT_PROP_PROJECT_OFFSET, 0)
+            .ok()?,
+        props
+            .get_double(OFX_IMAGE_EFFECT_PROP_PROJECT_OFFSET, 1)
+            .ok()?,
+    ];
+    let frame = map.to_pixels([
+        offset[0],
+        offset[1],
+        offset[0] + size[0],
+        offset[1] + size[1],
+    ]);
+    (frame.width() > 0 && frame.height() > 0).then_some(frame)
+}
+
+/// Sets the renderer's `resolution` and lens `center` for the frame the lens effects are centred
+/// on and scaled to (see `lens_frame`), or the Source region of definition when the host reports
+/// none. Returns that frame. The renderer's frame coordinates must be relative to it (see
+/// `top_down`), so the centre is always its middle: the renderer also divides screen positions by
+/// the centre. A Source larger than the frame therefore has negative coordinates outside it.
+pub(super) fn set_frame(settings: &mut Settings, rod: Rect, lens: Option<Rect>) -> Rect {
+    let frame = lens.unwrap_or(rod);
     settings.render.resolution = UVector2 {
-        x: rod.width() as u32,
-        y: rod.height() as u32,
+        x: frame.width() as u32,
+        y: frame.height() as u32,
     };
     settings.render.center = Vector2 {
-        x: rod.width() as f32 * 0.5,
-        y: rod.height() as f32 * 0.5,
+        x: frame.width() as f32 * 0.5,
+        y: frame.height() as f32 * 0.5,
     };
+    frame
 }
 /// Formats a rectangle for diagnostics, as `[x1 y1 x2 y2]`.
 pub(super) fn rect_text(rect: Rect) -> String {

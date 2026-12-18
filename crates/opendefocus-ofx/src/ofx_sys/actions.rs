@@ -26,6 +26,9 @@ pub const OFX_IMAGE_EFFECT_ACTION_RENDER: &CStr = c"OfxImageEffectActionRender";
 /// kOfxImageEffectActionGetRegionsOfInterest (ofxImageEffect.h:204)
 pub const OFX_IMAGE_EFFECT_ACTION_GET_REGIONS_OF_INTEREST: &CStr =
     c"OfxImageEffectActionGetRegionsOfInterest";
+/// kOfxImageEffectActionGetRegionOfDefinition (ofxImageEffect.h:171)
+pub const OFX_IMAGE_EFFECT_ACTION_GET_REGION_OF_DEFINITION: &CStr =
+    c"OfxImageEffectActionGetRegionOfDefinition";
 /// kOfxImageEffectActionIsIdentity (ofxImageEffect.h:448)
 pub const OFX_IMAGE_EFFECT_ACTION_IS_IDENTITY: &CStr = c"OfxImageEffectActionIsIdentity";
 /// kOfxImageEffectActionGetClipPreferences (ofxImageEffect.h:387)

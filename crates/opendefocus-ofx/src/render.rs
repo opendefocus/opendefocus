@@ -12,18 +12,21 @@ use std::ffi::CString;
 use ndarray::{Array2, Array3, Axis, s};
 use opendefocus::OpenDefocusRenderer;
 use opendefocus::datamodel::defocus::DefocusMode;
+use opendefocus::datamodel::render::FilterMode;
 use opendefocus::datamodel::render::RenderSpecs;
 use opendefocus::datamodel::{IVector4, Settings, UVector2, Vector2};
 
 use crate::camera::read_connected_camera;
 use crate::ofx_sys::{
-    OFX_IMAGE_CLIP_PROP_CONNECTED, OFX_IMAGE_CLIP_PROP_ROI_PREFIX,
+    OFX_IMAGE_CLIP_PROP_CONNECTED, OFX_IMAGE_CLIP_PROP_FORMAT, OFX_IMAGE_CLIP_PROP_ROI_PREFIX,
     OFX_IMAGE_EFFECT_PROP_COMPONENTS, OFX_IMAGE_EFFECT_PROP_PIXEL_DEPTH,
-    OFX_IMAGE_EFFECT_PROP_REGION_OF_INTEREST, OFX_IMAGE_EFFECT_PROP_RENDER_SCALE,
-    OFX_IMAGE_EFFECT_PROP_RENDER_WINDOW, OFX_IMAGE_PROP_BOUNDS, OFX_IMAGE_PROP_DATA,
-    OFX_IMAGE_PROP_PIXEL_ASPECT_RATIO, OFX_IMAGE_PROP_REGION_OF_DEFINITION,
+    OFX_IMAGE_EFFECT_PROP_PROJECT_OFFSET, OFX_IMAGE_EFFECT_PROP_PROJECT_SIZE,
+    OFX_IMAGE_EFFECT_PROP_REGION_OF_DEFINITION, OFX_IMAGE_EFFECT_PROP_REGION_OF_INTEREST,
+    OFX_IMAGE_EFFECT_PROP_RENDER_SCALE, OFX_IMAGE_EFFECT_PROP_RENDER_WINDOW, OFX_IMAGE_PROP_BOUNDS,
+    OFX_IMAGE_PROP_DATA, OFX_IMAGE_PROP_PIXEL_ASPECT_RATIO, OFX_IMAGE_PROP_REGION_OF_DEFINITION,
     OFX_IMAGE_PROP_ROW_BYTES, OFX_PROP_INSTANCE_DATA, OFX_PROP_TIME, OFX_STAT_FAILED, OFX_STAT_OK,
-    OfxImageClipHandle, OfxImageEffectHandle, OfxPropertySetHandle, OfxRectD, OfxStatus, OfxTime,
+    OFX_STAT_REPLY_DEFAULT, OfxImageClipHandle, OfxImageEffectHandle, OfxPropertySetHandle,
+    OfxRectD, OfxStatus, OfxTime,
 };
 use crate::params::read_settings_with_camera;
 use crate::plugin::effect_props;
@@ -35,6 +38,8 @@ use crate::suites::{
 const CLIP_SOURCE: &core::ffi::CStr = c"Source";
 /// Name of the optional clip that carries the depth map.
 const CLIP_DEPTH: &core::ffi::CStr = c"Depth";
+/// Name of the optional clip that carries the bokeh image for the Image filter type.
+const CLIP_BOKEH: &core::ffi::CStr = c"Bokeh";
 /// Name of the output clip the render writes into.
 const CLIP_OUTPUT: &core::ffi::CStr = c"Output";
 
@@ -60,11 +65,12 @@ pub use action::*;
 use clip::{clip_handles, clip_region_of_definition, read_doubles, read_ints, render_window};
 use failure::{Failure, Outcome, fail, report, with_context};
 use geometry::{
-    PixelMap, Rect, clip_pixel_aspect, intersect, reads_remote_source, rect_text, render_scale,
-    set_frame, source_request, top_down,
+    PixelMap, Rect, clip_pixel_aspect, intersect, lens_frame, reads_remote_source, rect_text,
+    render_scale, set_frame, source_padding, source_request, top_down,
 };
 use images::{
-    Image, check_abort, check_image, clear_window, fetch_image, read_window, write_window,
+    Image, check_abort, check_format, check_image, clear_window, fetch_image, read_window,
+    read_window_padded, write_window,
 };
 pub use instance::*;
 pub use regions::*;

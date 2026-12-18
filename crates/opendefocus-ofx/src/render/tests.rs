@@ -133,7 +133,7 @@ fn frame_centre_is_the_middle_of_the_full_frame() {
     // Regression: the centre stayed at (0, 0), so catseye and the other lens effects were
     // centred on the bottom-left corner.
     let mut settings = Settings::default();
-    set_frame(&mut settings, Rect::from_ints([100, 50, 2020, 1130]));
+    set_frame(&mut settings, Rect::from_ints([100, 50, 2020, 1130]), None);
     assert_eq!(
         (settings.render.resolution.x, settings.render.resolution.y),
         (1920, 1080)
@@ -149,4 +149,37 @@ fn frame_centre_is_the_middle_of_the_full_frame() {
 fn empty_rect_has_no_size() {
     assert_eq!(Rect::from_ints([5, 5, 3, 3]).width(), 0);
     assert_eq!(Rect::from_ints([5, 5, 3, 3]).height(), 0);
+}
+
+/// Checks that the lens effects follow the project frame, not the Source, which may cover only
+/// part of it or extend past it.
+#[test]
+fn frame_follows_the_project_not_the_source() {
+    let mut settings = Settings::default();
+    let project = Rect::from_ints([0, 0, 200, 100]);
+    let rod = Rect::from_ints([-20, -10, 100, 50]);
+    assert_eq!(set_frame(&mut settings, rod, Some(project)), project);
+    assert_eq!(
+        (settings.render.resolution.x, settings.render.resolution.y),
+        (200, 100)
+    );
+    assert_eq!(
+        (settings.render.center.x, settings.render.center.y),
+        (100.0, 50.0)
+    );
+}
+
+/// Checks that astigmatism pads by the whole Source, which can be larger than the frame the
+/// renderer sizes its own padding by, and that nothing else does.
+#[test]
+fn astigmatism_pads_by_the_larger_side_of_the_source() {
+    let rod = Rect::from_ints([-96, -80, 192, 160]);
+    let mut settings = Settings::default();
+    assert_eq!(source_padding(40, &settings, rod), 40);
+    settings.non_uniform.astigmatism.enable = true;
+    settings.non_uniform.astigmatism.amount = 0.5;
+    assert_eq!(source_padding(40, &settings, rod), 288);
+    assert_eq!(source_padding(400, &settings, rod), 400);
+    settings.non_uniform.astigmatism.amount = 0.0;
+    assert_eq!(source_padding(40, &settings, rod), 40);
 }

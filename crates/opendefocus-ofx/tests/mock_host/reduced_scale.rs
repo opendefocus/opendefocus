@@ -1,5 +1,6 @@
 //! Render tests at reduced render scale: tiles at half and quarter scale must match the full frame, and source size and failure handling must hold.
 
+use super::bokeh_image::{BOKEH_H, BOKEH_W, bokeh_image};
 use super::*;
 
 /// Canonical frame size of the scaled tests; the pixel frame is this times the render scale.
@@ -33,7 +34,23 @@ pub(super) fn to_pixels(canonical: [c_int; 4], scale: f64) -> [c_int; 4] {
 /// Renders the scene at `scale` as one frame and as two uneven tiles whose windows are given in
 /// canonical coordinates, and checks that the stitched tiles equal the frame.
 pub(super) fn check_scaled_tiles_match_full_frame(scale: f64) {
+    check_scaled_tiles_match_full_frame_with(scale, false);
+}
+
+/// Like [`check_scaled_tiles_match_full_frame`], optionally with the Image filter type and a
+/// connected Bokeh image, which every tile must receive whole.
+pub(super) fn check_scaled_tiles_match_full_frame_with(scale: f64, image_filter: bool) {
     let session = ready_session();
+    if image_filter {
+        session.set_param_value("bokehFilterType", Value::Int(3));
+        session.set_clip_image(
+            "Bokeh",
+            [0, 0, BOKEH_W as c_int, BOKEH_H as c_int],
+            4,
+            &bokeh_image(),
+            false,
+        );
+    }
     session.set_render_scale(scale, 1.0);
     let (pw, ph) = (
         (CANON_W as f64 * scale) as usize,

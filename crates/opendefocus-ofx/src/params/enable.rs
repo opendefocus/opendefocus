@@ -75,7 +75,8 @@ pub unsafe fn sync_enabled(param_set: OfxParamSetHandle) -> Result<()> {
         }
     }
     // The bokeh shape knobs apply to the Disc and Blade filters (choice index 1 and 2), and
-    // the blade count only to Blade (index 2). The Simple filter (index 0) ignores them all.
+    // the blade count only to Blade (index 2). The Simple filter (index 0) and the Image filter
+    // (index 3) ignore them all.
     // SAFETY: as above.
     let filter = unsafe { param_handle(&suites, param_set, "bokehFilterType") }?;
     let filter_index = param_get_i32(filter, 0.0)?;
@@ -86,7 +87,7 @@ pub unsafe fn sync_enabled(param_set: OfxParamSetHandle) -> Result<()> {
         let on = if def.name == "bokehBlades" {
             filter_index == 2
         } else {
-            filter_index != 0
+            matches!(filter_index, 1 | 2)
         };
         // SAFETY: as above.
         unsafe { set_enabled(&suites, param_set, def.name, on) }?;
