@@ -77,8 +77,8 @@ fn occlusion(x: usize, y: usize) -> (f64, Rgba) {
 /// depth.
 fn focus_ramp(x: usize, y: usize) -> (f64, Rgba) {
     let (u, v) = centre(x, y);
-    let coc = 24.0 * (2.0 * u - 1.0);
-    let mut depth = 4.0 / (1.0 - coc / 24.0);
+    let coc = 24.0 * (1.0 - 2.0 * u);
+    let mut depth = 4.0 / (1.0 + coc / 24.0);
     let mut rgb = [u, v, 0.2 + 0.5 * u];
     if (24..56).contains(&y) {
         let value = if x % 2 == 1 { 0.9 } else { 0.02 };

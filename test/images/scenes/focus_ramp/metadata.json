@@ -36,12 +36,12 @@
   },
   "coc": {
     "units": "pixel radius",
-    "formula": "24 * (1 - 4 / depth_m)",
-    "negative": "foreground",
-    "positive": "background",
+    "formula": "24 * (4 / depth_m - 1)",
+    "positive": "foreground",
+    "negative": "background",
     "range": [
-      -23.874999999999996,
-      23.875
+      -23.875,
+      23.874999999999996
     ],
     "renderer": "Depth mode, use_direct_math=true, size_multiplier=1, proxy_scale=1, max_size=24; load coc.exr R"
   },

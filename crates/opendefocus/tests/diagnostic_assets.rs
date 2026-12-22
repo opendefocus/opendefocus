@@ -33,7 +33,7 @@ fn test_diagnostic_hdr_depth_and_alpha_contracts() {
             );
             assert!((0.0..=1.0).contains(&rgba[3]));
             assert!(z[0] > 0.0);
-            assert!((radius[0] - 24.0 * (1.0 - 4.0 / z[0])).abs() < 5e-6);
+            assert!((radius[0] - 24.0 * (4.0 / z[0] - 1.0)).abs() < 5e-6);
             assert!(radius[0].abs() <= 24.0);
             assert_eq!(z[0], z[1]);
             assert_eq!(z[0], z[2]);
