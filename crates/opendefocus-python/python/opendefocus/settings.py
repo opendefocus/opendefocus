@@ -152,7 +152,9 @@ class Noise:
 
 @dataclass
 class Rings:
-    """Onion rings in the generated bokeh shape: the fine rings that moulded lens elements leave in a disc.
+    """Onion rings in the generated bokeh shape.
+
+    Moulded lens elements leave these fine rings in a disc.
 
     Attributes:
         count: Number of rings from the centre to the rim, 1 to 50.
