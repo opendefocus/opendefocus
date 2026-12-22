@@ -192,9 +192,9 @@ fn blend_interpolates_skipped_pixels() {
         requested: full,
         channels: 4,
     };
-    let difference = |y: usize, x: usize| 0.25 * x as f32 - 0.5 * y as f32;
+    let difference = |y: usize, x: usize| 0.1 * x as f32 - 0.2 * y as f32;
     let half = Array3::from_shape_fn((3, 5, 4), |(y, x, channel)| {
-        ((x * 7 + y * 3 + channel) % 5) as f32
+        0.4 + 0.05 * ((x * 7 + y * 3 + channel) % 5) as f32
     });
     let output = Array3::from_shape_fn((3, 5, 5), |(y, x, channel)| {
         let gathered = x % 2 == 0 && y % 2 == 0;

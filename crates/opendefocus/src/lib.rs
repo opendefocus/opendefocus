@@ -143,9 +143,20 @@ pub struct OpenDefocusRenderer {
     runner: WgpuRunner,
 }
 
+/// Fixed source context of an Accurate render in pixels: seeds of the background continuation and the edges beside them,
+/// and the pixels focus repair reads.
+#[cfg(feature = "wgpu")]
+const ACCURATE_CONTEXT: u32 = 16;
+/// Fixed source context of a Unified render in pixels. The same steps run at half size and so reach twice as far, the
+/// jump flood that finds the background starts at a larger step than the radius, and hard tiles are chosen and blended
+/// from whole 16 px tiles. Measured on random scenes: with 48 px a tile could still differ from the full frame.
+#[cfg(feature = "wgpu")]
+const UNIFIED_CONTEXT: u32 = 56;
+
 // Astigmatism can fold remote aperture coordinates back into support. A radius
 // halo cannot conservatively bound that warp; preserve the complete frame.
-/// Returns the pristine source context in pixels needed around a render region: twice the aperture padding plus 16, widened for axial aberration.
+/// Returns the pristine source context in pixels needed around a render region: twice the aperture padding, for the gather
+/// and for the background continued behind the sources it reads, plus the fixed reach of the quality, widened for axial aberration.
 /// With astigmatism it is at least the larger resolution side, because astigmatism can fold distant aperture coordinates back into support.
 pub(crate) fn adaptive_source_padding(settings: &datamodel::Settings) -> u32 {
     let mut aperture_padding = settings.defocus.get_padding();
@@ -156,7 +167,11 @@ pub(crate) fn adaptive_source_padding(settings: &datamodel::Settings) -> u32 {
             .max(1.0);
         aperture_padding = (aperture_padding as f64 * scale as f64).ceil() as u32;
     }
-    let padding = aperture_padding.saturating_mul(2).saturating_add(16);
+    let context = match settings.render.get_quality() {
+        Quality::Unified => UNIFIED_CONTEXT,
+        Quality::Accurate => ACCURATE_CONTEXT,
+    };
+    let padding = aperture_padding.saturating_mul(2).saturating_add(context);
     if settings.non_uniform.astigmatism.enable && settings.non_uniform.astigmatism.amount != 0.0 {
         padding.max(
             settings

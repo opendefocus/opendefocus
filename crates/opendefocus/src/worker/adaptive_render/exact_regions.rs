@@ -15,6 +15,7 @@ use super::{
     inputs::{aperture_resolution, build_aperture, validated_max_radius},
     plan::{DeviceLimits, FrameGeometry, Strategy, plan_render},
     region::{grow_clamped, intersection, origin},
+    scatter::ALPHA,
 };
 use crate::datamodel::{IVector4, Settings, render::Quality};
 use crate::{
@@ -507,9 +508,12 @@ fn interpolated_exact(
     }
     let (ty, tx) = at((y, x));
     (total > 0.0).then(|| {
-        std::array::from_fn(|channel| {
+        let mut value: [f32; 4] = std::array::from_fn(|channel| {
             target.get((ty, tx, channel)).copied().unwrap_or(0.0) + sum[channel] / total
-        })
+        });
+        // The difference beside a transparent edge can be larger than this pixel's alpha.
+        value[ALPHA] = value[ALPHA].clamp(0.0, 1.0);
+        value
     })
 }
 
