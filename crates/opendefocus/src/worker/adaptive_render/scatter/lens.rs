@@ -294,10 +294,10 @@ impl Lens {
         let inverted = front
             && GlobalFlags::from_bits_truncate(lens.flags)
                 .contains(GlobalFlags::INVERSE_FOREGROUND_BOKEH_SHAPE);
-        let (rotation, axes) = if (lens.astigmatism_amount < 0.0) != inverted {
-            ([rotation[2], rotation[3], rotation[0], rotation[1]], screen)
-        } else {
+        let (rotation, axes) = if (lens.astigmatism_amount < 0.0) == inverted {
             (rotation, [screen[1], screen[0]])
+        } else {
+            ([rotation[2], rotation[3], rotation[0], rotation[1]], screen)
         };
         let scale = ASTIGMATISM_SCALE * lens.astigmatism_amount.abs();
         let gamma = 1.0 / lens.astigmatism_gamma;
