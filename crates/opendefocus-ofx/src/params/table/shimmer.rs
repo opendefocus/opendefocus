@@ -39,6 +39,20 @@ pub(super) const COLOR: ParamDef = ParamDef {
     apply: |s, v| s.non_uniform.shimmer.color = float(v),
 };
 
+/// Look of the pattern.
+pub(super) const SOFTNESS: ParamDef = ParamDef {
+    name: "shimmerSoftness",
+    label: "Softness",
+    hint: "Look of the pattern, from thin, sharp lines (0) to broad, soft bands (1)",
+    kind: ParamKind::Double {
+        min: 0.0,
+        max: 1.0,
+        default: 0.9,
+    },
+    group: "shimmer",
+    apply: |s, v| s.non_uniform.shimmer.softness = float(v),
+};
+
 /// Size of the pattern.
 pub(super) const SCALE: ParamDef = ParamDef {
     name: "shimmerScale",

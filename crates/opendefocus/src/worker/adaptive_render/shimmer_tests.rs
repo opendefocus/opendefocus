@@ -27,6 +27,8 @@ const UNRELATED: f32 = 0.6;
 const VISIBLE: f32 = 1.0 / 255.0;
 /// Both qualities.
 const QUALITIES: [Quality; 2] = [Quality::Accurate, Quality::Unified];
+/// Thin lines, the default mix and broad bands.
+const SOFTNESSES: [f32; 3] = [0.0, 0.9, 1.0];
 
 /// Depth-mode settings at `quality` for a frame of `side` pixels, `proxy` times the full size, with shimmer of `amount`.
 fn settings(quality: Quality, side: usize, proxy: f32, amount: f32) -> Settings {
@@ -193,12 +195,16 @@ async fn hardware_shimmer_keeps_energy_and_flat_areas() {
         for size in [1, 3] {
             let image = lights(SIDE, size, &grid);
             let off = render(settings(quality, SIDE, 1.0, 0.0), image.clone(), -RADIUS).await;
-            let on = render(settings(quality, SIDE, 1.0, 1.0), image, -RADIUS).await;
-            let change = total(&on) / total(&off) - 1.0;
-            assert!(
-                change.abs() < ENERGY_TOLERANCE,
-                "{quality:?} lights of {size}: {change}"
-            );
+            for softness in SOFTNESSES {
+                let mut shimmer = settings(quality, SIDE, 1.0, 1.0);
+                shimmer.non_uniform.shimmer.softness = softness;
+                let on = render(shimmer, image.clone(), -RADIUS).await;
+                let change = total(&on) / total(&off) - 1.0;
+                assert!(
+                    change.abs() < ENERGY_TOLERANCE,
+                    "{quality:?} lights of {size} softness {softness}: {change}"
+                );
+            }
         }
         let flat = Array3::ones((SIDE, SIDE, 4));
         let on = render(settings(quality, SIDE, 1.0, 1.0), flat, -RADIUS).await;
@@ -250,20 +256,25 @@ async fn hardware_shimmer_agrees_between_qualities() {
     for size in [1, 5] {
         let corner = (centre.0 - size / 2, centre.1 - size / 2);
         let image = lights(SIDE, size, &[corner]);
-        for coc in [-RADIUS, RADIUS] {
+        for (coc, softness) in [(-RADIUS, 0.9), (RADIUS, 0.9), (-RADIUS, 0.0)] {
             let mut patterns = Vec::new();
             for quality in QUALITIES {
-                let on = render(settings(quality, SIDE, 1.0, 1.0), image.clone(), coc).await;
+                let mut shimmer = settings(quality, SIDE, 1.0, 1.0);
+                shimmer.non_uniform.shimmer.softness = softness;
+                let on = render(shimmer, image.clone(), coc).await;
                 let off = render(settings(quality, SIDE, 1.0, 0.0), image.clone(), coc).await;
                 patterns.push(pattern(&on, &off, centre));
             }
             let same = correlation(&patterns[0], &patterns[1], (0, 0));
-            assert!(same > 0.9, "light of {size} coc {coc}: {same}");
+            assert!(
+                same > 0.9,
+                "light of {size} coc {coc} softness {softness}: {same}"
+            );
             for shift in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                 let shifted = correlation(&patterns[0], &patterns[1], shift);
                 assert!(
                     shifted < same,
-                    "light of {size} coc {coc}: {shifted} at {shift:?} against {same}"
+                    "light of {size} coc {coc} softness {softness}: {shifted} at {shift:?} against {same}"
                 );
             }
         }

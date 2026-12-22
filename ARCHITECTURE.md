@@ -245,11 +245,13 @@ The size is a share of `settings.render.resolution.x`, so proxies and ROIs match
   pattern would stand still on the screen; at `SHIMMER_MAGNIFICATION = 2` it follows a light at half its speed. It fades in
   with the radius as spherical aberration does.
 - The pattern (`shimmer/glass.rs`) is the density of light behind uneven glass: rays bent by the slope of smooth noise
-  gather in soft bands, and as none is lost the mean is one. It is one repeating tile of 1024 texels, built once per process
-  on first use and uploaded as half floats with mips, which cost less than evaluating even four cells of noise per source.
-  The scatter reads the same tile on the CPU. A seed moves the start in the tile, so it needs no new one.
-- The look follows footage of real lenses: a few broad bands of low contrast, orange on one side and blue on the other, and
-  faint lines. An earlier pattern of many sharp lines looked like silk. The contrast drifts over distances wider than most
+  gather in bands and lines, and as none is lost the mean is one. It is a repeating tile of 1024 texels, built once per
+  process on first use and uploaded as half floats with mips, which cost less than evaluating even four cells of noise per
+  source. The scatter reads the same tile on the CPU. A seed moves the start in the tile, so it needs no new one.
+- The tile has two looks, `SOFT` (a few broad bands of low contrast, orange on one side and blue on the other, as in footage
+  of real lenses) and `SHARP` (thin lines), which the softness mixes linearly. Both keep the means and take no weight below
+  zero, so every mix does. They are mixed once per softness (`Pattern::shared`): a texture with both looks made every frame
+  11 % to 18 % slower, as the gather then reads twice the data. The contrast of both drifts over distances wider than most
   discs (`PLACE_BLUR`), so that some discs are nearly clean.
 - A texel holds the brightness and a tint around zero that adds to red what it takes from blue, never more than the
   brightness, so no weight is negative. Each channel is weighed and normalised by its own weights, as with axial aberration,
@@ -265,13 +267,18 @@ The size is a share of `settings.render.resolution.x`, so proxies and ROIs match
   below `SHIMMER_NODE_TOLERANCE`. That bound assumes an exact mean, but a mip is wider and rounder than a node, so nodes are
   also limited to `SHIMMER_NODE_SIDE` texels. Sweep against all-descend, amount and colour 1, Accurate, M1 Max at 1080p:
 
-  | node limit | render3d: mean / p99.9 error, ms | lights: mean / p99.9 error, ms |
+  | softness, node limit | render3d: mean / p99.9 error, ms | lights: mean / p99.9 error, ms |
   | --- | --- | --- |
-  | 8 texels | 0.021 % / 0.4 %, 851 | 0.015 % / 0.4 %, 823 |
-  | **16 texels** | 0.030 % / 0.8 %, 748 | 0.019 % / 0.4 %, 623 |
-  | 32 texels | 0.040 % / 1.6 %, 674 | 0.051 % / 0.4 %, 584 |
-  | 64 texels | 0.051 % / 1.8 %, 661 | 0.074 % / 0.7 %, 587 |
-  | all descend | reference, 9305 | reference, 4136 |
+  | 0.9, 8 texels | 0.021 % / 0.4 %, 883 | 0.017 % / 0.4 %, 819 |
+  | **0.9, 16 texels** | 0.031 % / 0.8 %, 770 | 0.026 % / 0.4 %, 612 |
+  | 0.9, 32 texels | 0.043 % / 1.5 %, 708 | 0.068 % / 0.5 %, 579 |
+  | 0, 8 texels | 0.038 % / 0.6 %, 1177 | 0.076 % / 2.6 %, 832 |
+  | **0, 16 texels** | 0.069 % / 1.0 %, 1074 | 0.201 % / 2.7 %, 620 |
+  | 0, 32 texels | 0.125 % / 1.7 %, 1017 | 0.471 % / 4.1 %, 592 |
+
+  At softness 0 single pixels are up to 15 % off, where a 2x2 node inside a light of a few pixels softens its finest lines.
+  It does not flicker: with a light moving a pixel per frame the second difference between frames is 0.0059 against 0.0055
+  with every node opened.
 
 ## Lessons from measured regressions
 

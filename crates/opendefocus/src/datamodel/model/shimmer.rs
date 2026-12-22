@@ -6,6 +6,8 @@ const DEFAULT_AMOUNT: f32 = 0.6;
 const DEFAULT_SCALE: f32 = 0.35;
 /// Strength of the colours by default.
 const DEFAULT_COLOR: f32 = 0.6;
+/// Share of the soft bands by default.
+const DEFAULT_SOFTNESS: f32 = 0.9;
 /// Angle of the bands by default, in degrees.
 const DEFAULT_ANGLE: f32 = 25.0;
 
@@ -21,6 +23,8 @@ pub struct Shimmer {
     pub amount: f32,
     /// Strength of the orange and blue sides of the bands, from 0 (none) to 1
     pub color: f32,
+    /// Look of the pattern, from 0 (thin, sharp lines) to 1 (broad, soft bands)
+    pub softness: f32,
     /// Size of the pattern as a share of the frame width, so that proxies match
     pub scale: f32,
     /// Angle of the bands in degrees, counterclockwise
@@ -35,6 +39,7 @@ impl Default for Shimmer {
             enable: false,
             amount: DEFAULT_AMOUNT,
             color: DEFAULT_COLOR,
+            softness: DEFAULT_SOFTNESS,
             scale: DEFAULT_SCALE,
             angle: DEFAULT_ANGLE,
             seed: 0,

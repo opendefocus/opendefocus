@@ -185,8 +185,10 @@ pub struct ConvolveSettings {
     pub shimmer_seed: u32,
     /// Strength of the colours of shimmer, from 0 to 1
     pub shimmer_color: f32,
+    /// Share of the soft look in the shimmer pattern, from 0 (thin lines) to 1 (broad bands)
+    pub shimmer_softness: f32,
     /// Fills the uniform up to a multiple of 16 bytes
-    pub padding: [u32; 3],
+    pub padding: [u32; 2],
 }
 
 /// Returns whether `pixel_aspect` is exactly one, the only value at which the

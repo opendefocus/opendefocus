@@ -3,7 +3,7 @@ use super::WgpuRunner;
 use crate::convolve_settings::{ConvolveSettings, NonUniformFlags};
 use crate::error::Result;
 use crate::runners::adaptive::to_half;
-use crate::shimmer::{LAYERS, PATTERN, TILE_SIZE};
+use crate::shimmer::{LAYERS, Pattern, TILE_SIZE};
 
 /// The pattern and the sampler that repeats it.
 #[derive(Debug, Clone)]
@@ -15,7 +15,7 @@ pub(super) struct ShimmerPattern {
 }
 
 impl WgpuRunner {
-    /// Returns the pattern when `lens` shows shimmer. It is uploaded on first use and kept with the runner.
+    /// Returns the pattern when `lens` shows shimmer. It is kept with the runner until the softness changes.
     ///
     /// # Errors
     /// Returns `SizeLimitExceeded` when the pattern is larger than the device's textures.
@@ -26,11 +26,20 @@ impl WgpuRunner {
         if lens.non_uniform_flags & NonUniformFlags::SHIMMER_ENABLED.bits() == 0 {
             return Ok(None);
         }
-        if let Some(pattern) = self.shimmer.get() {
+        let softness = lens.shimmer_softness;
+        let mut cache = self
+            .shimmer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, pattern)) = cache
+            .as_ref()
+            .filter(|(cached, _)| cached.total_cmp(&softness).is_eq())
+        {
             return Ok(Some(pattern.clone()));
         }
         let half = |value: f32| to_half(value.abs()) | (u16::from(value < 0.0) << 15);
-        let levels: Vec<Vec<u16>> = PATTERN
+        let levels: Vec<Vec<u16>> = Pattern::shared(softness)
+            .levels
             .iter()
             .map(|level| level.iter().flatten().map(|value| half(*value)).collect())
             .collect();
@@ -54,6 +63,7 @@ impl WgpuRunner {
             ..Default::default()
         });
         let pattern = ShimmerPattern { view, sampler };
-        Ok(Some(self.shimmer.get_or_init(|| pattern).clone()))
+        *cache = Some((softness, pattern.clone()));
+        Ok(Some(pattern))
     }
 }

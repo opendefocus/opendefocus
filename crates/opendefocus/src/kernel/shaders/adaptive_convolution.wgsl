@@ -48,6 +48,7 @@ struct ConvolveSettings {
     shimmer_amount: f32,
     shimmer_seed: u32,
     shimmer_color: f32,
+    shimmer_softness: f32,
 };
 
 // Stored sums of a tree node. Where it lies is in `topology`, which the near
@@ -164,7 +165,7 @@ struct Interval {
 @group(0) @binding(16) var<storage, read> topology: array<vec4<u32>>;
 // Foreground map of the whole frame, or a placeholder without ECLIPSED.
 @group(0) @binding(19) var near_map: texture_2d<f32>;
-// Mip chains of the shimmer pattern, a layer per size of disc, and its repeating sampler, or placeholders without shimmer.
+// Mip chains of the shimmer pattern at the softness of the frame, a layer per size of disc, and its repeating sampler, or placeholders without shimmer.
 @group(0) @binding(20) var shimmer_pattern: texture_2d_array<f32>;
 @group(0) @binding(21) var shimmer_sampler: sampler;
 
@@ -597,8 +598,10 @@ const SHIMMER_FADE_RANGE: f32 = 0.02;
 
 fn has_shimmer() -> bool { return !PLAIN_CIRCLE && (non_uniform_flags() & NON_UNIFORM_SHIMMER) != 0u; }
 
-// Standard deviation of a channel of the pattern inside a box of `side` texels, at most: a fit to the tile.
-fn shimmer_deviation(side: f32) -> f32 { return min(0.008 * side, 0.4); }
+// Standard deviation of a channel of the pattern inside a box of `side` texels, at most: a fit to each look of the tile.
+fn shimmer_deviation(side: f32) -> f32 {
+    return mix(min(0.045 * side, 0.5), min(0.006 * side, 0.4), lens.shimmer_softness);
+}
 
 // Shimmer weights per channel of a source at `distance` from `position` for its signed `coc`, averaged over a square of
 // `side` source pixels.

@@ -4,6 +4,7 @@
 use super::aperture::Aperture;
 use crate::convolve_settings::{ConvolveSettings, GlobalFlags, NonUniformFlags};
 use crate::{shimmer, spherical};
+use std::sync::Arc;
 
 /// Value of the barndoor edge function at which the cut lies (`BARNDOOR_EDGE`).
 const BARNDOOR_EDGE: f32 = 1.0e-5;
@@ -18,6 +19,8 @@ const EFFECT_FULL_COC: f32 = 5.0;
 pub(in crate::worker::adaptive_render) struct Lens {
     /// The gather's uniform for the full-size frame.
     settings: ConvolveSettings,
+    /// Shimmer pattern, `None` without shimmer.
+    shimmer: Option<Arc<shimmer::Pattern>>,
     /// Aperture image, `None` for a disc.
     aperture: Option<Aperture>,
 }
@@ -35,10 +38,19 @@ impl Lens {
         aperture: Option<Aperture>,
     ) -> Option<Self> {
         let flags = GlobalFlags::from_bits_truncate(settings.flags);
-        (aperture.is_some()
-            || flags
-                .intersects(GlobalFlags::USE_NON_UNIFORM | GlobalFlags::AXIAL_ABERRATION_ENABLE))
-        .then_some(Self { settings, aperture })
+        let effects = GlobalFlags::USE_NON_UNIFORM | GlobalFlags::AXIAL_ABERRATION_ENABLE;
+        if aperture.is_none() && !flags.intersects(effects) {
+            return None;
+        }
+        let mut lens = Self {
+            settings,
+            shimmer: None,
+            aperture,
+        };
+        if lens.effects().contains(NonUniformFlags::SHIMMER_ENABLED) {
+            lens.shimmer = Some(shimmer::Pattern::shared(settings.shimmer_softness));
+        }
+        Some(lens)
     }
 
     /// Returns the spherical aberration profile of a disc of signed `radius` at the share `u` of its radius, one
@@ -336,11 +348,9 @@ impl Lens {
         if opacity <= 0.0 {
             return [0.0; 4];
         }
-        let glass = if effects.contains(NonUniformFlags::SHIMMER_ENABLED) {
-            shimmer::weight(&self.settings, real, distance, coc)
-        } else {
-            [1.0; 4]
-        };
+        let glass = self.shimmer.as_ref().map_or([1.0; 4], |pattern| {
+            pattern.weight(&self.settings, real, distance, coc)
+        });
         let transformed = [distance[0] + offset[0], distance[1] + offset[1]];
         let radii = self.settings.axial_radii(coc);
         let mut result = [0.0; 4];

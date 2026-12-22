@@ -371,6 +371,8 @@ class Shimmer:
         enable: Turn the effect on.
         amount: Strength of the pattern, 0 to 1.
         color: Strength of the orange and blue sides of the bands, 0 to 1.
+        softness: Look of the pattern, from 0 (thin, sharp lines) to 1 (broad, soft
+            bands).
         scale: Size of the pattern as a share of the frame width, above 0. Smaller is
             finer.
         angle: Angle of the bands in degrees.
@@ -380,6 +382,7 @@ class Shimmer:
     enable: bool = False
     amount: float = 0.6
     color: float = 0.6
+    softness: float = 0.9
     scale: float = 0.35
     angle: float = 25.0
     seed: int = 0
