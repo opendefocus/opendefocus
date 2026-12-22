@@ -61,7 +61,17 @@ fn leaf_oracle_value(
 }
 
 #[cfg(feature = "wgpu")]
-/// Computes the aperture oracle at texel (0, 0): per channel, the normalised colour and the weight sum over a 4 by 4 window of the filter.
+/// Returns the line of a 16 pixel frame that a line at most 16 pixels outside it mirrors.
+fn mirrored(line: i32) -> i32 {
+    if line < 0 {
+        -line - 1
+    } else {
+        line.min(31 - line)
+    }
+}
+
+#[cfg(feature = "wgpu")]
+/// Computes the aperture oracle at texel (0, 0) of a frame that continues as its mirror image: per channel, the normalised colour and the weight sum over the filter.
 fn aperture_oracle_weights(
     prepared_filter: &Array3<f32>,
     channels: usize,
@@ -73,8 +83,8 @@ fn aperture_oracle_weights(
     for channel in 0..channels {
         let mut weighted_color = 0.0;
         let mut weight_sum = 0.0;
-        for y in 0..4 {
-            for x in 0..4 {
+        for y in -4..4 {
+            for x in -4..4 {
                 let shifted_x = x as f32 + inverse_shift;
                 let shifted_y = y as f32 + inverse_shift;
                 if shifted_x * shifted_x + shifted_y * shifted_y >= 16.0 {
@@ -102,7 +112,7 @@ fn aperture_oracle_weights(
                 let color = if channel == 3 {
                     0.8
                 } else {
-                    ((x * 3 + y * 5 + channel) % 17) as f32 / 16.0
+                    ((mirrored(x) * 3 + mirrored(y) * 5 + channel as i32) % 17) as f32 / 16.0
                 };
                 weighted_color += color * weight;
                 weight_sum += weight;
@@ -276,7 +286,7 @@ async fn test_gpu_custom_aperture_negative_and_fractional_lod_oracle() {
         {
             let mut weighted_color = 0.0;
             let mut weight_sum = 0.0;
-            for (source_y, source_x) in (0..16).flat_map(|y| (0..16).map(move |x| (y, x))) {
+            for (source_y, source_x) in (-4..20).flat_map(|y| (-4..20).map(move |x| (y, x))) {
                 let distance = glam::Vec2::new(
                     source_x as f32 - destination_x as f32,
                     source_y as f32 - destination_y as f32,
@@ -297,7 +307,8 @@ async fn test_gpu_custom_aperture_negative_and_fractional_lod_oracle() {
                 let color = if channel == 3 {
                     0.8
                 } else {
-                    ((source_x * 3 + source_y * 5 + channel) % 17) as f32 / 16.0
+                    ((mirrored(source_x) * 3 + mirrored(source_y) * 5 + channel as i32) % 17) as f32
+                        / 16.0
                 };
                 weighted_color += color * weight;
                 weight_sum += weight;

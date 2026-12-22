@@ -22,6 +22,8 @@ mod continuation_tests;
 mod depth_energy_tests;
 /// Exact full-resolution gather of the regions that Fast's half-size render gets wrong.
 mod exact_regions;
+/// Extension of a frame past its edges.
+mod frame_edge;
 /// Half-resolution path of the Fast quality.
 mod half;
 /// Preparation of the CoC, aperture and RGBA inputs.
@@ -195,7 +197,12 @@ async fn render_region(
     if render_adaptive_preview(runner, settings, image.view_mut(), Some(coc.view())).await? {
         return Ok(());
     }
-    let source = SourceFrame { rgba, coc };
+    let (frame, source) = frame_edge::extend(
+        frame,
+        SourceFrame { rgba, coc },
+        settings,
+        validated_max_radius(settings)?,
+    );
     if half::applies(settings, &frame, &source.coc) {
         return exact_regions::render_fast(
             runner,
