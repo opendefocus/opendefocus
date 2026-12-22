@@ -269,6 +269,27 @@ class CircleOfConfusion:
 
 
 @dataclass
+class HighlightBoost:
+    """Highlight boost: lifts bright and clipped lights before the blur.
+
+    See https://opendefocus.github.io/opendefocus/detailed/highlight_boost.html.
+
+    Attributes:
+        enable: Turn the boost on.
+        amount: How much brighter the highlights get, 0 or more: 1 doubles them, 10
+            makes them eleven times as bright.
+        threshold: Brightness above which the boost starts, 0 or more.
+        maximum: The boost never makes a pixel brighter than this, and leaves brighter
+            pixels alone.
+    """
+
+    enable: bool = False
+    amount: float = 10.0
+    threshold: float = 0.8
+    maximum: float = 20.0
+
+
+@dataclass
 class Defocus:
     """Blur size and defocus mode.
 
@@ -286,7 +307,9 @@ class Defocus:
         size_multiplier: Scales the final blur size, 0 to 10.
         proxy_scale: Scale of a proxy render, which scales the blur size, or `None`
             for full resolution.
-        gamma_correction: Gamma that boosts bokeh highlights, 0.01 to 10.
+        gamma_correction: Deprecated and ignored: it never had an effect. Use
+            `highlight_boost`.
+        highlight_boost: Lifts bright lights before the blur.
     """
 
     defocus_mode: DefocusMode = DefocusMode.TWO_D
@@ -299,6 +322,7 @@ class Defocus:
     size_multiplier: float = 1.0
     proxy_scale: Optional[float] = None  # noqa: UP045 - runtime annotations on Python 3.9
     gamma_correction: float = 1.0
+    highlight_boost: HighlightBoost = field(default_factory=HighlightBoost)
 
 
 @dataclass

@@ -50,8 +50,11 @@ pub mod defocus {
         pub size_multiplier: f32,
         /// Proxy scale factor
         pub proxy_scale: Option<f32>,
-        /// Gamma correction to boost bokehs
+        /// Deprecated and ignored: it never had an effect. Use `highlight_boost` for brighter bokeh.
         pub gamma_correction: f32,
+        /// Lifts bright parts of the source before the blur
+        #[cfg_attr(feature = "serde", serde(default))]
+        pub highlight_boost: super::HighlightBoost,
     }
 
     impl Default for Settings {
@@ -67,6 +70,7 @@ pub mod defocus {
                 size_multiplier: 1.0,
                 proxy_scale: None,
                 gamma_correction: 1.0,
+                highlight_boost: super::HighlightBoost::default(),
             }
         }
     }
@@ -767,6 +771,10 @@ pub mod render {
 
 /// Diffusion and bloom settings.
 pub mod post;
+
+/// Highlight boost settings.
+mod highlight_boost;
+pub use highlight_boost::HighlightBoost;
 
 /// Settings object that contains all `OpenDefocus` settings.
 #[derive(Clone, Debug, PartialEq, Default)]

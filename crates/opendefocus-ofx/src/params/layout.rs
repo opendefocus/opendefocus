@@ -61,6 +61,12 @@ pub const GROUPS: &[GroupDef] = &[
         parent: None,
     },
     GroupDef {
+        name: "highlightBoost",
+        label: "Highlight Boost",
+        page: "pageDefocus",
+        parent: None,
+    },
+    GroupDef {
         name: "camera",
         label: "Camera",
         page: "pageCamera",
