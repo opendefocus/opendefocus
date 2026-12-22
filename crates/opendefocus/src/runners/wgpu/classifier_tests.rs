@@ -38,7 +38,7 @@ fn native_adaptive_shaders_validate() {
         }
     }
     assert_eq!(std::mem::size_of::<super::GatherParams>(), 64);
-    assert_eq!(std::mem::size_of::<super::PreviewParams>(), 80);
+    assert_eq!(std::mem::size_of::<super::PreviewParams>(), 96);
     assert_eq!(std::mem::size_of::<super::PostParams>(), 80);
     assert_eq!(std::mem::size_of::<super::integral_trees::TreeParams>(), 32);
     assert_eq!(

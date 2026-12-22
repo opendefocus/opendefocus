@@ -265,6 +265,44 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires a WGPU adapter; run with the shared validation lock"]
+    /// Hardware check that the preview shows the same onion rings as the generated bokeh image.
+    fn wgpu_preview_shows_the_onion_rings_of_the_generated_bokeh() -> Result<()> {
+        /// Side of the preview, large enough for full rings inside and rings that fade at the rim.
+        const SIDE: usize = 128;
+        tokio::runtime::Runtime::new()?.block_on(async {
+            let runner = WgpuRunner::new_adaptive().await?;
+            for filter_type in [
+                bokeh_creator::FilterType::Disc,
+                bokeh_creator::FilterType::Blade,
+            ] {
+                let mut settings = Settings::default();
+                settings.render.filter.preview = true;
+                settings.render.filter.mode = FilterMode::BokehCreator.into();
+                settings.bokeh.filter_type = filter_type.into();
+                settings.bokeh.angle = 31.0;
+                settings.bokeh.aspect_ratio = 0.9;
+                settings.bokeh.noise.intensity = 0.0;
+                settings.bokeh.rings.intensity = 0.7;
+                let mut expected = Array3::<f32>::zeros((SIDE, SIDE, 4));
+                Renderer::render_to_array_f32(settings.bokeh, &mut expected.view_mut());
+                let mut actual = Array3::<f32>::zeros((SIDE, SIDE, 4));
+                runner
+                    .render_preview(&settings, actual.view_mut(), None)
+                    .await?;
+                for (index, value) in expected.indexed_iter() {
+                    let difference = (actual[index] - value).abs();
+                    assert!(
+                        difference <= 1.0e-4,
+                        "{filter_type:?} differs by {difference} at {index:?}"
+                    );
+                }
+            }
+            Ok(())
+        })
+    }
+
+    #[test]
     /// Verifies the reference preview refuses focal-plane setup in 2D, requires depth for depth focal planes, and rejects bokeh filters with no resolution or a negative aspect ratio.
     fn preview_reference_rejects_unsupported_focal_and_bokeh_inputs() {
         let mut focal = Settings::default();

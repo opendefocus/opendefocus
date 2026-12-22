@@ -435,6 +435,11 @@ impl Viewer {
             changed |= ui
                 .add(egui::DragValue::new(&mut bokeh.noise.seed).prefix("noise seed "))
                 .changed();
+            section(ui, "Onion rings");
+            changed |= ui
+                .add(egui::Slider::new(&mut bokeh.rings.count, 1..=50).text("rings"))
+                .changed();
+            changed |= slider(ui, &mut bokeh.rings.intensity, 0.0..=1.0, "rings intensity");
         });
         section(ui, "Aspect");
         ui.add_enabled_ui(filter.0 != FilterMode::Image, |ui| {

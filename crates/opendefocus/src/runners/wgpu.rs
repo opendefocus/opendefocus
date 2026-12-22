@@ -168,6 +168,8 @@ struct PreviewParams {
     ring: [f32; 4],
     /// Colour parameters of the preview.
     color: [f32; 4],
+    /// Onion ring count and intensity of the preview lens.
+    onion: [f32; 4],
 }
 
 #[derive(Debug, Clone)]

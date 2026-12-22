@@ -48,6 +48,7 @@ fn preview_params(
             },
             0.0,
         ],
+        onion: [bokeh.rings.count as f32, bokeh.rings.intensity, 0.0, 0.0],
     }
 }
 
