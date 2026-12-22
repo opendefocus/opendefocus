@@ -389,6 +389,8 @@ pub fn settings_to_convolve_settings(
         shimmer_axis: shimmer_axis(settings, render_specs),
         shimmer_amount: settings.non_uniform.shimmer.amount.clamp(0.0, 1.0),
         shimmer_seed: settings.non_uniform.shimmer.seed,
+        shimmer_color: settings.non_uniform.shimmer.color.clamp(0.0, 1.0),
+        padding: [0; 3],
         ..Default::default()
     }
     .with_axial_scales()

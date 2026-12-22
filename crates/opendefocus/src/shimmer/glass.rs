@@ -1,26 +1,50 @@
-//! The shimmer pattern: the light that lands behind three layers of uneven glass, as tiles that repeat seamlessly.
+//! The shimmer pattern: the light that lands behind uneven glass, as tiles that repeat seamlessly.
 //!
-//! Every layer bends an even grid of rays by the slope of its surface. Where rays gather there are bright folds and
-//! streaks, where they spread it is dim, and as no ray is lost the mean stays one.
+//! A surface bends an even grid of rays by its slope. Where rays gather there are bright bands and lines, where they
+//! spread it is dim, and as no ray is lost the mean stays one. Glass bends blue more than red, so that the two part to
+//! either side of a band: one side is orange and the other blue.
 use crate::parallel;
 
 /// Side of the tile in texels, a power of two.
 pub(crate) const TILE_SIZE: usize = 1024;
 /// Rays per texel and axis.
 const RAYS: usize = 3;
-/// Largest value of the pattern: the brightest folds are a few texels wide and would flicker if they were brighter.
-const PEAK: f32 = 8.0;
-/// Standard deviation in texels of the blur that turns the folds of the coarse layer into soft patches.
-const PATCH_BLUR: f32 = 11.0;
-/// Share of the light that passes the streak layer unbent.
-const STREAK_BASE: f32 = 0.45;
-/// Share of the light that passes the grain layer unbent.
-const GRAIN_BASE: f32 = 0.75;
+/// Largest brightness of the pattern: the brightest folds are narrow and would flicker if they were brighter.
+const PEAK: f32 = 4.0;
+/// Smallest brightness of the pattern, so that every weight stays above zero.
+const FLOOR: f32 = 0.05;
+/// Standard deviation in texels of the blur that turns the folds behind the bands into soft bands.
+const BAND_BLUR: f32 = 20.0;
+/// Standard deviation in texels of the blur that softens the lines.
+const LINE_BLUR: f32 = 1.0;
+/// Contrast of the bands.
+const BAND_SHARE: f32 = 0.8;
+/// Contrast of the lines, which only just show.
+const LINE_SHARE: f32 = 0.04;
+/// Distance in texels across the streaks by which red and blue part to either side of a band.
+const TINT_SHIFT: usize = 26;
+/// Standard deviation in texels of the blur that keeps the tint free of detail.
+const TINT_BLUR: f32 = 16.0;
+/// Standard deviation of the tint.
+const TINT_SHARE: f32 = 0.35;
+/// Largest tint as a share of the brightness, so that no colour goes below zero.
+const TINT_LIMIT: f32 = 0.95;
+/// Standard deviation in texels of the blur of the noise that decides where the glass is clean. It is wider than most
+/// discs, so that some are nearly clean and others full of bands.
+const PLACE_BLUR: f32 = 62.0;
+/// Least and most brightness contrast from place to place.
+const LIGHT_PLACES: [f32; 2] = [0.12, 1.5];
+/// Least and most tint from place to place.
+const TINT_PLACES: [f32; 2] = [0.05, 1.6];
 
 /// Standard deviation of the surroundings over which a tile is evened out, per texel of its disc's radius.
 const SURROUND: f32 = 0.35;
-/// Times that a tile is divided by the mean of its surroundings; the second corrects what the first leaves.
+/// Times that a tile is evened out by the mean of its surroundings; the second corrects what the first leaves.
 const EVENING_PASSES: usize = 2;
+
+/// One texel of the pattern: its brightness, one on average, and its tint, zero on average, which adds to red what it
+/// takes from blue.
+pub(crate) type Texel = [f32; 2];
 
 /// One set of bumps on a glass surface.
 struct Bumps {
@@ -32,21 +56,21 @@ struct Bumps {
     bend: f32,
 }
 
-/// Surface behind which the soft bright patches gather.
-const PATCHES: [Bumps; 2] = [
+/// Surface behind which the broad, soft bands gather.
+const BANDS: [Bumps; 2] = [
     Bumps {
         seed: 1,
-        size: [80.0, 34.0],
-        bend: 30.0,
+        size: [143.0, 55.0],
+        bend: 34.0,
     },
     Bumps {
         seed: 2,
-        size: [70.0, 16.0],
-        bend: 8.0,
+        size: [176.0, 25.0],
+        bend: 6.6,
     },
 ];
-/// Surface that draws the silky streaks.
-const STREAKS: [Bumps; 3] = [
+/// Surface that draws the faint lines.
+const LINES: [Bumps; 2] = [
     Bumps {
         seed: 3,
         size: [60.0, 22.0],
@@ -57,53 +81,98 @@ const STREAKS: [Bumps; 3] = [
         size: [110.0, 3.5],
         bend: 2.6,
     },
-    Bumps {
-        seed: 5,
-        size: [24.0, 7.0],
-        bend: 2.4,
-    },
 ];
-/// Surface that draws the fine grain.
-const GRAIN: [Bumps; 1] = [Bumps {
-    seed: 6,
-    size: [4.0, 3.0],
-    bend: 1.1,
-}];
+/// Seed of the places where the brightness varies much or little.
+const LIGHT_PLACES_SEED: u32 = 5;
+/// Seed of the places where the tint is strong or faint.
+const TINT_PLACES_SEED: u32 = 6;
 
-/// Returns the pattern for discs of each of `radii` texels: `TILE_SIZE` rows of as many texels, with a mean of one that
-/// about holds inside every disc too.
-pub(super) fn tiles<const COUNT: usize>(radii: [f32; COUNT]) -> Vec<Vec<f32>> {
-    let glass = tile();
-    let glass = &glass;
-    let evened = radii.map(|radius| {
-        move || {
-            let mut tile = glass.clone();
-            for _ in 0..EVENING_PASSES {
-                let around = blurred(&tile, [SURROUND * radius; 2]);
-                tile.iter_mut()
-                    .zip(around)
-                    .for_each(|(value, around)| *value = (*value / around).min(PEAK));
-            }
-            with_unit_mean(tile)
-        }
-    });
-    parallel::run_all(evened.into())
+/// Returns the pattern for discs of each of `radii` texels: `TILE_SIZE` rows of as many texels, whose means about hold
+/// inside every disc too.
+pub(super) fn tiles<const COUNT: usize>(radii: [f32; COUNT]) -> Vec<Vec<Texel>> {
+    let (light, tint) = tile();
+    let (light, tint) = (&light, &tint);
+    parallel::run_all(
+        radii
+            .map(|radius| move || evened(light, tint, radius))
+            .into(),
+    )
 }
 
-/// Returns the light behind all three layers.
-fn tile() -> Vec<f32> {
-    let surfaces: [&[Bumps]; 3] = [&PATCHES, &STREAKS, &GRAIN];
-    let layers = parallel::run_all(surfaces.map(|bumps| move || light(bumps)).into());
-    let patches = blurred(&layers[0], [PATCH_BLUR; 2]);
-    patches
+/// Returns the pattern of `light` and `tint` for discs of `radius` texels, evened out over the surroundings of that size.
+fn evened(light: &[f32], tint: &[f32], radius: f32) -> Vec<Texel> {
+    let (mut light, mut tint) = (light.to_vec(), tint.to_vec());
+    for _ in 0..EVENING_PASSES {
+        let around = blurred(&light, [SURROUND * radius; 2]);
+        for (value, around) in light.iter_mut().zip(around) {
+            *value = (*value / around).clamp(FLOOR, PEAK);
+        }
+        let around = blurred(&tint, [SURROUND * radius; 2]);
+        for (value, around) in tint.iter_mut().zip(around) {
+            *value -= around;
+        }
+    }
+    let light = with_unit_mean(light);
+    for (value, light) in tint.iter_mut().zip(&light) {
+        *value = value.clamp(-TINT_LIMIT * light, TINT_LIMIT * light);
+    }
+    let middle = mean(&tint);
+    light
+        .into_iter()
+        .zip(tint)
+        .map(|(light, tint)| [light, tint - middle])
+        .collect()
+}
+
+/// Returns the brightness and the tint behind both surfaces.
+fn tile() -> (Vec<f32>, Vec<f32>) {
+    let surfaces: [(&[Bumps], f32); 2] = [(&BANDS, BAND_BLUR), (&LINES, LINE_BLUR)];
+    let layers = parallel::run_all(
+        surfaces
+            .map(|(bumps, blur)| move || blurred(&light(bumps), [blur; 2]))
+            .into(),
+    );
+    let brightness = places(LIGHT_PLACES_SEED, LIGHT_PLACES)
         .iter()
-        .zip(layers[1].iter().zip(&layers[2]))
-        .map(|(patch, (streak, grain))| {
-            let streak = STREAK_BASE + (1.0 - STREAK_BASE) * streak;
-            let grain = GRAIN_BASE + (1.0 - GRAIN_BASE) * grain;
-            (patch * streak * grain).min(PEAK)
+        .zip(layers[0].iter().zip(&layers[1]))
+        .map(|(place, (band, line))| {
+            let contrast = BAND_SHARE * (band - 1.0) + LINE_SHARE * (line.min(PEAK) - 1.0);
+            (1.0 + place * contrast).clamp(FLOOR, PEAK)
+        })
+        .collect();
+    let soft = blurred(&layers[0], [TINT_BLUR; 2]);
+    let parted: Vec<f32> = (0..soft.len())
+        .map(|index| {
+            let (x, y) = (index % TILE_SIZE, index / TILE_SIZE);
+            soft[texel(x, y + TILE_SIZE - TINT_SHIFT)] - soft[texel(x, y + TINT_SHIFT)]
+        })
+        .collect();
+    let scale = TINT_SHARE / deviation(&parted);
+    let tint = places(TINT_PLACES_SEED, TINT_PLACES)
+        .iter()
+        .zip(parted)
+        .map(|(place, tint)| place * scale * tint)
+        .collect();
+    (brightness, tint)
+}
+
+/// Returns a contrast per texel that drifts between the two values of `range`, from the random places of `seed`.
+fn places(seed: u32, range: [f32; 2]) -> Vec<f32> {
+    let noise = blurred(&white_noise(seed), [PLACE_BLUR; 2]);
+    let scale = deviation(&noise);
+    noise
+        .iter()
+        .map(|value| {
+            let share = 0.5 + 0.5 * (value / scale).tanh();
+            range[0] + (range[1] - range[0]) * share
         })
         .collect()
+}
+
+/// Returns the root mean square of `values`, which lie around zero.
+fn deviation(values: &[f32]) -> f32 {
+    let squares: Vec<f32> = values.iter().map(|value| value * value).collect();
+    mean(&squares).sqrt()
 }
 
 /// Returns `values` divided by their mean.

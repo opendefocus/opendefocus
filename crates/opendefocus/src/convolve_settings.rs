@@ -177,12 +177,16 @@ pub struct ConvolveSettings {
     pub axial_near_scale: Vec4,
     /// Radius of each channel of a far disc of CoC minus one under axial aberration, made positive.
     pub axial_far_scale: Vec4,
-    /// Direction of the shimmer streaks, as long as the texels of the pattern per pixel, from `shimmer::axis`
+    /// Direction of the shimmer bands, as long as the texels of the pattern per pixel, from `shimmer::axis`
     pub shimmer_axis: Vec2,
     /// Amount of shimmer, from 0 to 1
     pub shimmer_amount: f32,
     /// Seed of the shimmer pattern
     pub shimmer_seed: u32,
+    /// Strength of the colours of shimmer, from 0 to 1
+    pub shimmer_color: f32,
+    /// Fills the uniform up to a multiple of 16 bytes
+    pub padding: [u32; 3],
 }
 
 /// Returns whether `pixel_aspect` is exactly one, the only value at which the
@@ -373,7 +377,7 @@ mod tests {
     /// Struct size must stay aligned with the WGSL uniform layout
     #[test]
     fn test_struct_size() {
-        assert_eq!(core::mem::size_of::<ConvolveSettings>(), 208);
+        assert_eq!(core::mem::size_of::<ConvolveSettings>(), 224);
     }
 
     #[test]

@@ -29,9 +29,10 @@ impl WgpuRunner {
         if let Some(pattern) = self.shimmer.get() {
             return Ok(Some(pattern.clone()));
         }
+        let half = |value: f32| to_half(value.abs()) | (u16::from(value < 0.0) << 15);
         let levels: Vec<Vec<u16>> = PATTERN
             .iter()
-            .map(|level| level.iter().map(|value| to_half(*value)).collect())
+            .map(|level| level.iter().flatten().map(|value| half(*value)).collect())
             .collect();
         let levels: Vec<&[u8]> = levels
             .iter()
@@ -39,7 +40,7 @@ impl WgpuRunner {
             .collect();
         let view = self.upload_mips(
             "Shimmer pattern",
-            wgpu::TextureFormat::R16Float,
+            wgpu::TextureFormat::Rg16Float,
             [TILE_SIZE, TILE_SIZE, LAYERS],
             &levels,
         )?;

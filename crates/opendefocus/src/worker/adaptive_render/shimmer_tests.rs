@@ -13,14 +13,16 @@ use crate::{
 const SIDE: usize = 384;
 /// Radius of the discs in pixels, well above the radius at which the pattern has faded in.
 const RADIUS: f32 = 40.0;
-/// Size of the pattern as a share of the frame width: one texel per pixel.
-const SCALE: f32 = TILE_SIZE as f32 / SIDE as f32;
+/// Size of the pattern as a share of the frame width: three texels per pixel, so that a disc holds a few bands.
+const SCALE: f32 = TILE_SIZE as f32 / (3 * SIDE) as f32;
 /// Peak value of a light.
 const LIGHT: f32 = 400.0;
 /// Pixels from the middle of a disc within which its pattern is read, clear of the soft edge.
 const REACH: i32 = 26;
 /// Largest relative change of the total light of a grid of highlights.
 const ENERGY_TOLERANCE: f64 = 0.005;
+/// Largest correlation of unrelated patterns: a disc holds a few bands in one direction, which can partly line up.
+const UNRELATED: f32 = 0.6;
 /// Smallest difference that an 8-bit image can show.
 const VISIBLE: f32 = 1.0 / 255.0;
 /// Both qualities.
@@ -46,14 +48,21 @@ fn settings(quality: Quality, side: usize, proxy: f32, amount: f32) -> Settings 
 }
 
 /// Renders `image` with a CoC of `coc` everywhere and returns its red channel.
-async fn render(mut settings: Settings, mut image: Array3<f32>, coc: f32) -> Array2<f32> {
+async fn render(settings: Settings, image: Array3<f32>, coc: f32) -> Array2<f32> {
+    render_channels(settings, image, coc)
+        .await
+        .index_axis_move(Axis(2), 0)
+}
+
+/// Renders `image` with a CoC of `coc` everywhere.
+async fn render_channels(mut settings: Settings, mut image: Array3<f32>, coc: f32) -> Array3<f32> {
     let depth = Array2::from_elem((image.dim().0, image.dim().1), coc);
     let renderer = OpenDefocusRenderer::new(&mut settings).await.unwrap();
     renderer
         .render(settings, image.view_mut(), Some(depth), None)
         .await
         .unwrap();
-    image.index_axis_move(Axis(2), 0)
+    image
 }
 
 /// Returns a black frame of `side` pixels with squares of `size` pixels from the corners `lights` (x, y), each with the
@@ -127,13 +136,20 @@ async fn hardware_shimmer_differs_per_disc_and_repeats() {
         let patterns = centres.map(|centre| pattern(&on, &off, centre));
         for (a, b) in [(0, 1), (0, 2), (1, 2)] {
             let same = correlation(&patterns[a], &patterns[b], (0, 0));
-            assert!(same.abs() < 0.3, "{quality:?} discs {a} {b}: {same}");
+            assert!(same.abs() < UNRELATED, "{quality:?} discs {a} {b}: {same}");
         }
+        // Some discs are nearly clean, but not all of them.
+        let peak = patterns
+            .iter()
+            .flatten()
+            .fold(0.0f32, |peak, value| peak.max(*value));
+        assert!(peak > 1.15, "{quality:?}: peak {peak}");
         for (centre, pattern_before) in centres.iter().zip(&patterns) {
-            let peak = pattern_before.fold(0.0f32, |peak, value| peak.max(*value));
-            assert!(peak > 1.8, "{quality:?} {centre:?}: peak {peak}");
             let same = correlation(pattern_before, &pattern(&other, &off, *centre), (0, 0));
-            assert!(same.abs() < 0.3, "{quality:?} {centre:?} seed: {same}");
+            assert!(
+                same.abs() < UNRELATED,
+                "{quality:?} {centre:?} seed: {same}"
+            );
         }
     }
 }
@@ -154,9 +170,9 @@ async fn hardware_shimmer_changes_gradually() {
                 let same = correlation(&before, &moved, (0, 0));
                 assert!(same > 0.9, "{name} light at +{step}: {same}");
             }
-            let far = lone_pattern(quality, (centre.0 + 24, centre.1), coc).await;
+            let far = lone_pattern(quality, (centre.0, centre.1 + 48), coc).await;
             let same = correlation(&start, &far, (0, 0));
-            assert!(same < 0.4, "{name} light at +24: {same}");
+            assert!(same < UNRELATED, "{name} light at +48: {same}");
             let refocused = lone_pattern(quality, centre, coc * 1.0125).await;
             let same = correlation(&start, &refocused, (0, 0));
             assert!(same > 0.95, "{name} other CoC: {same}");
@@ -189,6 +205,41 @@ async fn hardware_shimmer_keeps_energy_and_flat_areas() {
         let worst = on.fold(0.0f32, |worst, value| worst.max((value - 1.0).abs()));
         assert!(worst < VISIBLE, "{quality:?} flat: {worst}");
     }
+}
+
+#[tokio::test]
+#[ignore = "requires an available hardware GPU"]
+/// The colours tint the disc of a white light in the same places in both qualities, keep the total light of every
+/// channel, leave an even area neutral and alpha alone, and are gone at a colour of zero.
+async fn hardware_shimmer_colours_the_bands_only() {
+    let centre = (190, 192);
+    let mut tints = Vec::new();
+    for quality in QUALITIES {
+        let mut colourful = settings(quality, SIDE, 1.0, 1.0);
+        colourful.non_uniform.shimmer.color = 1.0;
+        let mut grey = colourful.clone();
+        grey.non_uniform.shimmer.color = 0.0;
+        let image = lights(SIDE, 1, &[centre]);
+        let on = render_channels(colourful.clone(), image.clone(), -RADIUS).await;
+        let without = render_channels(grey, image, -RADIUS).await;
+        let channel = |image: &Array3<f32>, index| image.index_axis(Axis(2), index).to_owned();
+        assert_eq!(channel(&on, 3), channel(&without, 3), "{quality:?} alpha");
+        assert_eq!(channel(&without, 0), channel(&without, 2), "{quality:?}");
+        let tint = pattern(&channel(&on, 0), &channel(&without, 0), centre)
+            - pattern(&channel(&on, 2), &channel(&without, 2), centre);
+        let strongest = tint.fold(0.0f32, |most, value| most.max(value.abs()));
+        assert!(strongest > 0.1, "{quality:?} tint {strongest}");
+        tints.push(tint);
+        for index in 0..3 {
+            let change = channel(&on, index).sum() / channel(&without, index).sum() - 1.0;
+            assert!(change.abs() < 0.02, "{quality:?} channel {index}: {change}");
+        }
+        let flat = render_channels(colourful, Array3::ones((SIDE, SIDE, 4)), -RADIUS).await;
+        let worst = flat.fold(0.0f32, |worst, value| worst.max((value - 1.0).abs()));
+        assert!(worst < VISIBLE, "{quality:?} flat: {worst}");
+    }
+    let same = correlation(&tints[0], &tints[1], (0, 0));
+    assert!(same > 0.9, "tints: {same}");
 }
 
 #[tokio::test]

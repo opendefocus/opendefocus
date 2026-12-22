@@ -74,7 +74,7 @@ fn focus_ramp_lens(
     settings.non_uniform.shimmer.enable = shimmer;
     settings.non_uniform.shimmer.amount = 1.0;
     // Fine enough that every node opens: the source cores have other nodes, whose means differ more than the gate.
-    settings.non_uniform.shimmer.scale = 1.0;
+    settings.non_uniform.shimmer.scale = 0.5;
     settings.non_uniform.astigmatism.enable = true;
     settings.non_uniform.astigmatism.amount = 2.0;
     settings.non_uniform.astigmatism.gamma = 1.4;

@@ -226,8 +226,12 @@ fn validate_lens_effects(lens: &datamodel::non_uniform::Settings) -> Result<()> 
     if lens.spherical_aberration.enable && !lens.spherical_aberration.amount.is_finite() {
         return reject("spherical aberration amount must be finite");
     }
-    if lens.shimmer.enable && !(lens.shimmer.amount.is_finite() && lens.shimmer.angle.is_finite()) {
-        return reject("shimmer amount and angle must be finite");
+    if lens.shimmer.enable
+        && ![lens.shimmer.amount, lens.shimmer.color, lens.shimmer.angle]
+            .iter()
+            .all(|value| value.is_finite())
+    {
+        return reject("shimmer amount, color and angle must be finite");
     }
     if lens.shimmer.enable && !(lens.shimmer.scale.is_finite() && lens.shimmer.scale > 0.0) {
         return reject("shimmer scale must be positive");

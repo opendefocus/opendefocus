@@ -25,7 +25,7 @@ Fast also renders the tiles that the half-size render gets wrong with Accurate's
 
 The authored WGSL sources live in `crates/opendefocus/src/kernel/shaders/` and are embedded through constants in the renderer's private kernel module. Preparation, classification, pyramid reduction, packing, convolution, focal/bokeh preview rendering, and the lateral aberration, diffusion and bloom post pass all use native WGSL. `cargo xtask --compile --gpu` validates all seven sources with Naga on stable Rust. There is no runtime SPIR-V generation or interpreter. Rust constructs resources, CoC/aperture inputs, bounds and packed trees; all convolution runs on the GPU.
 
-Convolution has sampled and exact entry points; Accurate dispatches a far occlusion entry point before the exact one. Sampled gathers, and exact gathers that are not the plain circle, are compiled once per combination of lens feature switches (simple disc, non-uniform effects, axial aberration, catseye, astigmatism, barndoors): those flags are pipeline constants, so the driver drops the paths of disabled features. Options within a feature stay uniforms and do not compile another pipeline. The streamed Accurate gather is specialized the same way. Block and streamed gathers share the disk, potential and local walks, which take the origin and extent of the bound tree: the whole frame, or one source chunk. Exact plain circles use a compile-time specialization and preorder subtree ends. When Accurate uses a plain circle, the radius exceeds two pixels, and at least half of valid near-layer entries equal the radius cap, a fused specialization walks the near tree once for front radiance and cap-potential occupancy. It skips that walk, and the local walk, in tiles that no near source can reach: the conservative per-tile near radii of the tile and its eight neighbours are zero. The neighbours cover the aperture phase, which the tile radii ignore, up to 15 pixels of shift; beyond that every tile walks. It uses the fused potential only when front presence equals the cap; other radii use the regular exact potential traversal. Spatial and custom apertures descend uncertain cells rather than discarding them. The explicit gather layout uses eight storage buffers. The block gather output ends with one completion mark per 8x8 workgroup for the far occlusion pass and one for the gather, set after a workgroup barrier; the readback returns `GpuWorkIncomplete` when a mark is missing. Metal reports a command buffer that the system aborted (another process hanging the GPU, or a long submission after earlier long ones) to wgpu as completed, and the unwritten output would otherwise read back as black pixels. Preparation and streamed gathers do not carry marks yet. Gather uniforms occupy 64 bytes, lens uniforms 208 bytes, integral nodes 32 bytes, their topology 16 bytes, and aperture bounds 32 bytes. Aperture range queries read appended 32-byte mip-layout records from the existing bounds buffer; the public bounds payload and diagnostic APIs keep their original format. For custom image apertures, a padded UV interval is first rejected only when its closest point lies provably outside the normalized clip disk; with spatial or axial effects this test runs per channel. Without those effects, remaining cells descend to exact leaves without an aperture range query. Integral nodes are built directly in their packed GPU layout, avoiding a simultaneous raw-node copy. Nodes hold sums only. Where they lie (16-bit bounds, preorder subtree end, leaf children) is a topology that the near and far tree share and that depends on the frame size only; the block path keeps the buffer of the last size, so frame sides are limited to 65535.
+Convolution has sampled and exact entry points; Accurate dispatches a far occlusion entry point before the exact one. Sampled gathers, and exact gathers that are not the plain circle, are compiled once per combination of lens feature switches (simple disc, non-uniform effects, axial aberration, catseye, astigmatism, barndoors): those flags are pipeline constants, so the driver drops the paths of disabled features. Options within a feature stay uniforms and do not compile another pipeline. The streamed Accurate gather is specialized the same way. Block and streamed gathers share the disk, potential and local walks, which take the origin and extent of the bound tree: the whole frame, or one source chunk. Exact plain circles use a compile-time specialization and preorder subtree ends. When Accurate uses a plain circle, the radius exceeds two pixels, and at least half of valid near-layer entries equal the radius cap, a fused specialization walks the near tree once for front radiance and cap-potential occupancy. It skips that walk, and the local walk, in tiles that no near source can reach: the conservative per-tile near radii of the tile and its eight neighbours are zero. The neighbours cover the aperture phase, which the tile radii ignore, up to 15 pixels of shift; beyond that every tile walks. It uses the fused potential only when front presence equals the cap; other radii use the regular exact potential traversal. Spatial and custom apertures descend uncertain cells rather than discarding them. The explicit gather layout uses eight storage buffers. The block gather output ends with one completion mark per 8x8 workgroup for the far occlusion pass and one for the gather, set after a workgroup barrier; the readback returns `GpuWorkIncomplete` when a mark is missing. Metal reports a command buffer that the system aborted (another process hanging the GPU, or a long submission after earlier long ones) to wgpu as completed, and the unwritten output would otherwise read back as black pixels. Preparation and streamed gathers do not carry marks yet. Gather uniforms occupy 64 bytes, lens uniforms 224 bytes, integral nodes 32 bytes, their topology 16 bytes, and aperture bounds 32 bytes. Aperture range queries read appended 32-byte mip-layout records from the existing bounds buffer; the public bounds payload and diagnostic APIs keep their original format. For custom image apertures, a padded UV interval is first rejected only when its closest point lies provably outside the normalized clip disk; with spatial or axial effects this test runs per channel. Without those effects, remaining cells descend to exact leaves without an aperture range query. Integral nodes are built directly in their packed GPU layout, avoiding a simultaneous raw-node copy. Nodes hold sums only. Where they lie (16-bit bounds, preorder subtree end, leaf children) is a topology that the near and far tree share and that depends on the frame size only; the block path keeps the buffer of the last size, so frame sides are limited to 65535.
 
 ## Settings and source context
 
@@ -244,33 +244,34 @@ The size is a share of `settings.render.resolution.x`, so proxies and ROIs match
   weighs `1 + amount * (n(p) - 1)`, with the pattern `n` read at `p = s + m (x - s)` in full-frame pixels. At `m = 1` the
   pattern would stand still on the screen; at `SHIMMER_MAGNIFICATION = 2` it follows a light at half its speed. It fades in
   with the radius as spherical aberration does.
-- The pattern (`shimmer/glass.rs`) is the density of light behind three uneven glass surfaces: rays bent by the slope of
-  smooth noise gather in folds and streaks, and as none is lost the mean is one. It is one repeating tile of 1024 texels,
-  built once per process on first use (first frame about 0.3 s slower) and uploaded as half floats with mips, which cost
-  less than evaluating even four cells of noise per source (render3d 0.83 s against 1.43 s). The scatter reads the same tile
-  on the CPU. A seed moves the start in the tile, so it needs no new one.
-- Patches wider than a disc would change the disc's light as a whole, and the gather's normaliser
-  would divide a part of that out, so the qualities disagreed by 3 %. The tile therefore has five layers, for disc radii of
-  16 to 256 texels, each divided by its own mean over the surroundings (`SURROUND = 0.35` radii). Dividing in the shader
-  instead lost 2 % of the light in Accurate: the mean of a quotient over a node is not the quotient of its means. Smaller
-  surroundings lose the soft patches: 0.25 keeps discs within 1 % and has 0.47 contrast at 60 px, 0.35 has 1.6 % and 0.51,
-  0.5 has 4.2 % and 0.58.
+- The pattern (`shimmer/glass.rs`) is the density of light behind uneven glass: rays bent by the slope of smooth noise
+  gather in soft bands, and as none is lost the mean is one. It is one repeating tile of 1024 texels, built once per process
+  on first use and uploaded as half floats with mips, which cost less than evaluating even four cells of noise per source.
+  The scatter reads the same tile on the CPU. A seed moves the start in the tile, so it needs no new one.
+- The look follows footage of real lenses: a few broad bands of low contrast, orange on one side and blue on the other, and
+  faint lines. An earlier pattern of many sharp lines looked like silk. The contrast drifts over distances wider than most
+  discs (`PLACE_BLUR`), so that some discs are nearly clean.
+- A texel holds the brightness and a tint around zero that adds to red what it takes from blue, never more than the
+  brightness, so no weight is negative. Each channel is weighed and normalised by its own weights, as with axial aberration,
+  so an even area stays neutral. Alpha takes the brightness only.
+- Bands wider than a disc would change the disc's light as a whole, and the gather's normaliser would divide a part of that
+  out, so the qualities would disagree. The tile therefore has five layers, for disc radii of 16 to 256 texels, each evened
+  out by its own mean over the surroundings (`SURROUND = 0.35` radii); single discs keep their light within 1.3 % (standard
+  deviation) and a grid of them within 0.3 %. Evening out in the shader instead lost 2 % of the light in Accurate: the mean
+  of a quotient over a node is not the quotient of its means.
 - Every lookup is filtered for the box that the destination and source pixels span in the pattern, so detail finer than a
   pixel averages out instead of flickering.
 - A node is accepted with the pattern's mean over it where its colour deviation times the pattern's deviation inside it is
   below `SHIMMER_NODE_TOLERANCE`. That bound assumes an exact mean, but a mip is wider and rounder than a node, so nodes are
-  also limited to `SHIMMER_NODE_SIDE` texels. Sweep against all-descend, amount 1, Accurate, M1 Max at 1080p:
+  also limited to `SHIMMER_NODE_SIDE` texels. Sweep against all-descend, amount and colour 1, Accurate, M1 Max at 1080p:
 
   | node limit | render3d: mean / p99.9 error, ms | lights: mean / p99.9 error, ms |
   | --- | --- | --- |
-  | none | 0.130 % / 1.9 %, 826 | 0.334 % / 4.3 %, 511 |
-  | 16 texels | 0.059 % / 0.8 %, 913 | 0.190 % / 3.9 %, 527 |
-  | **8 texels** | 0.035 % / 0.5 %, 954 | 0.093 % / 3.8 %, 702 |
-  | 4 texels | 0.026 % / 0.4 %, 1140 | 0.064 % / 3.8 %, 1047 |
-  | all descend | reference, 5460 | reference, 2475 |
-
-  The rest of the error on lights is a 2x2 node inside a light of a few pixels, which softens its finest streaks. It does not
-  flicker: with a light moving a pixel per frame the second difference between frames is 0.0125 against 0.0113 for the reference.
+  | 8 texels | 0.021 % / 0.4 %, 851 | 0.015 % / 0.4 %, 823 |
+  | **16 texels** | 0.030 % / 0.8 %, 748 | 0.019 % / 0.4 %, 623 |
+  | 32 texels | 0.040 % / 1.6 %, 674 | 0.051 % / 0.4 %, 584 |
+  | 64 texels | 0.051 % / 1.8 %, 661 | 0.074 % / 0.7 %, 587 |
+  | all descend | reference, 9305 | reference, 4136 |
 
 ## Lessons from measured regressions
 

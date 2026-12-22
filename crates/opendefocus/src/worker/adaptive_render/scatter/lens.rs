@@ -333,12 +333,14 @@ impl Lens {
         if effects.contains(NonUniformFlags::CATSEYE_ENABLED) {
             opacity *= self.catseye(screen, kernel, coc);
         }
-        if effects.contains(NonUniformFlags::SHIMMER_ENABLED) {
-            opacity *= shimmer::weight(&self.settings, real, distance, coc);
-        }
         if opacity <= 0.0 {
             return [0.0; 4];
         }
+        let glass = if effects.contains(NonUniformFlags::SHIMMER_ENABLED) {
+            shimmer::weight(&self.settings, real, distance, coc)
+        } else {
+            [1.0; 4]
+        };
         let transformed = [distance[0] + offset[0], distance[1] + offset[1]];
         let radii = self.settings.axial_radii(coc);
         let mut result = [0.0; 4];
@@ -349,7 +351,7 @@ impl Lens {
                 _ => self.kernel(radius, transformed),
             };
             previous = Some((radius, kernel));
-            result[channel] = kernel[channel] * opacity;
+            result[channel] = kernel[channel] * opacity * glass[channel];
         }
         result
     }

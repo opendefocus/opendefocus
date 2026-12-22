@@ -54,9 +54,9 @@ It is also possible to change the colour combination with the **Colors** paramet
 ---
 
 ## Shimmer
-[<i class="fa-solid fa-star"></i> Shimmer](../detailed/non_uniform/shimmer.md) draws the streaks, soft patches and fine grain of uneven glass inside the bokeh, different in every disc.
+[<i class="fa-solid fa-star"></i> Shimmer](../detailed/non_uniform/shimmer.md) draws the soft, tinted bands of uneven glass inside the bokeh, different in every disc.
 
-Its parameters are **Amount** (0 to 1, default 0.5), **Scale** (size of the pattern), **Angle** (direction of the streaks) and **Seed**.
+Its parameters are **Amount** (0 to 1, default 0.6), **Color** (tint of the bands, 0 to 1, default 0.6), **Scale** (size of the pattern), **Angle** (direction of the bands) and **Seed**.
 
 ---
 

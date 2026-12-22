@@ -5,7 +5,7 @@ use super::{ParamDef, ParamKind, boolean, float, int};
 pub(super) const ENABLE: ParamDef = ParamDef {
     name: "shimmerEnable",
     label: "Enable",
-    hint: "Streaks, glow and fine grain of uneven glass inside the bokeh, different in every disc",
+    hint: "Soft, tinted bands of uneven glass inside the bokeh, different in every disc",
     kind: ParamKind::Bool { default: false },
     group: "shimmer",
     apply: |s, v| s.non_uniform.shimmer.enable = boolean(v),
@@ -19,10 +19,24 @@ pub(super) const AMOUNT: ParamDef = ParamDef {
     kind: ParamKind::Double {
         min: 0.0,
         max: 1.0,
-        default: 0.5,
+        default: 0.6,
     },
     group: "shimmer",
     apply: |s, v| s.non_uniform.shimmer.amount = float(v),
+};
+
+/// Strength of the colours.
+pub(super) const COLOR: ParamDef = ParamDef {
+    name: "shimmerColor",
+    label: "Color",
+    hint: "Strength of the orange and blue sides of the bands",
+    kind: ParamKind::Double {
+        min: 0.0,
+        max: 1.0,
+        default: 0.6,
+    },
+    group: "shimmer",
+    apply: |s, v| s.non_uniform.shimmer.color = float(v),
 };
 
 /// Size of the pattern.
@@ -33,17 +47,17 @@ pub(super) const SCALE: ParamDef = ParamDef {
     kind: ParamKind::Double {
         min: 0.01,
         max: 10.0,
-        default: 0.5,
+        default: 0.35,
     },
     group: "shimmer",
     apply: |s, v| s.non_uniform.shimmer.scale = float(v),
 };
 
-/// Direction of the streaks.
+/// Direction of the bands.
 pub(super) const ANGLE: ParamDef = ParamDef {
     name: "shimmerAngle",
     label: "Angle",
-    hint: "Direction of the streaks in degrees",
+    hint: "Direction of the bands in degrees",
     kind: ParamKind::Double {
         min: -360.0,
         max: 360.0,
