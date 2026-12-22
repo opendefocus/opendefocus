@@ -2645,6 +2645,14 @@ fn front_interior_blend(occupancy: vec4<f32>) -> vec4<f32> {
     return smoothstep(vec4<f32>(FRONT_INTERIOR_FROM), vec4<f32>(1.0), occupancy);
 }
 
+// Share of the local layer's cover that comes from lying inside an opaque surface, at the near occupancy `occupancy` of
+// its support. A centre below GATHER_MIN_COC is no part of that layer: filled, its neighbours' colour replaced its own
+// where a surface crosses the focus, and a channel whose axial radius reaches no neighbour turned zero.
+fn local_interior_fill(occupancy: vec4<f32>, center_near: LayerSample) -> vec4<f32> {
+    if center_near.coc <= GATHER_MIN_COC { return vec4<f32>(0.0); }
+    return smoothstep(vec4<f32>(0.99), vec4<f32>(1.0), occupancy);
+}
+
 fn center_blur_weight(center_near: LayerSample, center_far: LayerSample) -> f32 {
     let near_blur = smoothstep(FRONT_MIN_COC, FRONT_FULL_COC, abs(center_near.coc));
     let far_blur = smoothstep(GATHER_MIN_COC, FAR_CENTER_BLURRED_COC, abs(center_far.coc));
@@ -3424,10 +3432,7 @@ fn exact_pixel(position: vec2<u32>) -> vec4<f32> {
     let local_color = local.premul / max(local.local_weight, vec4<f32>(1.0e-6));
     let local_coverage = clamp(local.local_weight / max(local.support_weight, vec4<f32>(1.0e-6)), vec4<f32>(0.0), vec4<f32>(1.0));
     let local_occupancy = clamp(local.occupied_support / max(local.support_weight, vec4<f32>(1.0e-6)), vec4<f32>(0.0), vec4<f32>(1.0));
-    let local_fill = vec4<f32>(
-        smoothstep(0.99, 1.0, local_occupancy.x), smoothstep(0.99, 1.0, local_occupancy.y),
-        smoothstep(0.99, 1.0, local_occupancy.z), smoothstep(0.99, 1.0, local_occupancy.w),
-    );
+    let local_fill = local_interior_fill(local_occupancy, center_near);
     let local_denominator = local_coverage * (vec4<f32>(1.0) - local_fill) + local_fill;
     var local_result = local_color * local_denominator;
     let local_alpha = channel_alpha(local_result.w, local_denominator);
@@ -3877,8 +3882,7 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
     if local_weight.w > 0.0 && support_weight.w > 0.0 {
         let coverage = clamp(local_weight / max(support_weight, vec4<f32>(1.0e-6)), vec4<f32>(0.0), vec4<f32>(1.0));
         let occupancy = clamp(occupied_support / max(support_weight, vec4<f32>(1.0e-6)), vec4<f32>(0.0), vec4<f32>(1.0));
-        var fill: vec4<f32>;
-        for (var channel = 0u; channel < 4u; channel++) { fill[channel] = smoothstep(0.99, 1.0, occupancy[channel]); }
+        let fill = local_interior_fill(occupancy, center_near);
         local_cover = coverage * (vec4<f32>(1.0) - fill) + fill;
         local_result = local_sum / max(local_weight, vec4<f32>(1.0e-6)) * local_cover;
         let local_alpha = channel_alpha(local_result.w, local_cover);
@@ -4128,7 +4132,7 @@ fn adaptive_convolution_stream_high(@builtin(global_invocation_id) gid: vec3<u32
         let local_color = local_premul / max(local_weight, vec4<f32>(1.0e-6));
         let local_coverage = clamp(local_weight / max(support_weight, vec4<f32>(1.0e-6)), vec4<f32>(0.0), vec4<f32>(1.0));
         let local_occupancy = clamp(occupied_support / max(support_weight, vec4<f32>(1.0e-6)), vec4<f32>(0.0), vec4<f32>(1.0));
-        let local_fill = vec4<f32>(smoothstep(0.99, 1.0, local_occupancy.x), smoothstep(0.99, 1.0, local_occupancy.y), smoothstep(0.99, 1.0, local_occupancy.z), smoothstep(0.99, 1.0, local_occupancy.w));
+        let local_fill = local_interior_fill(local_occupancy, center_near);
         let local_denominator = local_coverage * (vec4<f32>(1.0) - local_fill) + local_fill;
         var local_result = local_color * local_denominator;
         let local_alpha = channel_alpha(local_result.w, local_denominator);
