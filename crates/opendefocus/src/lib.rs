@@ -145,12 +145,10 @@ pub struct OpenDefocusRenderer {
 
 /// Fixed source context of an Accurate render in pixels: seeds of the background continuation and the edges beside them,
 /// and the pixels focus repair reads.
-#[cfg(feature = "wgpu")]
 const ACCURATE_CONTEXT: u32 = 16;
 /// Fixed source context of a Unified render in pixels. The same steps run at half size and so reach twice as far, the
 /// jump flood that finds the background starts at a larger step than the radius, and hard tiles are chosen and blended
 /// from whole 16 px tiles. Measured on random scenes: with 48 px a tile could still differ from the full frame.
-#[cfg(feature = "wgpu")]
 const UNIFIED_CONTEXT: u32 = 56;
 
 // Astigmatism can fold remote aperture coordinates back into support. A radius
