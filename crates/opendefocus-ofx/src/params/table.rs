@@ -6,6 +6,8 @@ use super::{
     ParamKind, Quality, WorldUnit, boolean, camera_mut, choice, float, int,
 };
 
+mod shimmer;
+
 /// Parameters exposed by the plugin, in display order.
 ///
 /// Defaults must equal the matching fields of `Settings::default()`.
@@ -547,6 +549,11 @@ pub const PARAMS: &[ParamDef] = &[
         group: "sphericalAberration",
         apply: |s, v| s.non_uniform.spherical_aberration.amount = float(v),
     },
+    shimmer::ENABLE,
+    shimmer::AMOUNT,
+    shimmer::SCALE,
+    shimmer::ANGLE,
+    shimmer::SEED,
     ParamDef {
         name: "astigmatismEnable",
         label: "Enable",

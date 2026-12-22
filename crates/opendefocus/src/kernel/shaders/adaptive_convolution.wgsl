@@ -44,6 +44,9 @@ struct ConvolveSettings {
     spherical_amount: f32,
     axial_near_scale: vec4<f32>,
     axial_far_scale: vec4<f32>,
+    shimmer_axis: vec2<f32>,
+    shimmer_amount: f32,
+    shimmer_seed: u32,
 };
 
 // Stored sums of a tree node. Where it lies is in `topology`, which the near
@@ -160,6 +163,9 @@ struct Interval {
 @group(0) @binding(16) var<storage, read> topology: array<vec4<u32>>;
 // Foreground map of the whole frame, or a placeholder without ECLIPSED.
 @group(0) @binding(19) var near_map: texture_2d<f32>;
+// Mip chains of the shimmer pattern, a layer per size of disc, and its repeating sampler, or placeholders without shimmer.
+@group(0) @binding(20) var shimmer_pattern: texture_2d_array<f32>;
+@group(0) @binding(21) var shimmer_sampler: sampler;
 
 override PLAIN_CIRCLE: bool = false;
 override FUSED_CAPPED_CIRCLE: bool = false;
@@ -185,11 +191,12 @@ const GLOBAL_INVERSE_Y: u32 = 0x40u;
 const GLOBAL_MONOCHROME_APERTURE: u32 = 0x100u;
 const NON_UNIFORM_BARNDOORS: u32 = 0x20u;
 const NON_UNIFORM_SPHERICAL: u32 = 0x200u;
+const NON_UNIFORM_SHIMMER: u32 = 0x400u;
 
 // Simple disc, non-uniform effects, axial aberration and monochrome apertures.
 const SPECIALIZED_LENS_BITS: u32 = 0x12au;
-// Catseye, astigmatism, barndoors and spherical aberration enabled, and astigmatism turned.
-const SPECIALIZED_NON_UNIFORM_BITS: u32 = 0x331u;
+// Catseye, astigmatism, barndoors, spherical aberration and shimmer enabled, and astigmatism turned.
+const SPECIALIZED_NON_UNIFORM_BITS: u32 = 0x731u;
 const NON_UNIFORM_ASTIGMATISM_TURNED: u32 = 0x100u;
 
 fn lens_flags() -> u32 {
@@ -528,9 +535,13 @@ const SPHERICAL_EDGE_SLOPE: f32 = 0.3;
 
 fn has_spherical() -> bool { return !PLAIN_CIRCLE && (non_uniform_flags() & NON_UNIFORM_SPHERICAL) != 0u; }
 
+// How much of its pattern a disc of `radius` shows, for spherical aberration and shimmer.
+fn pattern_fade(radius: f32) -> f32 {
+    return smoothstep(SPHERICAL_FADE_FROM, SPHERICAL_FADE_TO, abs(radius) * lens.full_size_scale);
+}
+
 fn spherical_k(radius: f32) -> f32 {
-    let fade = smoothstep(SPHERICAL_FADE_FROM, SPHERICAL_FADE_TO, abs(radius) * lens.full_size_scale);
-    return SPHERICAL_K_MAX * lens.spherical_amount * select(-1.0, 1.0, radius > 0.0) * fade;
+    return SPHERICAL_K_MAX * lens.spherical_amount * select(-1.0, 1.0, radius > 0.0) * pattern_fade(radius);
 }
 
 fn spherical_profile(u: f32, k: f32) -> f32 {
@@ -566,6 +577,48 @@ fn spherical_weights(reach: vec4<f32>, radius: vec4<f32>) -> vec4<f32> {
         spherical_weight(reach.x, radius.x), spherical_weight(reach.y, radius.y),
         spherical_weight(reach.z, radius.z), spherical_weight(reach.w, radius.w),
     );
+}
+
+// Shimmer (`shimmer.rs` repeats this maths and explains it): a repeating pattern in frame space, read for every source
+// at `SHIMMER_MAGNIFICATION` times its offset, so that each disc shows its own patch.
+const SHIMMER_MAGNIFICATION: f32 = 2.0;
+// Radius in texels of the discs that the first layer of the pattern is for; every further layer doubles it.
+const SHIMMER_FIRST_RADIUS: f32 = 16.0;
+const SHIMMER_SEED_STEPS: vec2<u32> = vec2<u32>(0x9e3779b1u, 0x85ebca77u);
+// Largest error of weighing a node by its mean pattern that the node's own colour variation can cause, relative to the
+// weight, widest node in texels, as the filtered pattern is wider than a node and rounder than a streak, and largest
+// difference in fade over the node's radii; ARCHITECTURE.md has the measured errors.
+const SHIMMER_NODE_TOLERANCE: f32 = 0.01;
+const SHIMMER_NODE_SIDE: f32 = 8.0;
+const SHIMMER_FADE_RANGE: f32 = 0.02;
+
+fn has_shimmer() -> bool { return !PLAIN_CIRCLE && (non_uniform_flags() & NON_UNIFORM_SHIMMER) != 0u; }
+
+// Standard deviation of the pattern inside a box of `side` texels, a fit to the tile.
+fn shimmer_deviation(side: f32) -> f32 { return min(0.15 * side, 0.3 * pow(side, 0.26)); }
+
+// Shimmer weight of a source at `distance` from `position` for its signed `coc`, averaged over a square of `side`
+// source pixels.
+fn shimmer_weight(position: vec2<u32>, distance: vec2<f32>, coc: f32, side: f32) -> f32 {
+    if !has_shimmer() { return 1.0; }
+    let strength = lens.shimmer_amount * pattern_fade(coc);
+    if strength <= 0.0 { return 1.0; }
+    let axis = lens.shimmer_axis;
+    let aspect = pixel_aspect_scale();
+    let reach = SHIMMER_MAGNIFICATION - 1.0;
+    let real = vec2<f32>(lens.full_region.xy) + vec2<f32>(position) + vec2<f32>(0.5);
+    let at = (real - reach * distance) * aspect;
+    let start = vec2<f32>((lens.shimmer_seed * SHIMMER_SEED_STEPS) >> vec2<u32>(22u));
+    let point = vec2<f32>(dot(at, axis), at.y * axis.x - at.x * axis.y) + start;
+    let side2 = (SHIMMER_MAGNIFICATION * SHIMMER_MAGNIFICATION + reach * reach * side * side)
+        * dot(axis, axis) * aspect.x * aspect.y;
+    let uv = point / f32(textureDimensions(shimmer_pattern).x);
+    let lod = 0.5 * log2(side2 / 3.0);
+    let last = f32(textureNumLayers(shimmer_pattern) - 1u);
+    let layer = clamp(log2(abs(coc) * length(axis) / SHIMMER_FIRST_RADIUS), 0.0, last);
+    let smaller = textureSampleLevel(shimmer_pattern, shimmer_sampler, uv, i32(layer), lod).x;
+    let larger = textureSampleLevel(shimmer_pattern, shimmer_sampler, uv, i32(ceil(layer)), lod).x;
+    return 1.0 + strength * (mix(smaller, larger, fract(layer)) - 1.0);
 }
 
 fn non_uniform_parts(position: vec2<u32>, distance: vec2<f32>, coc: f32, barndoors: bool) -> NonUniformValue {
@@ -711,7 +764,8 @@ fn aperture_weight_with_footprint(position: vec2<u32>, distance: vec2<f32>, coc:
     // One vector expression: the same weights through `component` and `set_component` in a loop cost 15 % of a frame
     // with axial aberration and 12 % of an Accurate frame with catseye.
     let radius = abs(radii);
-    return kernels * search_radius * search_radius / max(radius * radius, vec4<f32>(0.25)) * non_uniform_value.opacity;
+    let opacity = non_uniform_value.opacity * shimmer_weight(position, distance, coc, footprint);
+    return kernels * search_radius * search_radius / max(radius * radius, vec4<f32>(0.25)) * opacity;
 }
 
 // One channel of `aperture_weight` with a unit search radius, for callers
@@ -721,7 +775,7 @@ fn aperture_weight_channel(position: vec2<u32>, distance: vec2<f32>, coc: f32, c
     let non_uniform_value = non_uniform(position, distance, coc);
     let radius = component(axial_radii(coc), channel);
     let kernel = component(aperture_sample(radius, distance + non_uniform_value.offset, 1.0), channel);
-    return kernel / max(radius * radius, 0.25) * non_uniform_value.opacity;
+    return kernel / max(radius * radius, 0.25) * non_uniform_value.opacity * shimmer_weight(position, distance, coc, 1.0);
 }
 
 fn ceil_log2(value: u32) -> u32 {
@@ -997,9 +1051,32 @@ fn aperture_node_class_for(
     bounds: vec4<u32>, destination: vec2<u32>, coc_min: f32, coc_max: f32,
     sign_value: f32, search_radius: f32, channels: u32, spread: f32,
 ) -> NodeClass {
-    let plain = aperture_node_class_unweighted(bounds, destination, coc_min, coc_max, sign_value, search_radius, channels);
-    if !has_spherical() || plain.accept_mask == 0u { return plain; }
-    return spherical_node_class(plain, bounds, destination, coc_min, coc_max, sign_value, spread);
+    var result = aperture_node_class_unweighted(bounds, destination, coc_min, coc_max, sign_value, search_radius, channels);
+    if has_spherical() && result.accept_mask != 0u {
+        result = spherical_node_class(result, bounds, destination, coc_min, coc_max, sign_value, spread);
+    }
+    if has_shimmer() && result.accept_mask != 0u {
+        result = shimmer_node_class(result, bounds, destination, coc_min, coc_max, sign_value, spread);
+    }
+    return result;
+}
+
+// An accepted node weighed by the mean of the shimmer over it, or not accepted where that errs too much: where the
+// colour that varies across the node (`spread`, a share of its sum) meets the pattern's variation inside it, or where
+// the shimmer fades in across the node's radii.
+fn shimmer_node_class(plain: NodeClass, bounds: vec4<u32>, destination: vec2<u32>, coc_min: f32, coc_max: f32, sign_value: f32, spread: f32) -> NodeClass {
+    let fade = pattern_fade(coc_max);
+    if fade <= 0.0 { return plain; }
+    let extent = vec2<f32>(bounds.zw - bounds.xy);
+    let side = max(extent.x, extent.y);
+    let texels = side * length(lens.shimmer_axis);
+    let deviation = lens.shimmer_amount * fade * shimmer_deviation(texels);
+    if spread * deviation > SHIMMER_NODE_TOLERANCE || texels > SHIMMER_NODE_SIDE
+        || fade - pattern_fade(coc_min) > SHIMMER_FADE_RANGE {
+        return NodeClass(plain.empty_mask, 0u, vec4<f32>(0.0));
+    }
+    let middle = vec2<f32>(bounds.xy) + 0.5 * (extent - vec2<f32>(1.0)) - vec2<f32>(destination);
+    return NodeClass(plain.empty_mask, plain.accept_mask, plain.coefficient * shimmer_weight(destination, middle, coc_max * sign_value, side));
 }
 
 // The spherical profile at the share `u` of the radius for `k`, with its first and second derivatives in `u` and the
@@ -1081,15 +1158,22 @@ fn spherical_node_class(plain: NodeClass, bounds: vec4<u32>, destination: vec2<u
 }
 
 // Share of the summed colour of `node` that varies across it, for `spherical_node_class`: its deviation over its
-// sum, where the trees carry deviations and every pixel is valid; otherwise all of it.
+// sum, where the trees carry deviations and every pixel is valid; otherwise all of it. `shimmer_node_class` takes it too.
 fn node_spread(node: IntegralNode, index: u32, near_tree: bool) -> f32 {
-    if !has_spherical() || arrayLength(&near_nodes) <= tree_length() { return 1.0; }
+    if (!has_spherical() && !has_shimmer()) || arrayLength(&near_nodes) <= tree_length() { return 1.0; }
     let area = f32((node.bounds.z - node.bounds.x) * (node.bounds.w - node.bounds.y));
     if node.weighted_valid * node.coc_max * node.coc_max < 0.9999 * area { return 1.0; }
     let color = node.weighted_premul;
     let total = max(max(color.x, color.y), max(color.z, color.w));
     if total <= 0.0 { return 0.0; }
     return min(node_deviation(index, near_tree) / total, 1.0);
+}
+
+// `node_spread` of the occupancy that a potential disc sums, for shimmer: nothing varies in a node that is wholly or
+// not at all occupied.
+fn potential_spread(node: IntegralNode) -> f32 {
+    let area = f32((node.bounds.z - node.bounds.x) * (node.bounds.w - node.bounds.y));
+    return select(1.0, 0.0, has_shimmer() && (node.occupied_area <= 0.0 || node.occupied_area >= area));
 }
 
 fn aperture_node_class_unweighted(
@@ -1367,7 +1451,9 @@ struct QuadLens {
 };
 
 fn quad_lens(quad: LeafQuad, coc: vec4<f32>, sign_value: f32, destination: vec2<u32>) -> QuadLens {
-    return quad_lens_parts(quad, coc, sign_value, destination, true);
+    var result = quad_lens_parts(quad, coc, sign_value, destination, true);
+    if has_shimmer() { result.opacity *= quad_shimmer(quad, coc, sign_value, destination, 1.0); }
+    return result;
 }
 
 // `quad_lens`, with the barndoors only when `barndoors`, see `non_uniform_parts`.
@@ -1383,6 +1469,17 @@ fn quad_lens_parts(quad: LeafQuad, coc: vec4<f32>, sign_value: f32, destination:
         result.opacity = vec4<f32>(v0.opacity, v1.opacity, v2.opacity, v3.opacity);
     }
     return result;
+}
+
+// Shimmer weights of the four pixels, or blocks of `side` pixels, of `quad`.
+fn quad_shimmer(quad: LeafQuad, coc: vec4<f32>, sign_value: f32, destination: vec2<u32>, side: f32) -> vec4<f32> {
+    if !has_shimmer() { return vec4<f32>(1.0); }
+    return vec4<f32>(
+        shimmer_weight(destination, vec2<f32>(quad.dx.x, quad.dy.x), sign_value * coc.x, side),
+        shimmer_weight(destination, vec2<f32>(quad.dx.y, quad.dy.y), sign_value * coc.y, side),
+        shimmer_weight(destination, vec2<f32>(quad.dx.z, quad.dy.z), sign_value * coc.z, side),
+        shimmer_weight(destination, vec2<f32>(quad.dx.w, quad.dy.w), sign_value * coc.w, side),
+    );
 }
 
 // Disc weights of the block for the CoC `radius`, like `aperture_weight` of a
@@ -1573,6 +1670,8 @@ fn edge_blocks(node: IntegralNode, coc: f32, sign_value: f32, destination: vec2<
         result.opacity = select(result.opacity * open, open, open < vec4<f32>(0.0));
     }
     if has_spherical() { result = spherical_blocks(result, coc, sign_value, node_side(node)); }
+    // The shimmer is above zero, so blocks marked as not compact stay marked.
+    if has_shimmer() { result.opacity *= quad_shimmer(quad, quad.coc, sign_value, destination, side); }
     return result;
 }
 
@@ -1668,7 +1767,7 @@ fn circle_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potenti
         }
         let minimum = select(node.coc_min, potential_radius, potential);
         let maximum = select(node.coc_max, potential_radius, potential);
-        let classification = aperture_node_class_for(node.bounds, destination, minimum, maximum, sign_value, 1.0, CHANNEL_MASK, select(node_spread(node, reference, near_tree), 1.0, potential));
+        let classification = aperture_node_class_for(node.bounds, destination, minimum, maximum, sign_value, 1.0, CHANNEL_MASK, select(node_spread(node, reference, near_tree), potential_spread(node), potential));
         if classification.empty_mask == CHANNEL_MASK {
             reference = node.subtree_end;
         } else if classification.accept_mask == CHANNEL_MASK {
@@ -2431,7 +2530,7 @@ fn potential_tree(destination: vec2<u32>, radii: vec4<f32>, sign_value: f32, ori
         var descend = active_mask;
         let area = f32((node.bounds.z - node.bounds.x) * (node.bounds.w - node.bounds.y));
         if same_radius {
-            let classification = aperture_node_class(bounds, destination, radii.x, radii.x, sign_value, 1.0);
+            let classification = aperture_node_class_for(bounds, destination, radii.x, radii.x, sign_value, 1.0, CHANNEL_MASK, potential_spread(node));
             descend &= ~classification.empty_mask;
             let accepted = descend & classification.accept_mask;
             let inverse_area = 1.0 / max(radii.x * radii.x, 0.25);
@@ -2445,7 +2544,7 @@ fn potential_tree(destination: vec2<u32>, radii: vec4<f32>, sign_value: f32, ori
                 let bit = 1u << channel;
                 if (active_mask & bit) != 0u {
                     let radius = component(radii, channel);
-                    let classification = aperture_node_class_for(bounds, destination, radius, radius, sign_value, 1.0, bit, 1.0);
+                    let classification = aperture_node_class_for(bounds, destination, radius, radius, sign_value, 1.0, bit, potential_spread(node));
                     if (classification.empty_mask & bit) != 0u { descend &= ~bit; }
                     else if (classification.accept_mask & bit) != 0u {
                         let coefficient = component(classification.coefficient, channel) / max(radius * radius, 0.25);
@@ -3138,7 +3237,7 @@ fn far_hidden_step(node: IntegralNode, index: u32, bounds: vec4<u32>, destinatio
         hidden = combine_hidden(far, near_eclipse_node(node, index, bounds, destination, occlusion.eclipse));
     }
     if node.weighted_valid <= 0.0 || hidden == 0.0 { return step; }
-    let classification = far_hidden_node_class(bounds, destination, node);
+    let classification = far_hidden_node_class(bounds, destination, node, index);
     if classification.empty_mask == CHANNEL_MASK { return step; }
     if classification.accept_mask == CHANNEL_MASK && hidden > 0.0 {
         let weights = classification.coefficient * hidden;
@@ -3201,9 +3300,11 @@ fn far_hidden_integral(destination: vec2<u32>, occlusion: FarOcclusion, origin: 
 // Far node classification for the hidden integral. A plain circle needs only
 // the disc test (far sources carry no aperture phase shift), which keeps the
 // general aperture classifier out of the plain-circle pipeline.
-fn far_hidden_node_class(bounds: vec4<u32>, destination: vec2<u32>, node: IntegralNode) -> NodeClass {
+fn far_hidden_node_class(bounds: vec4<u32>, destination: vec2<u32>, node: IntegralNode, index: u32) -> NodeClass {
     if !PLAIN_CIRCLE {
-        return aperture_node_class(bounds, destination, node.coc_min, node.coc_max, -1.0, 1.0);
+        var spread = 1.0;
+        if has_shimmer() { spread = node_spread(node, index, false); }
+        return aperture_node_class_for(bounds, destination, node.coc_min, node.coc_max, -1.0, 1.0, CHANNEL_MASK, spread);
     }
     var result = NodeClass(0u, 0u, vec4<f32>(0.0));
     let distances = node_distance_range(bounds, destination);

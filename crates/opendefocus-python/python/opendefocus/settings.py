@@ -362,6 +362,28 @@ class SphericalAberration:
 
 
 @dataclass
+class Shimmer:
+    """Shimmer: streaks and glow inside the bokeh that differ per disc.
+
+    See https://opendefocus.github.io/opendefocus/detailed/non_uniform/shimmer.html.
+
+    Attributes:
+        enable: Turn the effect on.
+        amount: Strength of the pattern, 0 to 1.
+        scale: Size of the pattern as a share of the frame width, above 0. Smaller is
+            finer.
+        angle: Angle of the streaks in degrees.
+        seed: Picks another part of the pattern.
+    """
+
+    enable: bool = False
+    amount: float = 0.5
+    scale: float = 0.5
+    angle: float = 25.0
+    seed: int = 0
+
+
+@dataclass
 class Astigmatism:
     """Astigmatism: bokeh stretched towards the image edges.
 
@@ -418,6 +440,7 @@ class NonUniform:
         catseye: Catseye.
         axial_aberration: Axial aberration.
         spherical_aberration: Spherical aberration.
+        shimmer: Shimmer.
         astigmatism: Astigmatism.
         barndoors: Barndoors.
         inverse_foreground: Apply the effects inverted in the foreground.
@@ -430,6 +453,7 @@ class NonUniform:
     spherical_aberration: SphericalAberration = field(
         default_factory=SphericalAberration,
     )
+    shimmer: Shimmer = field(default_factory=Shimmer)
     astigmatism: Astigmatism = field(default_factory=Astigmatism)
     barndoors: Barndoors = field(default_factory=Barndoors)
     inverse_foreground: bool = True

@@ -16,6 +16,7 @@ impl core::fmt::Display for UnknownEnumValue {
 
 impl std::error::Error for UnknownEnumValue {}
 
+mod shimmer;
 mod vectors;
 pub use vectors::{IVector4, UVector2, Vector2};
 
@@ -322,6 +323,8 @@ pub mod non_uniform {
         }
     }
 
+    pub use super::shimmer::Shimmer;
+
     /// Combination struct of all non uniform settings.
     ///
     /// These artifacts replicate unique artifacts,
@@ -340,6 +343,9 @@ pub mod non_uniform {
         /// Spherical aberration settings
         #[cfg_attr(feature = "serde", serde(default))]
         pub spherical_aberration: SphericalAberration,
+        /// Shimmer settings
+        #[cfg_attr(feature = "serde", serde(default))]
+        pub shimmer: Shimmer,
         /// Flag indicating whether to invert effects for foreground
         pub inverse_foreground: bool,
         /// Whether the blurred foreground cuts into the bokeh of the background, as in a real lens. Off by default, and
@@ -356,6 +362,7 @@ pub mod non_uniform {
                 astigmatism: Astigmatism::default(),
                 barndoors: Barndoors::default(),
                 spherical_aberration: SphericalAberration::default(),
+                shimmer: Shimmer::default(),
                 inverse_foreground: true,
                 eclipsed_bokeh: false,
             }

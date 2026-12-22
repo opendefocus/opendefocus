@@ -1,9 +1,9 @@
-//! Bokeh shape of scattered highlights with an aperture image or lens effects (catseye, barndoors, astigmatism and
-//! axial aberration), ported from the gather's `non_uniform_parts`, `axial_radii` and `aperture_sample` so that a
+//! Bokeh shape of scattered highlights with an aperture image or lens effects (catseye, barndoors, astigmatism, axial
+//! and spherical aberration, and shimmer), ported from the gather's `non_uniform_parts`, `axial_radii` and `aperture_sample` so that a
 //! scattered disc has the shape the gather gives the pixels around it.
 use super::aperture::Aperture;
 use crate::convolve_settings::{ConvolveSettings, GlobalFlags, NonUniformFlags};
-use crate::spherical;
+use crate::{shimmer, spherical};
 
 /// Value of the barndoor edge function at which the cut lies (`BARNDOOR_EDGE`).
 const BARNDOOR_EDGE: f32 = 1.0e-5;
@@ -332,6 +332,9 @@ impl Lens {
         }
         if effects.contains(NonUniformFlags::CATSEYE_ENABLED) {
             opacity *= self.catseye(screen, kernel, coc);
+        }
+        if effects.contains(NonUniformFlags::SHIMMER_ENABLED) {
+            opacity *= shimmer::weight(&self.settings, real, distance, coc);
         }
         if opacity <= 0.0 {
             return [0.0; 4];

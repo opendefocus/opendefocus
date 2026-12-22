@@ -24,6 +24,15 @@ pub(super) const GATED_BY_TOGGLE: &[(&str, &[&str])] = &[
     ),
     ("sphericalAberrationEnable", &["sphericalAberrationAmount"]),
     (
+        "shimmerEnable",
+        &[
+            "shimmerAmount",
+            "shimmerScale",
+            "shimmerAngle",
+            "shimmerSeed",
+        ],
+    ),
+    (
         "astigmatismEnable",
         &["astigmatismAmount", "astigmatismGamma"],
     ),

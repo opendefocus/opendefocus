@@ -46,6 +46,7 @@ fn focus_ramp_lens(
     height: usize,
     max_radius: f32,
     eclipsed: bool,
+    shimmer: bool,
 ) -> ConvolveSettings {
     let specs = crate::datamodel::render::RenderSpecs::from_rects(
         glam::IVec4::new(full.x, full.y, full.z, full.w),
@@ -70,6 +71,10 @@ fn focus_ramp_lens(
         .render
         .set_quality(crate::datamodel::render::Quality::Accurate);
     settings.non_uniform.eclipsed_bokeh = eclipsed;
+    settings.non_uniform.shimmer.enable = shimmer;
+    settings.non_uniform.shimmer.amount = 1.0;
+    // Fine enough that every node opens: the source cores have other nodes, whose means differ more than the gate.
+    settings.non_uniform.shimmer.scale = 1.0;
     settings.non_uniform.astigmatism.enable = true;
     settings.non_uniform.astigmatism.amount = 2.0;
     settings.non_uniform.astigmatism.gamma = 1.4;
@@ -219,6 +224,8 @@ struct SeamPlan {
     max_core_pixels: usize,
     /// Whether the foreground eclipses far sources.
     eclipsed: bool,
+    /// Whether shimmer is on.
+    shimmer: bool,
 }
 
 /// Plan of the focus ramp and far occluder scenes.
@@ -228,6 +235,7 @@ const SEAM_PLAN: SeamPlan = SeamPlan {
     max_pixels: 12_000,
     max_core_pixels: 10_000,
     eclipsed: false,
+    shimmer: false,
 };
 /// Largest radius of the nearly hidden scene, in pixels: its background `CoC`.
 const HIDDEN_MAX_RADIUS: f32 = 32.0;
@@ -239,6 +247,7 @@ const HIDDEN_PLAN: SeamPlan = SeamPlan {
     max_pixels: 40_000,
     max_core_pixels: 6_400,
     eclipsed: false,
+    shimmer: false,
 };
 /// Far `CoC` of the single far pixel of the nearly hidden scene: its probe disc (twice this) lies on the in-focus
 /// plate, and the background is wholly behind it.
@@ -322,11 +331,27 @@ async fn hardware_streamed_eclipse_matches_full_gather_across_source_seams() {
     let (plain, _) = assert_streamed_matches_full_gather_at_seam(eclipse_fixture, plan).await;
     plan.eclipsed = true;
     let (eclipsed, _) = assert_streamed_matches_full_gather_at_seam(eclipse_fixture, plan).await;
+    assert_changed(&plain, &eclipsed);
+}
+
+/// Asserts that an effect changed `plain` into a visibly different `changed`.
+fn assert_changed(plain: &Array3<f32>, changed: &Array3<f32>) {
     let change = plain
         .iter()
-        .zip(&eclipsed)
+        .zip(changed)
         .fold(0.0_f32, |largest, (a, b)| largest.max((a - b).abs()));
     assert!(change > 0.01, "{change}");
+}
+
+#[tokio::test]
+#[ignore = "requires an available hardware GPU"]
+/// Hardware check that streamed shimmer, whose pattern is bound per source core, matches the full gather.
+async fn hardware_streamed_shimmer_matches_full_gather_across_source_seams() {
+    let mut plan = SEAM_PLAN;
+    let (plain, _) = assert_streamed_matches_full_gather_at_seam(eclipse_fixture, plan).await;
+    plan.shimmer = true;
+    let (shimmering, _) = assert_streamed_matches_full_gather_at_seam(eclipse_fixture, plan).await;
+    assert_changed(&plain, &shimmering);
 }
 
 #[tokio::test]
@@ -398,7 +423,14 @@ async fn assert_streamed_matches_full_gather_at_seam(
         let (_, _, tiles_x, tiles_y) = global_tile_layout(&full).unwrap();
         (tiles_x, tiles_y)
     };
-    let lens = focus_ramp_lens(&full, width, height, max_radius, plan.eclipsed);
+    let lens = focus_ramp_lens(
+        &full,
+        width,
+        height,
+        max_radius,
+        plan.eclipsed,
+        plan.shimmer,
+    );
     let budget =
         crate::AdaptiveSampleBudget::for_quality(crate::datamodel::render::Quality::Accurate);
     let full_output = runner

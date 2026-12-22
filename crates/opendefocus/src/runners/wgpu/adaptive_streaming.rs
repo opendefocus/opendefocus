@@ -12,6 +12,7 @@ mod resources;
 /// Submission of streamed gather and compaction passes.
 mod submission;
 
+use super::shimmer::ShimmerPattern;
 use crate::{
     AdaptiveSampleBudget, convolve_settings::ConvolveSettings, datamodel::IVector4,
     renders::resize::MipmapBuffer,
@@ -102,6 +103,8 @@ struct StreamDestination<'a> {
     sample_offsets: &'a wgpu::Buffer,
     /// Near map of eclipsed bokeh, when enabled.
     near_map: Option<&'a wgpu::TextureView>,
+    /// Shimmer pattern, when enabled.
+    shimmer: Option<ShimmerPattern>,
     /// Aperture resources.
     aperture: &'a StreamAperture,
     /// Streamed convolution pipeline.

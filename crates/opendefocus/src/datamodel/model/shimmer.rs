@@ -1,0 +1,37 @@
+//! Settings of shimmer, the streaks and glow inside the bokeh that differ from disc to disc.
+
+/// Strength of the pattern by default.
+const DEFAULT_AMOUNT: f32 = 0.5;
+/// Width after which the pattern repeats by default, as a share of the frame width.
+const DEFAULT_SCALE: f32 = 0.5;
+/// Angle of the streaks by default, in degrees.
+const DEFAULT_ANGLE: f32 = 25.0;
+
+/// Artifact of uneven glass in or in front of the lens: streaks, glow and fine grain inside the defocused discs. Every
+/// light shows its own patch of the pattern, which drifts through its disc as the light moves.
+#[derive(Clone, Debug, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct Shimmer {
+    /// Flag indicating whether shimmer is enabled
+    pub enable: bool,
+    /// Strength of the pattern, from 0 to 1
+    pub amount: f32,
+    /// Size of the pattern as a share of the frame width, so that proxies match
+    pub scale: f32,
+    /// Angle of the streaks in degrees, counterclockwise
+    pub angle: f32,
+    /// Seed of the pattern
+    pub seed: u32,
+}
+
+impl Default for Shimmer {
+    fn default() -> Self {
+        Self {
+            enable: false,
+            amount: DEFAULT_AMOUNT,
+            scale: DEFAULT_SCALE,
+            angle: DEFAULT_ANGLE,
+            seed: 0,
+        }
+    }
+}

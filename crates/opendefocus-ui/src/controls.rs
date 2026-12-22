@@ -589,6 +589,17 @@ impl Viewer {
         ui.add_enabled_ui(spherical.enable, |ui| {
             changed |= slider(ui, &mut spherical.amount, -1.0..=1.0, "spherical amount");
         });
+        section(ui, "Shimmer");
+        let shimmer = &mut non_uniform.shimmer;
+        changed |= ui.checkbox(&mut shimmer.enable, "Enable shimmer").changed();
+        ui.add_enabled_ui(shimmer.enable, |ui| {
+            changed |= slider(ui, &mut shimmer.amount, 0.0..=1.0, "shimmer amount");
+            changed |= slider(ui, &mut shimmer.scale, 0.1..=2.0, "shimmer scale");
+            changed |= slider(ui, &mut shimmer.angle, -90.0..=90.0, "shimmer angle");
+            changed |= ui
+                .add(egui::DragValue::new(&mut shimmer.seed).prefix("shimmer seed "))
+                .changed();
+        });
         section(ui, "Bokeh");
         changed |= ui
             .checkbox(

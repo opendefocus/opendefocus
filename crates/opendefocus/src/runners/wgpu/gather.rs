@@ -284,15 +284,8 @@ impl WgpuRunner {
         let aperture_texture = aperture
             .map(|aperture| self.upload_aperture_texture(aperture, lens, groups_aperture))
             .transpose()?;
-        let aperture_bounds = match aperture {
-            Some(aperture) if use_integrals => {
-                self.upload_aperture_bounds(aperture, geometry.max_storage)?
-            }
-            _ => self.storage_buffer(
-                "Circular aperture unused bounds",
-                bytemuck::cast_slice(&[1.0_f32; 8]),
-            ),
-        };
+        let aperture_bounds =
+            self.aperture_bounds(aperture.filter(|_| use_integrals), geometry.max_storage)?;
         let aperture_max_mip = aperture.map_or(0.0, |aperture| {
             aperture.get_images_view().len().saturating_sub(1) as f32
         });
@@ -341,6 +334,7 @@ impl WgpuRunner {
         let native_lens = native_lens(lens, width, height, max_radius_px, aperture);
         let lens_buffer =
             self.uniform_buffer("Adaptive lens parameters", bytemuck::bytes_of(&native_lens));
+        let shimmer = self.shimmer_pattern(&native_lens)?;
         let bindings = GatherBindings {
             params: &params,
             sampler: &sampler,
@@ -359,6 +353,12 @@ impl WgpuRunner {
             aperture_bounds: &aperture_bounds,
             topology: &topology,
             near_map_view: near_map_view.as_ref().unwrap_or(&source_view),
+            shimmer_view: shimmer
+                .as_ref()
+                .map_or(&aperture_view, |pattern| &pattern.view),
+            shimmer_sampler: shimmer
+                .as_ref()
+                .map_or(&sampler, |pattern| &pattern.sampler),
         };
         let pipelines = self.gather_pipeline(
             use_integrals,
@@ -377,6 +377,24 @@ impl WgpuRunner {
 }
 
 impl WgpuRunner {
+    /// Returns the packed bounds of `aperture`, or a placeholder without one, because the shader still binds it.
+    ///
+    /// # Errors
+    /// Returns the errors of `upload_aperture_bounds`.
+    fn aperture_bounds(
+        &self,
+        aperture: Option<&MipmapBuffer>,
+        max_storage: u64,
+    ) -> Result<wgpu::Buffer> {
+        match aperture {
+            Some(aperture) => self.upload_aperture_bounds(aperture, max_storage),
+            None => Ok(self.storage_buffer(
+                "Circular aperture unused bounds",
+                bytemuck::cast_slice(&[1.0_f32; 8]),
+            )),
+        }
+    }
+
     /// Returns the search radii per tile of the prepared frame. When `lens` enables eclipsed bokeh, they are followed by
     /// the reach of the near map, which is uploaded and returned too.
     ///

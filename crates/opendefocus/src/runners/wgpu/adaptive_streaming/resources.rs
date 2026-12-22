@@ -4,7 +4,10 @@ use crate::{
     error::{Error, Result},
     runners::{
         adaptive_streaming::AdaptiveSourceChunk,
-        wgpu::{GatherParams, NEAR_MAP_BINDING, WgpuRunner, buffer_entry, disc_shift, view_entry},
+        wgpu::{
+            GatherParams, NEAR_MAP_BINDING, SHIMMER_BINDING, SHIMMER_SAMPLER_BINDING, WgpuRunner,
+            buffer_entry, disc_shift, view_entry,
+        },
     },
 };
 use wgpu::util::DeviceExt;
@@ -164,6 +167,7 @@ impl WgpuRunner {
             "Adaptive streamed lens parameters",
             bytemuck::bytes_of(lens),
         );
+        let shimmer = destination.shimmer.as_ref();
         let entries = vec![
             buffer_entry(0, &params),
             wgpu::BindGroupEntry {
@@ -197,6 +201,16 @@ impl WgpuRunner {
                 NEAR_MAP_BINDING,
                 destination.near_map.unwrap_or(source_view),
             ),
+            view_entry(
+                SHIMMER_BINDING,
+                shimmer.map_or(&source.source_array_view, |pattern| &pattern.view),
+            ),
+            wgpu::BindGroupEntry {
+                binding: SHIMMER_SAMPLER_BINDING,
+                resource: wgpu::BindingResource::Sampler(
+                    shimmer.map_or(&destination.aperture.sampler, |pattern| &pattern.sampler),
+                ),
+            },
         ];
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Adaptive streamed Accurate bindings"),

@@ -406,3 +406,33 @@ fn axial_aberration_amount_and_color_type_are_checked() {
     settings.non_uniform.axial_aberration.color_type = 2;
     assert!(validate_adaptive_settings(&settings).is_ok());
 }
+
+#[cfg(feature = "wgpu")]
+#[test]
+/// Verifies shimmer needs a finite amount and angle and a positive scale, only when it is on.
+fn shimmer_parameters_are_checked_only_when_enabled() {
+    for (amount, angle, scale, message) in [
+        (
+            f32::NAN,
+            0.0,
+            0.5,
+            "shimmer amount and angle must be finite",
+        ),
+        (
+            0.5,
+            f32::NAN,
+            0.5,
+            "shimmer amount and angle must be finite",
+        ),
+        (0.5, 0.0, 0.0, "shimmer scale must be positive"),
+        (0.5, 0.0, f32::INFINITY, "shimmer scale must be positive"),
+    ] {
+        let mut settings = depth_settings();
+        settings.non_uniform.shimmer.amount = amount;
+        settings.non_uniform.shimmer.angle = angle;
+        settings.non_uniform.shimmer.scale = scale;
+        assert!(validate_adaptive_settings(&settings).is_ok());
+        settings.non_uniform.shimmer.enable = true;
+        assert_eq!(rejection(&settings), message);
+    }
+}
