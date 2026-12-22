@@ -469,7 +469,20 @@ fn divide_by_length_box(numerator: vec2<f32>, vector: vec4<f32>, limit: f32) -> 
 // Whether the astigmatism squeezes along the radial axis instead of the tangential one. A negative amount warps as the
 // positive one conjugated by a quarter turn (`astigmatic_warp`). Negating the warp instead stretched the disc, without
 // bound towards the frame edge: past the max radius at -0.25, folded at -1.25.
-fn astigmatism_turned() -> bool { return (non_uniform_flags() & NON_UNIFORM_ASTIGMATISM_TURNED) != 0u; }
+// An astigmatic lens focuses radial and tangential detail at different distances, so with the inverted foreground a
+// source in `front` of the focus takes the other direction than one behind it.
+fn astigmatism_turned(front: bool) -> bool {
+    let turned = (non_uniform_flags() & NON_UNIFORM_ASTIGMATISM_TURNED) != 0u;
+    return turned != (front && (lens_flags() & GLOBAL_INVERSE_FOREGROUND) != 0u);
+}
+
+// Whether axial aberration puts channels of one source on different sides of the focus, whose astigmatism then takes
+// different directions. A channel scale below zero means the other side than the CoC's.
+fn astigmatism_splits_channels() -> bool {
+    if PLAIN_CIRCLE || (non_uniform_flags() & 0x10u) == 0u || (lens_flags() & GLOBAL_USE_NON_UNIFORM) == 0u { return false; }
+    let bits = GLOBAL_AXIAL_ABERRATION | GLOBAL_INVERSE_FOREGROUND;
+    return (lens_flags() & bits) == bits && any(min(lens.axial_near_scale, lens.axial_far_scale) < vec4<f32>(0.0));
+}
 
 // Share of a source's distance by which the astigmatic warp moves it per unit of amount: `0.4` times the kernel's `2`.
 const ASTIGMATIC_WARP: f32 = 0.8;
@@ -485,9 +498,9 @@ fn astigmatic_reach(low: vec2<f32>, high: vec2<f32>) -> f32 {
     return select(1.0 / squeeze, 3.402823e38, squeeze < MIN_ASTIGMATIC_SQUEEZE);
 }
 
-// Offset the astigmatism adds to the distance of a source at `distance` from `position`. It does not depend on the
-// CoC, so a caller weighing one source at several radii takes it once.
-fn astigmatic_offset(position: vec2<u32>, distance: vec2<f32>) -> vec2<f32> {
+// Offset the astigmatism adds to the distance of a source at `distance` from `position`, in `front` of the focus or
+// behind it. It does not depend on the size of the CoC, so a caller weighing one source at several radii takes it once.
+fn astigmatic_offset(position: vec2<u32>, distance: vec2<f32>, front: bool) -> vec2<f32> {
     let real_position = vec2<f32>(lens.full_region.xy) + vec2<f32>(position);
     let corrected_distance = distance * pixel_aspect_scale();
     let screen = lens_screen(position, corrected_distance);
@@ -498,16 +511,16 @@ fn astigmatic_offset(position: vec2<u32>, distance: vec2<f32>) -> vec2<f32> {
     var powered = from_centre / screen_normalizer();
     if lens.astigmatism_gamma != 1.0 { powered = sign(from_centre) * pow(abs(screen), vec2<f32>(1.0 / lens.astigmatism_gamma)); }
     let inverse_length = select(inverseSqrt(dot(from_centre, from_centre)), 0.0, all(from_centre == vec2<f32>(0.0)));
-    return astigmatic_warp(from_centre * inverse_length, warp, powered);
+    return astigmatic_warp(from_centre * inverse_length, warp, powered, astigmatism_turned(front));
 }
 
 // Offset of a sample at the warp `warp` of a source in direction `direction` from the lens centre whose screen powers,
-// signed by side, are `powered`. The warp squeezes along one axis only: the radial one for a negative amount (turned),
-// else the tangential one, the positive amount's form (`astigmatism_turned`). Legacy rotated by the direction of the
-// destination instead, which changed across a disc near the centre: discs there took a pinwheel shading, a seam along
+// signed by side, are `powered`. The warp squeezes along one axis only: the radial one when `turned`
+// (`astigmatism_turned`), else the tangential one, the positive amount's form behind the focus. Legacy rotated by the
+// direction of the destination instead, which changed across a disc near the centre: discs there took a pinwheel shading, a seam along
 // the centre row and a different bright centre pixel.
-fn astigmatic_warp(direction: vec2<f32>, warp: vec2<f32>, powered: vec2<f32>) -> vec2<f32> {
-    if astigmatism_turned() { return dot(direction, warp) * powered; }
+fn astigmatic_warp(direction: vec2<f32>, warp: vec2<f32>, powered: vec2<f32>, turned: bool) -> vec2<f32> {
+    if turned { return dot(direction, warp) * powered; }
     return dot(direction, vec2<f32>(-warp.y, warp.x)) * vec2<f32>(powered.y, -powered.x);
 }
 
@@ -583,7 +596,7 @@ fn non_uniform_parts(position: vec2<u32>, distance: vec2<f32>, coc: f32, barndoo
     }
 
     if (flags & 0x10u) != 0u {
-        result.offset += astigmatic_offset(position, distance);
+        result.offset += astigmatic_offset(position, distance, coc > 0.0);
     }
 
     if (flags & 0x01u) != 0u {
@@ -698,7 +711,13 @@ fn aperture_weight_with_footprint(position: vec2<u32>, distance: vec2<f32>, coc:
     let transformed_distance = distance + non_uniform_value.offset;
     let radii = axial_radii(coc);
     var kernels = vec4<f32>(0.0);
-    if all(radii == vec4<f32>(radii.x)) {
+    if astigmatism_splits_channels() {
+        let behind = distance + astigmatic_offset(position, distance, false);
+        let front = distance + astigmatic_offset(position, distance, true);
+        for (var channel = 0u; channel < 4u; channel++) {
+            kernels[channel] = component(aperture_sample(radii[channel], select(behind, front, radii[channel] > 0.0), footprint), channel);
+        }
+    } else if all(radii == vec4<f32>(radii.x)) {
         kernels = aperture_sample(radii.x, transformed_distance, footprint);
     } else if (lens_flags() & GLOBAL_SIMPLE_DISC) != 0u {
         kernels = disc_coverages(radii, transformed_distance, footprint);
@@ -720,7 +739,9 @@ fn aperture_weight_channel(position: vec2<u32>, distance: vec2<f32>, coc: f32, c
     if PLAIN_CIRCLE { return aperture_weight(position, distance, coc, 1.0).x; }
     let non_uniform_value = non_uniform(position, distance, coc);
     let radius = component(axial_radii(coc), channel);
-    let kernel = component(aperture_sample(radius, distance + non_uniform_value.offset, 1.0), channel);
+    var offset = non_uniform_value.offset;
+    if astigmatism_splits_channels() { offset = astigmatic_offset(position, distance, radius > 0.0); }
+    let kernel = component(aperture_sample(radius, distance + offset, 1.0), channel);
     return kernel / max(radius * radius, 0.25) * non_uniform_value.opacity;
 }
 
@@ -842,6 +863,26 @@ fn combine_opacity(a: u32, b: u32) -> u32 {
     if a == 1u && b == 1u { return 1u; }
     return 2u;
 }
+
+// Box of the offsets of `astigmatic_warp` for the distances in the box `corrected` of a destination at `center_delta`
+// from the lens centre, whose sources lie in the box `from_centre` with the screen powers `powered`.
+// With the source at `center_delta + d`, the warp's component along the source direction is
+// `k (center_delta + d) . d / |center_delta + d|`, across it `k (center_delta x d) / |center_delta + d|`: the
+// numerators keep the correlation that bounding the direction and the distance apart lost (10 % of a frame).
+fn astigmatic_offset_box(corrected: vec4<f32>, center_delta: vec2<f32>, from_centre: vec4<f32>, powered: vec4<f32>, turned: bool) -> vec4<f32> {
+    let strength = ASTIGMATIC_WARP * abs(lens.astigmatism_amount);
+    let limit = strength * sqrt(squared_box_range(corrected).y);
+    if turned {
+        let linear = scale_box(corrected, center_delta);
+        let numerator = vec2<f32>(linear.x + linear.y, linear.z + linear.w) + squared_box_range(corrected);
+        let along = divide_by_length_box(numerator * strength, from_centre, limit);
+        return multiply_box(along.xxyy, powered);
+    }
+    let linear = scale_box(corrected, vec2<f32>(center_delta.y, -center_delta.x));
+    let numerator = vec2<f32>(linear.x + linear.y, linear.z + linear.w);
+    let along = divide_by_length_box(numerator * strength, from_centre, limit);
+    return multiply_box(along.xxyy, vec4<f32>(powered.y, -powered.z, powered.w, -powered.x));
+}
 fn lens_bounds(bounds: vec4<u32>, destination: vec2<u32>, radius_min: f32, radius_max: f32, sign_value: f32) -> LensBounds {
     let raw = widen_box(vec4<f32>(vec2<f32>(bounds.xy) - vec2<f32>(destination), vec2<f32>(bounds.zw - vec2<u32>(1u)) - vec2<f32>(destination)));
     var result = LensBounds(raw, 1u);
@@ -909,24 +950,13 @@ fn lens_bounds(bounds: vec4<u32>, destination: vec2<u32>, radius_min: f32, radiu
         if lens.astigmatism_gamma <= 0.0 {
             result.distance = vec4<f32>(-3.402823e38, -3.402823e38, 3.402823e38, 3.402823e38);
         } else {
-            // With the source at `center_delta + d`, the warp's component along the source direction is
-            // `k (center_delta + d) . d / |center_delta + d|`, across it `k (center_delta x d) / |center_delta + d|`: the
-            // numerators keep the correlation that bounding the direction and the distance apart lost (10 % of a frame).
             let from_centre = add_box(corrected, vec4<f32>(center_delta, center_delta));
-            let strength = ASTIGMATIC_WARP * abs(lens.astigmatism_amount);
-            let limit = strength * sqrt(squared_box_range(corrected).y);
             let powered = power_box(scale_box(from_centre, 1.0 / normalizer), vec2<f32>(1.0 / lens.astigmatism_gamma));
-            var offset: vec4<f32>;
-            if astigmatism_turned() {
-                let linear = scale_box(corrected, center_delta);
-                let numerator = vec2<f32>(linear.x + linear.y, linear.z + linear.w) + squared_box_range(corrected);
-                let along = divide_by_length_box(numerator * strength, from_centre, limit);
-                offset = multiply_box(along.xxyy, powered);
-            } else {
-                let linear = scale_box(corrected, vec2<f32>(center_delta.y, -center_delta.x));
-                let numerator = vec2<f32>(linear.x + linear.y, linear.z + linear.w);
-                let along = divide_by_length_box(numerator * strength, from_centre, limit);
-                offset = multiply_box(along.xxyy, vec4<f32>(powered.y, -powered.z, powered.w, -powered.x));
+            let turned = astigmatism_turned(sign_value > 0.0);
+            var offset = astigmatic_offset_box(corrected, center_delta, from_centre, powered, turned);
+            if astigmatism_splits_channels() {
+                let other = astigmatic_offset_box(corrected, center_delta, from_centre, powered, !turned);
+                offset = vec4<f32>(min(offset.xy, other.xy), max(offset.zw, other.zw));
             }
             // The leaf drops the offset where the destination's pixel position
             // equals the screen position, which only a node whose screen box
@@ -1385,6 +1415,17 @@ fn quad_lens_parts(quad: LeafQuad, coc: vec4<f32>, sign_value: f32, destination:
     return result;
 }
 
+// `block`, the lens effects on `quad`, with the astigmatism of the side in `front` of the focus or behind it.
+fn quad_on_side(quad: LeafQuad, block: QuadLens, front: bool, destination: vec2<u32>) -> QuadLens {
+    var result = QuadLens(quad.dx, quad.dy, block.opacity);
+    for (var pixel = 0u; pixel < 4u; pixel++) {
+        let offset = astigmatic_offset(destination, vec2<f32>(quad.dx[pixel], quad.dy[pixel]), front);
+        result.x[pixel] += offset.x;
+        result.y[pixel] += offset.y;
+    }
+    return result;
+}
+
 // Disc weights of the block for the CoC `radius`, like `aperture_weight` of a
 // disc with the aperture phase `shift` per pixel of radius.
 fn quad_weights(block: QuadLens, radius: vec4<f32>, shift: vec2<f32>, sign_value: f32) -> vec4<f32> {
@@ -1472,10 +1513,18 @@ fn quad_disk_channels(quad: LeafQuad, node: IntegralNode, near_tree: bool, sign_
     var result = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
     let block = quad_lens(quad, quad.coc, sign_value, destination);
     let scales = axial_radii(sign_value) * sign_value;
-    let red = quad_disk_weights(quad, block, abs(scales.x), disc_phase(sign_value * scales.x), sign_value * scales.x);
-    let green = quad_disk_weights(quad, block, abs(scales.y), disc_phase(sign_value * scales.y), sign_value * scales.y);
-    let blue = quad_disk_weights(quad, block, abs(scales.z), disc_phase(sign_value * scales.z), sign_value * scales.z);
-    let alpha = quad_disk_weights(quad, block, abs(scales.w), disc_phase(sign_value * scales.w), sign_value * scales.w);
+    var other = block;
+    if astigmatism_splits_channels() { other = quad_on_side(quad, block, sign_value <= 0.0, destination); }
+    var weights: array<vec4<f32>, 4>;
+    for (var channel = 0u; channel < 4u; channel++) {
+        let scale = scales[channel];
+        if scale < 0.0 { weights[channel] = quad_disk_weights(quad, other, -scale, disc_phase(sign_value * scale), sign_value * scale); }
+        else { weights[channel] = quad_disk_weights(quad, block, scale, disc_phase(sign_value * scale), sign_value * scale); }
+    }
+    let red = weights[0];
+    let green = weights[1];
+    let blue = weights[2];
+    let alpha = weights[3];
     if any(red + green + blue + alpha > vec4<f32>(0.0)) {
         let mask = channel_mask_vec(channels);
         result.premul = mask * quad_color_channels(node, mat4x4<f32>(
@@ -1491,7 +1540,9 @@ fn quad_disk_channels(quad: LeafQuad, node: IntegralNode, near_tree: bool, sign_
 // `quad_potential` with the axial radius of `channel` for the CoC `coc`.
 fn quad_potential_channel(quad: LeafQuad, coc: f32, channel: u32, sign_value: f32, destination: vec2<u32>) -> vec2<f32> {
     let scale = axial_scale(sign_value, channel);
-    let weights = quad_weights(quad_lens(quad, vec4<f32>(coc), sign_value, destination), vec4<f32>(coc * abs(scale)), disc_phase(sign_value * scale), sign_value * scale);
+    var block = quad_lens(quad, vec4<f32>(coc), sign_value, destination);
+    if astigmatism_splits_channels() { block = quad_on_side(quad, block, sign_value * scale > 0.0, destination); }
+    let weights = quad_weights(block, vec4<f32>(coc * abs(scale)), disc_phase(sign_value * scale), sign_value * scale);
     return vec2<f32>(dot(weights, quad.valid), dot(weights, vec4<f32>(1.0)));
 }
 
@@ -1522,8 +1573,8 @@ fn node_side(node: IntegralNode) -> f32 { return f32(node.bounds.z - node.bounds
 // Whether `node` is a square that is small for a disc of `coc`, of a frame whose
 // trees carry deviations.
 fn is_edge_square(node: IntegralNode, coc: f32, sign_value: f32) -> bool {
-    // With axial aberration the channels' profiles differ, which one weight per block cannot hold.
-    if STREAMED || (has_spherical() && (lens_flags() & GLOBAL_AXIAL_ABERRATION) != 0u) || arrayLength(&near_nodes) <= tree_length() || any(pixel_aspect_scale() != vec2<f32>(1.0)) { return false; }
+    // With axial aberration the channels' profiles, or their astigmatism, differ, which one weight per block cannot hold.
+    if STREAMED || astigmatism_splits_channels() || (has_spherical() && (lens_flags() & GLOBAL_AXIAL_ABERRATION) != 0u) || arrayLength(&near_nodes) <= tree_length() || any(pixel_aspect_scale() != vec2<f32>(1.0)) { return false; }
     var smallest = coc;
     if !PLAIN_CIRCLE {
         if (lens_flags() & GLOBAL_SIMPLE_DISC) == 0u { return false; }
@@ -3831,7 +3882,7 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
             let footprint = sample_radius / axis_count;
             let sample = sample_layer(position, sample_radius, count, true);
             var warped = vec2<f32>(3.402823e38);
-            if astigmatic_disc { warped = near_offset + astigmatic_offset(destination, near_offset); }
+            if astigmatic_disc { warped = near_offset + astigmatic_offset(destination, near_offset, true); }
             let optical_radius = abs(sample.coc);
             let front_fraction = smoothstep(1.0, 2.0, optical_radius);
             if inside_frame(position) {

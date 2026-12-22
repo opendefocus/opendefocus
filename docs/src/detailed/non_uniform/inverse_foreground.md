@@ -1,6 +1,8 @@
 # <i class="fa-solid fa-circle-half-stroke"></i> Inverse foreground
 The **Inverse Foreground** parameter (Non-Uniform tab) is on by default. It applies the non-uniform effects inverted for the foreground. This is caused by the way light rays work physically.
 
+Catseye and Barndoors then cut the bokeh from the other side, and [Astigmatism](./astigmatism.md) stretches it along the other axis. In 2D mode the whole image counts as foreground.
+
 The **Inverse** checkbox on Catseye and Barndoors is a separate, per-effect option.
 
 ---
