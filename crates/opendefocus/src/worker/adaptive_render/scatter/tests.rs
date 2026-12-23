@@ -371,7 +371,8 @@ fn spans_agree_with_the_weight_of_every_pixel() {
             for dy in -reach..=reach {
                 let span = spans::Span::new(&highlight, &shifted, dy, reach);
                 for dx in -reach..=reach {
-                    let weight = weights(&highlight, &shifted, (dy, dx))[0];
+                    let shift = disc_shift(&highlight, &shifted);
+                    let weight = disc_weight(&highlight, scale, shift, (dy, dx));
                     assert!(weight <= 0.0 || span.touched.contains(&dx), "{dy} {dx}");
                     assert!(weight >= 1.0 || !span.solid.contains(&dx), "{dy} {dx}");
                 }

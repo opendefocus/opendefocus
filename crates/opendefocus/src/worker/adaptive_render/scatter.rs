@@ -7,6 +7,8 @@ mod crowd;
 mod eclipse;
 /// Disc shapes of the aperture image and the lens effects.
 mod lens;
+/// The disc of one highlight that the lens shapes.
+mod shape;
 /// Shortcuts for the inside of plain discs.
 mod spans;
 
@@ -16,6 +18,7 @@ pub(super) use aperture::Aperture;
 use eclipse::{Eclipse, FRONT_COC};
 pub(super) use lens::{Lens, astigmatic_stretch};
 use ndarray::{Array2, Array3, ArrayView2, ArrayViewMut1, ArrayViewMut2, ArrayViewMut3, Axis, s};
+use shape::Shape;
 use spans::Span;
 use std::ops::Range;
 
@@ -23,6 +26,10 @@ use std::ops::Range;
 pub(super) const ALPHA: usize = 3;
 /// Rows per band of [`splat`].
 const SPLAT_BAND_ROWS: usize = 8;
+/// Parts per thread into which the preparation of the discs is split.
+const PARTS_PER_THREAD: usize = 8;
+/// Weights of lens-shaped discs that are kept at the same time, 256 MiB. More discs are drawn in several rounds.
+const MAX_KEPT_WEIGHTS: usize = 1 << 24;
 /// Smallest disc radius in half-size pixels that is scattered; smaller discs are gathered well.
 const MIN_RADIUS: f32 = 2.0;
 /// Luma difference to the neighbour average at which scattering starts, and the one at which a pixel is scattered entirely.
@@ -210,14 +217,19 @@ fn visibility(
     if highlight.coc >= 0.0 {
         return 1.0;
     }
-    let front = if canvas.eclipsed {
+    (1.0 - sharp_hidden(canvas, y, x, highlight.coc))
+        * (1.0 - far_hidden(canvas, y, x, highlight))
+        * behind_front(canvas, transmittance)
+}
+
+/// Returns how much of a background highlight the front layer of `transmittance` lets through, all of it where an
+/// [`Eclipse`] cuts its rays instead.
+fn behind_front(canvas: &Canvas<'_>, transmittance: f32) -> f32 {
+    if canvas.eclipsed {
         1.0
     } else {
         transmittance.clamp(0.0, 1.0)
-    };
-    (1.0 - sharp_hidden(canvas, y, x, highlight.coc))
-        * (1.0 - far_hidden(canvas, y, x, highlight))
-        * front
+    }
 }
 
 /// Returns how much of a background highlight with CoC `source_coc` a surface at pixel `(y, x)` that is in focus or in front of it hides. A blurred foreground surface belongs to the front layer and is left to its transmittance or the [`Eclipse`]: hiding the highlight there drew a hard cut through its disc along the silhouette. The hiding is averaged over 3x3 pixels to soften the silhouette; averaging the CoC instead made the seam between a near and a far surface read as in focus and drew a dark line through discs behind it.
@@ -317,11 +329,58 @@ struct Disc<'h> {
     reach: i64,
     /// Sum of the disc's weights per channel over the frame, so that it spreads exactly its energy.
     total: [f32; 4],
-    /// Weights of a lens-shaped disc over its square of side `2 * reach + 1`, row by row, kept because they cost far
-    /// more than a plain disc's; empty for a plain disc.
-    stencil: Vec<[f32; 4]>,
+    /// Weights of a lens-shaped disc, kept because they cost far more than a plain disc's, which has none.
+    stencil: Option<Stencil>,
     /// Foreground CoC range of an eclipsed background highlight.
     front: Option<[f32; 2]>,
+}
+
+/// The weights of a lens-shaped disc where it can reach.
+struct Stencil {
+    /// Reached columns, as offsets from the source, of every row from the topmost on, and where their weights start.
+    rows: Vec<(Range<i64>, usize)>,
+    /// The weights, row by row.
+    weights: Vec<[f32; 4]>,
+}
+
+impl Stencil {
+    /// Works out the weights of the disc of `highlight`, which reaches `reach` pixels, and their sum per channel.
+    fn new(lens: &Lens, highlight: &Highlight, reach: i64) -> (Self, [f32; 4]) {
+        let source = [highlight.y as f32, highlight.x as f32];
+        let shape = Shape::new(lens, source, highlight.radius.copysign(highlight.coc));
+        let mut stencil = Self {
+            rows: Vec::with_capacity(2 * reach as usize + 1),
+            weights: Vec::new(),
+        };
+        let mut total = [0.0; 4];
+        for dy in -reach..=reach {
+            let columns = shape.columns(dy, reach);
+            stencil.rows.push((columns.clone(), stencil.weights.len()));
+            let row = (highlight.y as i64 + dy) as f32;
+            stencil.weights.extend(columns.map(|dx| {
+                let weight = shape.weights([row, (highlight.x as i64 + dx) as f32]);
+                for (sum, value) in total.iter_mut().zip(weight) {
+                    *sum += value;
+                }
+                weight
+            }));
+        }
+        (stencil, total)
+    }
+
+    /// Returns the weights of the disc of `highlight`, which reaches `reach` pixels, at the frame `columns` of the frame
+    /// row `y`. The disc must reach all of them.
+    fn row(
+        &self,
+        highlight: &Highlight,
+        y: usize,
+        columns: Range<usize>,
+        reach: i64,
+    ) -> &[[f32; 4]] {
+        let (reached, start) = &self.rows[(y as i64 - highlight.y as i64 + reach) as usize];
+        let first = columns.start as i64 - highlight.x as i64 - reached.start;
+        &self.weights[start + first as usize..][..columns.len()]
+    }
 }
 
 /// Everything the bands of [`splat`] share.
@@ -360,25 +419,6 @@ fn disc_weight(
     (highlight.radius - distance + 0.5).clamp(0.0, 1.0)
 }
 
-/// Returns the per-channel weights of `highlight`'s disc at frame pixel `(y, x)`.
-fn weights(highlight: &Highlight, canvas: &Canvas<'_>, (y, x): (i64, i64)) -> [f32; 4] {
-    match canvas.lens {
-        Some(lens) => lens.weights(
-            [y as f32, x as f32],
-            [highlight.y as f32, highlight.x as f32],
-            highlight.radius.copysign(highlight.coc),
-        ),
-        None => {
-            [disc_weight(
-                highlight,
-                canvas.scale,
-                disc_shift(highlight, canvas),
-                (y - highlight.y as i64, x - highlight.x as i64),
-            ); 4]
-        }
-    }
-}
-
 impl<'h> Disc<'h> {
     /// Prepares `highlight` for a frame of `canvas`.
     fn new(highlight: &'h Highlight, canvas: &Canvas<'_>, eclipse: Option<&Eclipse<'_>>) -> Self {
@@ -388,24 +428,13 @@ impl<'h> Disc<'h> {
         let [shift_x, shift_y] = disc_shift(highlight, canvas);
         let shift = (shift_x / canvas.scale[0]).hypot(shift_y / canvas.scale[1]);
         let reach = (highlight.radius * stretch + shift).ceil() as i64 + 2;
-        let mut stencil = Vec::new();
         // The weights outside the frame count too: a disc that the frame edge cuts is no brighter inside.
-        let total = if canvas.lens.is_some() {
-            let (centre_y, centre_x) = (highlight.y as i64, highlight.x as i64);
-            stencil.reserve_exact((2 * reach + 1).pow(2) as usize);
-            let mut total = [0.0; 4];
-            for y in centre_y - reach..=centre_y + reach {
-                for x in centre_x - reach..=centre_x + reach {
-                    let weight = weights(highlight, canvas, (y, x));
-                    for (sum, value) in total.iter_mut().zip(weight) {
-                        *sum += value;
-                    }
-                    stencil.push(weight);
-                }
+        let (stencil, total) = match canvas.lens {
+            Some(lens) => {
+                let (stencil, total) = Stencil::new(lens, highlight, reach);
+                (Some(stencil), total)
             }
-            total
-        } else {
-            [spans::total(highlight, canvas, reach); 4]
+            None => (None, [spans::total(highlight, canvas, reach); 4]),
         };
         let front = eclipse
             .filter(|_| highlight.coc < 0.0)
@@ -423,8 +452,7 @@ impl<'h> Disc<'h> {
 /// Adds every highlight to `render`, the part of the frame from `canvas.origin` on, as a disc with a one pixel feather
 /// whose total weight over the frame is one, so that every stripe of a frame draws the same disc. A disc is hidden where
 /// a nearer surface covers it and dimmed by `transmittance`, the front-layer transmittance of each pixel of `render`,
-/// see [`visibility`]. Bands of rows are
-/// dealt out to the threads in turn, because highlights gather in a few parts of a frame.
+/// see [`visibility`].
 pub(super) fn splat(
     mut render: ArrayViewMut3<'_, f32>,
     transmittance: &ArrayView2<'_, f32>,
@@ -434,16 +462,45 @@ pub(super) fn splat(
     let eclipse = canvas
         .eclipsed
         .then(|| Eclipse::new(canvas.coc, canvas.unit));
-    let threads = crate::parallel::thread_count();
-    let eclipse_ref = eclipse.as_ref();
-    let discs: Vec<Disc<'_>> = crate::parallel::run_all(
+    let open = highlights
+        .iter()
+        .any(|highlight| highlight.coc < 0.0)
+        .then(|| spans::open_up_to(canvas.coc, canvas.unit));
+    let round = if canvas.lens.is_some() {
+        let largest = highlights.iter().map(|highlight| highlight.radius);
+        let side = 2.0 * largest.fold(0.0, f32::max) + 1.0;
+        MAX_KEPT_WEIGHTS / (side * side) as usize
+    } else {
+        highlights.len()
+    };
+    for highlights in highlights.chunks(round.max(crate::parallel::thread_count())) {
+        let discs = prepare_discs(highlights, canvas, eclipse.as_ref());
+        let scene = Scene {
+            canvas,
+            transmittance,
+            discs: &discs,
+            eclipse: eclipse.as_ref(),
+            open: open.as_ref(),
+        };
+        draw_discs(render.view_mut(), &scene);
+    }
+}
+
+/// Prepares every one of the `highlights`, in order.
+fn prepare_discs<'h>(
+    highlights: &'h [Highlight],
+    canvas: &Canvas<'_>,
+    eclipse: Option<&Eclipse<'_>>,
+) -> Vec<Disc<'h>> {
+    let parts = PARTS_PER_THREAD * crate::parallel::thread_count();
+    crate::parallel::run_queue(
         highlights
-            .chunks(highlights.len().div_ceil(threads).max(1))
+            .chunks(highlights.len().div_ceil(parts).max(1))
             .map(|chunk| {
                 move || {
                     chunk
                         .iter()
-                        .map(|highlight| Disc::new(highlight, canvas, eclipse_ref))
+                        .map(|highlight| Disc::new(highlight, canvas, eclipse))
                         .collect::<Vec<_>>()
                 }
             })
@@ -451,34 +508,18 @@ pub(super) fn splat(
     )
     .into_iter()
     .flatten()
-    .collect();
-    let mut work: Vec<Vec<(usize, ArrayViewMut3<'_, f32>)>> =
-        (0..threads).map(|_| Vec::new()).collect();
-    for (index, band) in render
-        .axis_chunks_iter_mut(Axis(0), SPLAT_BAND_ROWS)
-        .enumerate()
-    {
-        work[index % threads].push((canvas.origin[0] + index * SPLAT_BAND_ROWS, band));
-    }
-    let open = highlights
-        .iter()
-        .any(|highlight| highlight.coc < 0.0)
-        .then(|| spans::open_up_to(canvas.coc, canvas.unit));
-    let scene = &Scene {
-        canvas,
-        transmittance,
-        discs: &discs,
-        eclipse: eclipse_ref,
-        open: open.as_ref(),
-    };
-    crate::parallel::run_all(
-        work.into_iter()
-            .map(|bands| {
-                move || {
-                    for (first_row, band) in bands {
-                        splat_band(band, first_row, scene);
-                    }
-                }
+    .collect()
+}
+
+/// Draws the discs of `scene` into `render`, in bands of rows.
+fn draw_discs(mut render: ArrayViewMut3<'_, f32>, scene: &Scene<'_>) {
+    crate::parallel::run_queue(
+        render
+            .axis_chunks_iter_mut(Axis(0), SPLAT_BAND_ROWS)
+            .enumerate()
+            .map(|(index, band)| {
+                let first_row = scene.canvas.origin[0] + index * SPLAT_BAND_ROWS;
+                move || splat_band(band, first_row, scene)
             })
             .collect(),
     );
@@ -498,13 +539,22 @@ fn splat_band(mut band: ArrayViewMut3<'_, f32>, first_row: usize, scene: &Scene<
             (centre_y - disc.reach).max(first_row as i64)..=(centre_y + disc.reach).min(last_row)
         {
             let mut row = band.index_axis_mut(Axis(0), y as usize - first_row);
-            let span = Span::new(disc.highlight, canvas, y - centre_y, disc.reach);
+            let span = match &disc.stencil {
+                Some(stencil) => {
+                    let columns = &stencil.rows[(y - centre_y + disc.reach) as usize].0;
+                    Span {
+                        touched: columns.clone(),
+                        solid: columns.clone(),
+                    }
+                }
+                None => Span::new(disc.highlight, canvas, y - centre_y, disc.reach),
+            };
             let within = |offsets: &Range<i64>| {
                 let start = (centre_x + offsets.start).clamp(left as i64, end_column);
                 start as usize..(centre_x + offsets.end).clamp(start, end_column) as usize
             };
             let (touched, solid) = (within(&span.touched), within(&span.solid));
-            let slow = if draw_solid(&mut row, y as usize, solid.clone(), disc, scene) {
+            let slow = if draw_row(&mut row, y as usize, solid.clone(), disc, scene) {
                 (touched.start..solid.start).chain(solid.end..touched.end)
             } else {
                 touched.chain(0..0)
@@ -521,10 +571,10 @@ fn splat_band(mut band: ArrayViewMut3<'_, f32>, first_row: usize, scene: &Scene<
     }
 }
 
-/// Draws `disc` at the frame `columns` of `row`, frame row `y`, where its weight is one, and returns whether it did: not
-/// where something may hide a part of them, and not into a render without exactly RGBA. The values equal
-/// [`draw_pixel`]'s.
-fn draw_solid(
+/// Draws `disc` at the frame `columns` of `row`, frame row `y`, where its weight is one or kept in its stencil, and
+/// returns whether it did: not where something may hide a part of them, and not into a render without exactly RGBA. The
+/// values equal [`draw_pixel`]'s.
+fn draw_row(
     row: &mut ArrayViewMut2<'_, f32>,
     y: usize,
     columns: Range<usize>,
@@ -553,20 +603,36 @@ fn draw_solid(
         return false;
     };
     let pixels = values.as_chunks_mut::<{ ALPHA + 1 }>().0;
-    let (light, total) = (highlight.rgba, disc.total[0]);
-    if near || canvas.eclipsed {
-        let light = light.map(|value| value / total);
-        for pixel in pixels {
-            for (value, light) in pixel.iter_mut().zip(light) {
-                *value += light;
-            }
+    let light = highlight.rgba;
+    // A channel without weight gets no light.
+    let total = disc
+        .total
+        .map(|total| if total > 0.0 { total } else { f32::INFINITY });
+    let add = |pixel: &mut [f32; 4], seen: f32, weight: &[f32; 4]| {
+        for channel in 0..=ALPHA {
+            pixel[channel] += light[channel] * seen * weight[channel] / total[channel];
+        }
+    };
+    let dimmed = !near && !canvas.eclipsed;
+    let seen = |transmittance: &f32| {
+        if dimmed {
+            transmittance.clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
+    };
+    if let Some(stencil) = &disc.stencil {
+        let weights = stencil.row(highlight, y, columns, disc.reach);
+        for ((pixel, transmittance), weight) in pixels.iter_mut().zip(transmittance).zip(weights) {
+            add(pixel, seen(transmittance), weight);
+        }
+    } else if dimmed {
+        for (pixel, transmittance) in pixels.iter_mut().zip(transmittance) {
+            add(pixel, seen(transmittance), &[1.0; 4]);
         }
     } else {
-        for (pixel, transmittance) in pixels.iter_mut().zip(transmittance) {
-            let seen = transmittance.clamp(0.0, 1.0);
-            for (value, light) in pixel.iter_mut().zip(light) {
-                *value += light * seen / total;
-            }
+        for pixel in pixels {
+            add(pixel, 1.0, &[1.0; 4]);
         }
     }
     true
@@ -580,20 +646,27 @@ fn draw_pixel(
     scene: &Scene<'_>,
 ) {
     let (canvas, highlight) = (scene.canvas, disc.highlight);
-    let (centre_y, centre_x) = (highlight.y as i64, highlight.x as i64);
-    let side = 2 * disc.reach + 1;
-    let (row, column) = (y as i64 - centre_y, x as i64 - centre_x);
-    let weight = disc
-        .stencil
-        .get(((row + disc.reach) * side + column + disc.reach) as usize)
-        .copied()
-        .unwrap_or_else(|| weights(highlight, canvas, (y as i64, x as i64)));
+    let weight = if let Some(stencil) = &disc.stencil {
+        stencil.row(highlight, y, x..x + 1, disc.reach)[0]
+    } else {
+        let offset = (y as i64 - highlight.y as i64, x as i64 - highlight.x as i64);
+        let shift = disc_shift(highlight, canvas);
+        [disc_weight(highlight, canvas.scale, shift, offset); 4]
+    };
     if weight.iter().all(|&value| value <= 0.0) {
         return;
     }
     let [top, left] = canvas.origin;
     let transmittance = scene.transmittance[[y - top, x - left]];
-    let mut seen = visibility(canvas, (y, x), highlight, transmittance);
+    let open = highlight.coc < 0.0
+        && scene
+            .open
+            .is_some_and(|open| -highlight.coc <= open[[y, x]]);
+    let mut seen = if open {
+        behind_front(canvas, transmittance)
+    } else {
+        visibility(canvas, (y, x), highlight, transmittance)
+    };
     if let (Some(eclipse), Some(range)) = (scene.eclipse, disc.front)
         && seen > 0.0
     {

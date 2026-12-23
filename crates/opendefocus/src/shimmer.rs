@@ -88,57 +88,88 @@ impl Pattern {
         let side = TILE_SIZE >> level;
         let base = point.map(|value| (value - 0.5).floor());
         let part = [point[0] - 0.5 - base[0], point[1] - 0.5 - base[1]];
-        let [x, y] = base.map(|value| (value as i32).rem_euclid(side as i32) as usize);
+        // The side is a power of two, so the mask repeats the tile, also below zero, without a slow division.
+        let wrapped = |value: usize| value & (side - 1);
+        let [x, y] = base.map(|value| wrapped(value as i32 as usize));
         let texels = &self.levels[level][layer * side * side..][..side * side];
         let row = |y: usize| {
-            let row = &texels[(y % side) * side..][..side];
-            mixed(row[x], row[(x + 1) % side], part[0])
+            let row = &texels[wrapped(y) * side..][..side];
+            mixed(row[x], row[wrapped(x + 1)], part[0])
         };
         mixed(row(y), row(y + 1), part[1])
     }
 
-    /// Returns the pattern for a disc of `radius` texels at `point` (x, y) in texels of the finest level, filtered at
+    /// Returns the pattern between the layers around `layer` at `point` (x, y) in texels of the finest level, filtered at
     /// the mip `lod`, as the repeating trilinear sampler of the shader does.
-    fn at(&self, radius: f32, point: [f32; 2], lod: f32) -> Texel {
-        between((radius / FIRST_RADIUS).log2(), LAYERS - 1, |layer| {
+    fn at(&self, layer: f32, point: [f32; 2], lod: f32) -> Texel {
+        between(layer, LAYERS - 1, |layer| {
             between(lod, self.levels.len() - 1, |level| {
                 self.bilinear(layer, level, point.map(|value| value / (1 << level) as f32))
             })
         })
     }
 
-    /// Returns the RGBA weights of a source at the offset `distance` (x, y) from the pixel at the frame position `real`
-    /// (x, y), for a disc of signed CoC `coc`.
-    pub(crate) fn weight(
-        &self,
-        lens: &ConvolveSettings,
-        real: [f32; 2],
-        distance: [f32; 2],
-        coc: f32,
-    ) -> [f32; 4] {
+    /// Returns the pattern as the discs of signed CoC `coc` show it under `lens`, or `None` where they are too small.
+    pub(crate) fn of_disc(&self, lens: &ConvolveSettings, coc: f32) -> Option<DiscPattern<'_>> {
         let strength = lens.shimmer_amount * spherical::fade(coc, lens.full_size_scale);
         if strength <= 0.0 {
-            return [1.0; 4];
+            return None;
         }
-        let axis = lens.shimmer_axis;
         let aspect = pixel_aspect_scale(lens.pixel_aspect);
         let reach = SHIMMER_MAGNIFICATION - 1.0;
-        let [x, y] =
-            [0, 1].map(|index| (real[index] + 0.5 - reach * distance[index]) * aspect[index]);
-        let start = SEED_STEPS.map(|step| (lens.shimmer_seed.wrapping_mul(step) >> 22) as f32);
-        let point = [
-            x * axis.x + y * axis.y + start[0],
-            y * axis.x - x * axis.y + start[1],
-        ];
         // The pattern moves by the magnification per pixel of the disc and by `reach` per pixel of the source. The squared
         // sides of these two boxes add up; a trilinear level widens as much as a box of the side `sqrt(3) * 2^lod`.
         let side2 = (SHIMMER_MAGNIFICATION * SHIMMER_MAGNIFICATION + reach * reach)
-            * axis.length_squared()
+            * lens.shimmer_axis.length_squared()
             * aspect[0]
             * aspect[1];
-        let radius = coc.abs() * axis.length();
-        let [light, tint] = self.at(radius, point, 0.5 * (side2 / 3.0).log2());
-        TINT.map(|share| 1.0 + strength * (light - 1.0 + lens.shimmer_color * tint * share))
+        let radius = coc.abs() * lens.shimmer_axis.length();
+        Some(DiscPattern {
+            pattern: self,
+            strength,
+            color: lens.shimmer_color,
+            axis: lens.shimmer_axis,
+            aspect,
+            start: SEED_STEPS.map(|step| (lens.shimmer_seed.wrapping_mul(step) >> 22) as f32),
+            layer: (radius / FIRST_RADIUS).log2(),
+            lod: 0.5 * (side2 / 3.0).log2(),
+        })
+    }
+}
+
+/// The pattern as the discs of one size show it.
+pub(crate) struct DiscPattern<'a> {
+    /// The pattern.
+    pattern: &'a Pattern,
+    /// Strength of the effect, above zero.
+    strength: f32,
+    /// Share of the tint.
+    color: f32,
+    /// Direction and scale of the pattern, in texels per pixel.
+    axis: glam::Vec2,
+    /// Factors (x, y) from pixel offsets to the round lens space.
+    aspect: [f32; 2],
+    /// Texel (x, y) at which the seed starts the pattern.
+    start: [f32; 2],
+    /// Position between the layers, which hold the discs of doubling radii.
+    layer: f32,
+    /// Mip level that filters the pattern.
+    lod: f32,
+}
+
+impl DiscPattern<'_> {
+    /// Returns the RGBA weights of a source at the offset `distance` (x, y) from the pixel at the frame position `real`
+    /// (x, y).
+    pub(crate) fn weight(&self, real: [f32; 2], distance: [f32; 2]) -> [f32; 4] {
+        let reach = SHIMMER_MAGNIFICATION - 1.0;
+        let [x, y] =
+            [0, 1].map(|index| (real[index] + 0.5 - reach * distance[index]) * self.aspect[index]);
+        let point = [
+            x * self.axis.x + y * self.axis.y + self.start[0],
+            y * self.axis.x - x * self.axis.y + self.start[1],
+        ];
+        let [light, tint] = self.pattern.at(self.layer, point, self.lod);
+        TINT.map(|share| 1.0 + self.strength * (light - 1.0 + self.color * tint * share))
     }
 }
 
@@ -213,6 +244,8 @@ mod tests {
     #[test]
     /// The pattern repeats without a seam, runs through its texels and is even at the coarsest level.
     fn the_pattern_repeats_and_interpolates() {
+        /// A position between two layers.
+        const LAYER: f32 = 1.4;
         let side = TILE_SIZE as f32;
         let pattern = Pattern::new(0.5);
         let near =
@@ -220,20 +253,24 @@ mod tests {
         for step in 0..400 {
             let point = [step as f32 * 0.61, step as f32 * 0.37 - 70.0];
             for lod in [0.0, 1.3, 6.5] {
-                let value = pattern.at(45.0, point, lod);
-                let repeated = pattern.at(45.0, [point[0] - side, point[1] + 2.0 * side], lod);
+                let value = pattern.at(LAYER, point, lod);
+                let repeated = pattern.at(LAYER, [point[0] - side, point[1] + 2.0 * side], lod);
                 assert!(near(value, repeated, 1.0e-2), "{point:?} {lod}");
             }
-            let edge = pattern.at(45.0, [step as f32 * 0.01 - 2.0, 9.0], 0.0);
-            let next = pattern.at(45.0, [step as f32 * 0.01 - 1.99, 9.0], 0.0);
+            let edge = pattern.at(LAYER, [step as f32 * 0.01 - 2.0, 9.0], 0.0);
+            let next = pattern.at(LAYER, [step as f32 * 0.01 - 1.99, 9.0], 0.0);
             assert!(near(edge, next, 0.05), "seam at {step}");
         }
         let texel = 7 * TILE_SIZE + 3;
-        assert_eq!(pattern.at(1.0, [3.5, 7.5], 0.0), pattern.levels[0][texel]);
+        assert_eq!(pattern.at(0.0, [3.5, 7.5], 0.0), pattern.levels[0][texel]);
         assert_eq!(
-            pattern.at(2.0 * FIRST_RADIUS, [3.5, 7.5], 0.0),
+            pattern.at(1.0, [3.5, 7.5], 0.0),
             pattern.levels[0][TILE_SIZE * TILE_SIZE + texel]
         );
-        assert!(near(pattern.at(45.0, [3.0, 7.0], 20.0), [1.0, 0.0], 1.0e-4));
+        assert!(near(
+            pattern.at(LAYER, [3.0, 7.0], 20.0),
+            [1.0, 0.0],
+            1.0e-4
+        ));
     }
 }

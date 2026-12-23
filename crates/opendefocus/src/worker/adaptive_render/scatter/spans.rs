@@ -19,15 +19,9 @@ pub(super) struct Span {
 }
 
 impl Span {
-    /// Returns the columns of the disc of `highlight` in the row `dy` below its centre pixel, at most `reach`
-    /// away. A disc that a lens shapes may reach every column and is solid in none.
+    /// Returns the columns of the plain disc of `highlight` in the row `dy` below its centre pixel, at most `reach`
+    /// away.
     pub(super) fn new(highlight: &Highlight, canvas: &Canvas<'_>, dy: i64, reach: i64) -> Self {
-        if canvas.lens.is_some() {
-            return Self {
-                touched: -reach..reach + 1,
-                solid: 0..0,
-            };
-        }
         let [shift_x, shift_y] = disc_shift(highlight, canvas);
         let across = shift_y - dy as f32 * canvas.scale[1];
         // Half the length of the row's chord at `radius`, in pixels, negative when the row misses it.

@@ -3,13 +3,11 @@
 //! scattered disc has the shape the gather gives the pixels around it.
 use super::aperture::Aperture;
 use crate::convolve_settings::{ConvolveSettings, GlobalFlags, NonUniformFlags};
-use crate::{shimmer, spherical};
+use crate::shimmer;
 use std::sync::Arc;
 
-/// Value of the barndoor edge function at which the cut lies (`BARNDOOR_EDGE`).
-const BARNDOOR_EDGE: f32 = 1.0e-5;
 /// Share of a source's distance by which the astigmatic offset moves it per unit of amount (`ASTIGMATIC_WARP`).
-const ASTIGMATISM_SCALE: f32 = 0.8;
+pub(super) const ASTIGMATISM_SCALE: f32 = 0.8;
 /// Smallest share of the radius that astigmatism leaves the disc along its squeezed axis, which bounds the reach.
 const MIN_ASTIGMATIC_SQUEEZE: f32 = 0.25;
 
@@ -18,22 +16,15 @@ const MIN_ASTIGMATIC_SQUEEZE: f32 = 0.25;
 pub(in super::super) fn astigmatic_stretch(amount: f32, strength: f32) -> f32 {
     1.0 / (1.0 - ASTIGMATISM_SCALE * amount.abs() * strength).max(MIN_ASTIGMATIC_SQUEEZE)
 }
-/// CoC in pixels from which catseye and barndoors reach their full amount (`0.2` in the gather).
-const EFFECT_FULL_COC: f32 = 5.0;
 
 /// The lens of a frame, for the shapes of its scattered highlights.
 pub(in crate::worker::adaptive_render) struct Lens {
     /// The gather's uniform for the full-size frame.
-    settings: ConvolveSettings,
+    pub(super) settings: ConvolveSettings,
     /// Shimmer pattern, `None` without shimmer.
-    shimmer: Option<Arc<shimmer::Pattern>>,
+    pub(super) shimmer: Option<Arc<shimmer::Pattern>>,
     /// Aperture image, `None` for a disc.
-    aperture: Option<Aperture>,
-}
-
-/// Returns `value` raised to `exponent` with its sign kept.
-fn signed_pow(value: f32, exponent: f32) -> f32 {
-    value.signum() * value.abs().powf(exponent)
+    pub(super) aperture: Option<Aperture>,
 }
 
 impl Lens {
@@ -59,63 +50,8 @@ impl Lens {
         Some(lens)
     }
 
-    /// Returns the spherical aberration profile of a disc of signed `radius` at the share `u` of its radius, one
-    /// without the effect (`spherical_weight`).
-    fn spherical(&self, u: f32, radius: f32) -> f32 {
-        if !self.effects().contains(NonUniformFlags::SPHERICAL_ENABLED) {
-            return 1.0;
-        }
-        let lens = &self.settings;
-        let k = spherical::coefficient(lens.spherical_amount, radius, lens.full_size_scale);
-        spherical::profile(spherical::pixel_share(u, radius.abs().max(0.5)), k)
-    }
-
-    /// Returns the RGBA kernel of a disc of signed `radius` at the offset `distance` (x, y) from its source, with a
-    /// one pixel feather (`aperture_sample` with a unit footprint).
-    fn kernel(&self, radius: f32, distance: [f32; 2]) -> [f32; 4] {
-        let lens = &self.settings;
-        let aspect = self.aspect();
-        let resolution = [
-            lens.filter_resolution.x as f32,
-            lens.filter_resolution.y as f32,
-        ];
-        let inverted = radius > 0.0
-            && GlobalFlags::from_bits_truncate(lens.flags)
-                .contains(GlobalFlags::INVERSE_FOREGROUND_BOKEH_SHAPE);
-        let Some(aperture) = &self.aperture else {
-            let support = radius.abs().max(0.5);
-            let mut sample = [distance[0] * aspect[0], distance[1] * aspect[1]];
-            if inverted && resolution[0] > 0.0 && resolution[1] > 0.0 {
-                sample = [0, 1].map(|axis| sample[axis] + 2.0 * support / resolution[axis]);
-            }
-            let reach = sample[0].hypot(sample[1]);
-            let coverage = (support - reach + 0.5).clamp(0.0, 1.0);
-            return [coverage * self.spherical(reach / support, radius); 4];
-        };
-        let extent = [
-            lens.filter_aspect_ratio.min(1.0),
-            lens.filter_aspect_ratio_normalizer.min(1.0),
-        ];
-        let diameter = extent.map(|share| (radius.abs() * 2.0).max(1.0) * share);
-        let uv: [f32; 2] = std::array::from_fn(|axis| {
-            let coordinate = -(distance[axis] * aspect[axis]) * (resolution[axis] / diameter[axis])
-                + resolution[axis] * 0.5;
-            (coordinate - if inverted { 1.0 } else { 0.0 }) / resolution[axis]
-        });
-        let normalized = uv.map(|value| (value - 0.5) * 2.0);
-        if normalized[0] * normalized[0] + normalized[1] * normalized[1] >= 1.0 {
-            return [0.0; 4];
-        }
-        let max_scale = (diameter[0] / (resolution[0] * aspect[0]))
-            .max(diameter[1] / (resolution[1] * aspect[1]));
-        let profile = self.spherical(normalized[0].hypot(normalized[1]), radius);
-        aperture
-            .sample(uv, (1.0 / max_scale).log2().max(0.0))
-            .map(|weight| weight * profile)
-    }
-
     /// Returns the factors (x, y) from pixel offsets to the round lens space (`pixel_aspect_scale`).
-    fn aspect(&self) -> [f32; 2] {
+    pub(super) fn aspect(&self) -> [f32; 2] {
         let lens = &self.settings;
         [
             if lens.pixel_aspect > 1.0 {
@@ -132,7 +68,7 @@ impl Lens {
     }
 
     /// Returns the frame position (x, y) of `pixel`, given as (row, column) in the frame array.
-    fn real_position(&self, [row, column]: [f32; 2]) -> [f32; 2] {
+    pub(super) fn real_position(&self, [row, column]: [f32; 2]) -> [f32; 2] {
         [
             self.settings.full_region.x as f32 + column,
             self.settings.full_region.y as f32 + row,
@@ -140,7 +76,7 @@ impl Lens {
     }
 
     /// Returns the screen position of frame position `real` (`lens_screen`).
-    fn screen(&self, real: [f32; 2]) -> [f32; 2] {
+    pub(super) fn screen(&self, real: [f32; 2]) -> [f32; 2] {
         let lens = &self.settings;
         let normalizer = [
             if lens.center.x == 0.0 {
@@ -167,7 +103,7 @@ impl Lens {
     }
 
     /// Returns the enabled non-uniform effects.
-    fn effects(&self) -> NonUniformFlags {
+    pub(super) fn effects(&self) -> NonUniformFlags {
         if GlobalFlags::from_bits_truncate(self.settings.flags)
             .contains(GlobalFlags::USE_NON_UNIFORM)
         {
@@ -194,193 +130,12 @@ impl Lens {
             .powf(1.0 / lens.astigmatism_gamma);
         astigmatic_stretch(lens.astigmatism_amount, strength)
     }
-
-    /// Returns whether the barndoors leave open the sample at `corrected` (aspect-corrected distance) from the
-    /// destination, whose source lies at `screen` (`barndoor_cut`).
-    fn barndoors_open(&self, screen: [f32; 2], kernel: [f32; 2], coc: f32) -> bool {
-        let lens = &self.settings;
-        let effects = self.effects();
-        let amount = lens.barndoors_amount * (coc.abs() / EFFECT_FULL_COC).clamp(0.0, 1.0);
-        let multiplier = [
-            amount
-                * if screen[0] < 0.0 {
-                    lens.barndoors_right
-                } else {
-                    lens.barndoors_left
-                }
-                * 0.02,
-            amount
-                * if screen[1] < 0.0 {
-                    lens.barndoors_top
-                } else {
-                    lens.barndoors_bottom
-                }
-                * 0.02,
-        ];
-        let mut inverse = if effects.contains(NonUniformFlags::BARNDOORS_INVERSE) {
-            1.0
-        } else {
-            -1.0
-        };
-        if coc > 0.0 && effects.contains(NonUniformFlags::BARNDOORS_INVERSE_FOREGROUND) {
-            inverse = -inverse;
-        }
-        (0..2).all(|axis| {
-            let positive = if screen[axis] >= 0.0 { 1.0 } else { -1.0 };
-            let offset = inverse * kernel[axis] + (multiplier[axis] - 0.5) * positive;
-            1.0 - offset * signed_pow(screen[axis], 1.0 / lens.barndoors_gamma) > BARNDOOR_EDGE
-        })
-    }
-
-    /// Returns the catseye opacity of a sample of `kernel` for a source at `screen` (the catseye part of
-    /// `non_uniform_parts`).
-    fn catseye(&self, screen: [f32; 2], kernel: [f32; 2], coc: f32) -> f32 {
-        let lens = &self.settings;
-        let effects = self.effects();
-        let mut inverse = if coc > 0.0 && effects.contains(NonUniformFlags::CATSEYE_INVERSE) {
-            -1.0
-        } else {
-            1.0
-        };
-        if coc > 0.0 && effects.contains(NonUniformFlags::CATSEYE_INVERSE_FOREGROUND) {
-            inverse = -inverse;
-        }
-        let strength = (coc.abs() / EFFECT_FULL_COC).clamp(0.0, 1.0);
-        let (width, height) = (
-            lens.resolution.x as f32,
-            lens.resolution.y as f32 * lens.pixel_aspect_normalizer,
-        );
-        let relative = effects.contains(NonUniformFlags::CATSEYE_SCREEN_RELATIVE);
-        let division = [
-            if relative && width > height {
-                height / width
-            } else {
-                1.0
-            },
-            if relative && width < height {
-                width / height
-            } else {
-                1.0
-            },
-        ];
-        let mut length = 0.0;
-        for axis in 0..2 {
-            let exponent = division[axis] / lens.catseye_gamma;
-            let centre = signed_pow(screen[axis] * strength, exponent);
-            let aperture = kernel[axis] + inverse * centre * lens.catseye_amount;
-            length += aperture * aperture;
-        }
-        let mask = 1.0 - length * 0.25;
-        if lens.catseye_softness <= 0.0 {
-            if mask > 0.0 { 1.0 } else { 0.0 }
-        } else {
-            (mask / (lens.catseye_softness * 0.5)).clamp(0.0, 1.0)
-        }
-    }
-
-    /// Returns the astigmatic offset (x, y) of a sample at `corrected` (aspect-corrected distance) of the source at pixel
-    /// position `source` and screen position `screen`, rotated by the source's direction to the lens centre (the
-    /// shader's `astigmatic_offset`). A source in `front` of the focus takes the other direction than one behind it
-    /// when the foreground is inverted.
-    fn astigmatism(
-        &self,
-        source: [f32; 2],
-        screen: [f32; 2],
-        corrected: [f32; 2],
-        front: bool,
-    ) -> [f32; 2] {
-        let lens = &self.settings;
-        let delta = [lens.center.x - source[0], lens.center.y - source[1]];
-        let mut rotation = [0.0, 1.0, 0.0, 1.0];
-        let length = delta[0].hypot(delta[1]);
-        if length > 0.0 {
-            let [dx, dy] = delta.map(|value| value / length);
-            [rotation[0], rotation[1]] = if source[1] < lens.center.y {
-                [-dx, dy.abs()]
-            } else {
-                [dx, -dy]
-            };
-            [rotation[2], rotation[3]] = if source[0] < lens.center.x {
-                [dy, dx]
-            } else {
-                [-dy, -dx]
-            };
-        }
-        // The turned direction warps as the other one conjugated by a quarter turn, as the shader's
-        // `astigmatism_turned`: the rotation becomes `zwxy` and the screen powers swap axes.
-        let inverted = front
-            && GlobalFlags::from_bits_truncate(lens.flags)
-                .contains(GlobalFlags::INVERSE_FOREGROUND_BOKEH_SHAPE);
-        let (rotation, axes) = if (lens.astigmatism_amount < 0.0) == inverted {
-            (rotation, [screen[1], screen[0]])
-        } else {
-            ([rotation[2], rotation[3], rotation[0], rotation[1]], screen)
-        };
-        let scale = ASTIGMATISM_SCALE * lens.astigmatism_amount.abs();
-        let gamma = 1.0 / lens.astigmatism_gamma;
-        [
-            (corrected[0] * rotation[1] + corrected[1] * rotation[0])
-                * scale
-                * axes[0].abs().powf(gamma),
-            (-corrected[0] * rotation[2] + corrected[1] * rotation[3])
-                * scale
-                * axes[1].abs().powf(gamma),
-        ]
-    }
-
-    /// Returns the per-channel coverage of the disc of signed `coc` of a source at `source` (row, column) at
-    /// destination `pixel` (row, column), as `aperture_weight` shapes it before normalisation, with a one pixel
-    /// feather.
-    pub(super) fn weights(&self, pixel: [f32; 2], source: [f32; 2], coc: f32) -> [f32; 4] {
-        let aspect = self.aspect();
-        let real = self.real_position(pixel);
-        let distance = [source[1] - pixel[1], source[0] - pixel[0]];
-        let corrected = [distance[0] * aspect[0], distance[1] * aspect[1]];
-        let screen = self.screen([real[0] + corrected[0], real[1] + corrected[1]]);
-        let kernel = corrected.map(|value| value / coc * 2.0);
-        let effects = self.effects();
-        let mut opacity = 1.0;
-        if effects.contains(NonUniformFlags::BARNDOORS_ENABLED)
-            && !self.barndoors_open(screen, kernel, coc)
-        {
-            return [0.0; 4];
-        }
-        if effects.contains(NonUniformFlags::CATSEYE_ENABLED) {
-            opacity *= self.catseye(screen, kernel, coc);
-        }
-        if opacity <= 0.0 {
-            return [0.0; 4];
-        }
-        let glass = self.shimmer.as_ref().map_or([1.0; 4], |pattern| {
-            pattern.weight(&self.settings, real, distance, coc)
-        });
-        let astigmatic = effects.contains(NonUniformFlags::ASTIGMATISM_ENABLED);
-        let source_position = [real[0] + corrected[0], real[1] + corrected[1]];
-        let radii = self.settings.axial_radii(coc);
-        let mut result = [0.0; 4];
-        let mut previous: Option<(f32, [f32; 4])> = None;
-        for (channel, radius) in radii.into_iter().enumerate() {
-            let kernel = match previous {
-                Some((last, kernel)) if last.to_bits() == radius.to_bits() => kernel,
-                _ => {
-                    let offset = if astigmatic {
-                        self.astigmatism(source_position, screen, corrected, radius > 0.0)
-                    } else {
-                        [0.0; 2]
-                    };
-                    self.kernel(radius, [distance[0] + offset[0], distance[1] + offset[1]])
-                }
-            };
-            previous = Some((radius, kernel));
-            result[channel] = kernel[channel] * opacity * glass[channel];
-        }
-        result
-    }
 }
 
 #[cfg(test)]
 /// Tests for the lens shapes of scattered discs.
 mod tests {
+    use super::super::shape::Shape;
     use super::*;
     use crate::datamodel::{
         IVector4, Settings, UVector2, Vector2, render::RenderSpecs, settings_to_convolve_settings,
@@ -421,6 +176,13 @@ mod tests {
         .expect("an effect is on")
     }
 
+    impl Lens {
+        /// Returns the weights of the disc of signed `coc` of a source at `source` at `pixel` (both row, column).
+        fn weights(&self, pixel: [f32; 2], source: [f32; 2], coc: f32) -> [f32; 4] {
+            Shape::new(self, source, coc).weights(pixel)
+        }
+    }
+
     /// Returns the summed weights per channel of the disc of a source at `source` (row, column).
     fn area(lens: &Lens, source: [f32; 2]) -> [f32; 4] {
         let reach = (COC.abs() * lens.reach_scale(source)).ceil() + 2.0;
@@ -434,6 +196,58 @@ mod tests {
             }
         }
         total
+    }
+
+    /// Returns the largest weight that the disc of signed `coc` of a source at `source` (row, column) has outside the
+    /// columns it is said to reach.
+    fn largest_outside(lens: &Lens, source: [f32; 2], coc: f32) -> f32 {
+        let shape = Shape::new(lens, source, coc);
+        let reach = (coc.abs() * lens.reach_scale(source)).ceil() as i64 + 2;
+        let mut largest = 0.0_f32;
+        for dy in -reach..=reach {
+            let columns = shape.columns(dy, reach);
+            for dx in (-reach..=reach).filter(|dx| !columns.contains(dx)) {
+                let weights = shape.weights([source[0] + dy as f32, source[1] + dx as f32]);
+                largest = weights.into_iter().fold(largest, f32::max);
+            }
+        }
+        largest
+    }
+
+    #[test]
+    /// A disc has no weight outside the columns it is said to reach, which are far fewer than its square has.
+    fn discs_stay_within_the_columns_they_reach() {
+        let effects: [fn(&mut Settings); 5] = [
+            |settings| settings.non_uniform.astigmatism.enable = true,
+            |settings| {
+                settings.non_uniform.astigmatism.enable = true;
+                settings.non_uniform.astigmatism.amount = -2.0;
+                settings.non_uniform.inverse_foreground = true;
+                settings.non_uniform.axial_aberration.enable = true;
+            },
+            |settings| {
+                settings.non_uniform.catseye.enable = true;
+                settings.defocus.circle_of_confusion.pixel_aspect = 2.0;
+            },
+            |settings| {
+                settings.non_uniform.astigmatism.enable = true;
+                settings.defocus.circle_of_confusion.pixel_aspect = 0.5;
+            },
+            |settings| settings.non_uniform.spherical_aberration.enable = true,
+        ];
+        for (index, enable) in effects.into_iter().enumerate() {
+            let lens = lens(enable);
+            for source in [[100.0, 200.0], [12.0, 370.0], [190.0, 20.0]] {
+                for coc in [COC, -COC, 0.4] {
+                    let outside = largest_outside(&lens, source, coc);
+                    assert!(outside <= 0.0, "{index} {source:?} {coc}: {outside}");
+                }
+            }
+        }
+        let lens = lens(|settings| settings.non_uniform.spherical_aberration.enable = true);
+        let shape = Shape::new(&lens, [100.0, 200.0], COC);
+        assert!(shape.columns(12, 14).count() < 16);
+        assert!(shape.columns(14, 14).is_empty());
     }
 
     #[test]
