@@ -75,8 +75,10 @@ pub unsafe fn define_params(suites: &HostSuites, param_set: OfxParamSetHandle) -
         // Parent places the parameter in its group. The page lists it as a child too, since
         // a page is the layout a paged host shows.
         p.set_string(OFX_PARAM_PROP_PARENT, 0, &c_string(def.group)?)?;
-        // kOfxParamPropAnimates is a bool; OFX passes bools as int.
-        p.set_int(OFX_PARAM_PROP_ANIMATES, 0, 0)?;
+        // kOfxParamPropAnimates is a bool; OFX passes bools as int. Switches and choices do not animate: they decide
+        // which other parameters are greyed out, which has no frame of its own.
+        let animates = matches!(def.kind, ParamKind::Double { .. } | ParamKind::Int { .. });
+        p.set_int(OFX_PARAM_PROP_ANIMATES, 0, c_int::from(animates))?;
         match def.kind {
             ParamKind::Double { min, max, default } => {
                 let (display_min, display_max) = display_range(def.name).unwrap_or((min, max));

@@ -89,6 +89,8 @@ pub(super) struct State {
     pub(super) premultiplication: Option<CString>,
     /// When set, clip images report `OfxBitDepthByte` instead of float.
     pub(super) byte_depth: bool,
+    /// Times at which the plugin read a parameter through `paramGetValueAtTime`.
+    pub(super) param_times: Vec<f64>,
 }
 
 impl State {

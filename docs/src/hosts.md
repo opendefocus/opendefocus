@@ -65,6 +65,12 @@ When you write the result, set the Write node to **32-bit float**. The default i
 
 ---
 
+## <i class="fa-solid fa-key"></i> Keyframes
+
+Every number can be animated with the keyframes of your host. To pull focus, set a key on **Focal Plane** where the shot starts, go to the frame where the focus should arrive, and set it to the depth of the new subject. **Size**, **F-Stop** and the amounts of the lens effects animate the same way. Switches and drop-down lists have one value for the whole clip.
+
+---
+
 ## <i class="fa-solid fa-film"></i> DaVinci Resolve
 
 After a restart, the effect is in the Effects library under **Open FX > OpenDefocus**. Drag it onto a clip on the Edit or Color page.

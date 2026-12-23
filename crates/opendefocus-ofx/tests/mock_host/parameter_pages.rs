@@ -1,4 +1,5 @@
-//! Tests that every parameter is reached from exactly one page in page order, and that display ranges reach the host.
+//! Tests that every parameter is reached from exactly one page in page order, that display ranges reach the host, and
+//! which parameters animate.
 
 use super::*;
 
@@ -98,4 +99,32 @@ fn display_ranges_reach_the_host() {
             assert_eq!(display, (Some(hard.0), Some(hard.1)), "{}", def.name);
         }
     }
+}
+
+/// Numbers can be animated; switches and choices, which grey out other parameters, cannot.
+#[test]
+fn numbers_animate_and_switches_do_not() {
+    let session = ready_session();
+    for def in PARAMS {
+        let props = session.param_props(def.name).expect("parameter is defined");
+        let number = matches!(def.kind, ParamKind::Double { .. } | ParamKind::Int { .. });
+        assert_eq!(
+            prop_int(props, OFX_PARAM_PROP_ANIMATES, 0),
+            Some(c_int::from(number)),
+            "{}",
+            def.name
+        );
+    }
+}
+
+/// Animated values are those of the frame the host asks for.
+#[test]
+fn parameters_are_read_at_the_time_of_the_frame() {
+    let session = ready_session();
+    session.set_clip_image("Source", [0, 0, 16, 16], 4, &[0.0; 16 * 16 * 4], false);
+    with(|s| s.param_times.clear());
+    let (status, _) = session.regions_of_interest(Some([0.0, 0.0, 8.0, 8.0]), 7.0);
+    assert_eq!(status, OFX_STAT_OK);
+    let times = with(|s| s.param_times.clone());
+    assert!(!times.is_empty() && times.iter().all(|time| (time - 7.0).abs() < 1.0e-9));
 }
