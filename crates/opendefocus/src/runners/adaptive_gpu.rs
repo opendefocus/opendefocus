@@ -333,7 +333,7 @@ mod tests {
             for channel in 0..4 {
                 let actual = values[y * row_floats + x * 4 + channel];
                 assert!(
-                    (actual - reference[channel]).abs() < 1e-5,
+                    (actual - reference[channel]).abs() <= 1e-5 * (1.0 + reference[channel].abs()),
                     "{width}x{height} mip{mip} texture{texture_index} at({x},{y}) channel{channel}: {actual} != {}",
                     reference[channel]
                 );

@@ -1,4 +1,5 @@
 //! Analytic CPU reference helpers (disc coverage, pyramid and assertions) for the oracle-free tests.
+use crate::kernel::far_light;
 use bytemuck::Zeroable;
 use ndarray::Array3;
 
@@ -176,8 +177,8 @@ pub(super) fn moments(image: &Array3<f32>, channel: usize) -> (f64, f64, f64, f6
 
 /// One pyramid reduction step in f64 (see `adaptive_pyramid.wgsl`): colours are
 /// the [1 3 3 1] tent-weighted mean of the four rows and columns from one before
-/// the cell on, `CoC`s the valid-weighted mean, valid the mean; taps beyond the
-/// source drop out.
+/// the cell on, near `CoC`s the valid-weighted mean, far `CoC`s the mean weighted
+/// by light (`far_light`), valid the mean; taps beyond the source drop out.
 pub(super) fn reduce_reference(
     source: &[AdaptiveLayerPixel],
     (sw, sh): (usize, usize),
@@ -189,6 +190,7 @@ pub(super) fn reduce_reference(
             let mut color = [0.0f64; 8];
             let (mut near_coc, mut far_coc, mut near_valid, mut far_valid, mut count) =
                 (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
+            let mut far_weight = 0.0f64;
             let tent = [1.0f64, 3.0, 3.0, 1.0];
             for (dy, wy) in tent.iter().enumerate() {
                 let Some(y) = (ty * 2 + dy).checked_sub(1).filter(|&y| y < sh) else {
@@ -207,7 +209,11 @@ pub(super) fn reduce_reference(
                         color[4 + c] += p.far_rgba[c] as f64 * w;
                     }
                     near_coc += p.near_coc as f64 * nv;
-                    far_coc += p.far_coc as f64 * fv;
+                    let [red, green, blue, _] = p.far_rgba;
+                    let light = far_light([red, green, blue], p.far_valid.clamp(0.0, 1.0));
+                    let fw = light as f64 * w;
+                    far_coc += p.far_coc as f64 * fw;
+                    far_weight += fw;
                     near_valid += nv;
                     far_valid += fv;
                     count += w;
@@ -222,8 +228,8 @@ pub(super) fn reduce_reference(
                 } else {
                     0.0
                 },
-                far_coc: if far_valid > 0.0 {
-                    (far_coc / far_valid) as f32
+                far_coc: if far_weight > 0.0 {
+                    (far_coc / far_weight) as f32
                 } else {
                     0.0
                 },

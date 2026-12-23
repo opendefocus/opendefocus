@@ -64,6 +64,16 @@ pub(crate) fn wgsl(embedded: &'static str, file: &str) -> std::borrow::Cow<'stat
     embedded.into()
 }
 
+/// Weight of a far pixel's CoC where the gather mixes it with its neighbours, as `far_light` in `adaptive_pyramid.wgsl`:
+/// the light of the premultiplied `color`, and a floor that keeps black pixels in; nothing without `valid`ity.
+#[cfg(test)]
+pub(crate) fn far_light(color: [f32; 3], valid: f32) -> f32 {
+    if valid <= 0.0 {
+        return 0.0;
+    }
+    (color[0] * 0.2126 + color[1] * 0.7152 + color[2] * 0.0722).max(0.0) + 1.0e-3 * valid
+}
+
 /// Pack a prepared layer and its optional per-pixel foreground-edge distance.
 #[allow(
     clippy::inline_always,
@@ -79,6 +89,10 @@ pub(crate) fn adaptive_pack_pixel_with_edge_distance(
     let base = index * 12;
     let near_valid = source[base + 10];
     let far_valid = source[base + 11];
+    let light = far_light(
+        [source[base + 4], source[base + 5], source[base + 6]],
+        far_valid,
+    );
     [
         [
             source[base],
@@ -98,7 +112,12 @@ pub(crate) fn adaptive_pack_pixel_with_edge_distance(
             near_edge_distance.max(0.0),
             (near_edge_distance >= 0.0) as u32 as f32,
         ],
-        [source[base + 9] * far_valid, far_valid, 0.0, 0.0],
+        [
+            source[base + 9] * far_valid,
+            far_valid,
+            source[base + 9] * light,
+            light,
+        ],
     ]
 }
 

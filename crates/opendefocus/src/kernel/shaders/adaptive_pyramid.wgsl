@@ -10,6 +10,17 @@ struct PyramidSettings { frame: vec4<u32>, }
 @group(0) @binding(6) var<storage, read> edge_distances: array<f32>;
 @group(0) @binding(6) var<storage, read> source_color: array<vec4<f32>>;
 
+// Weight that a black pixel keeps where CoCs are mixed by brightness.
+const COC_WEIGHT_FLOOR: f32 = 1.0e-3;
+
+// Weight of the CoC of a far pixel with the premultiplied `color` and `valid`ity in a mix with its neighbours: its light.
+// The mixed colour is mostly that of the brightest pixel, and has to keep that pixel's blur. An even mix gave the edge of
+// a lamp a blur between its own and that of the wall behind it, and its light landed in rings around its disc.
+fn far_light(color: vec3<f32>, valid: f32) -> f32 {
+    if valid <= 0.0 { return 0.0; }
+    return max(dot(color, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0) + COC_WEIGHT_FLOOR * valid;
+}
+
 // Tent weight of the four source rows or columns from one before a texel's own two on: the [1 3 3 1] filter keeps
 // the centre of everything it averages where it was. A 2x2 box moved anything smaller than a mip texel to the texel's
 // centre, so the sampled gather put a blur up to a pixel off Accurate's, depending on where the content fell on the
@@ -27,6 +38,7 @@ fn reduce_layers(@builtin(global_invocation_id) gid: vec3<u32>) {
     var far_coc = 0.0;
     var near_valid = 0.0;
     var far_valid = 0.0;
+    var far_weight = 0.0;
     var children = 0.0;
     for (var dy = 0; dy < 4; dy++) {
         let y = start.y + dy;
@@ -43,7 +55,9 @@ fn reduce_layers(@builtin(global_invocation_id) gid: vec3<u32>) {
                 color[channel] += source[base + channel] * w;
             }
             near_coc += source[base + 8u] * nv;
-            far_coc += source[base + 9u] * fv;
+            let fw = far_light(vec3<f32>(source[base + 4u], source[base + 5u], source[base + 6u]), clamp(source[base + 11u], 0.0, 1.0)) * w;
+            far_coc += source[base + 9u] * fw;
+            far_weight += fw;
             near_valid += nv;
             far_valid += fv;
             children += w;
@@ -57,7 +71,7 @@ fn reduce_layers(@builtin(global_invocation_id) gid: vec3<u32>) {
     target_pixels[base + 8u] = 0.0;
     target_pixels[base + 9u] = 0.0;
     if near_valid > 0.0 { target_pixels[base + 8u] = near_coc / near_valid; }
-    if far_valid > 0.0 { target_pixels[base + 9u] = far_coc / far_valid; }
+    if far_weight > 0.0 { target_pixels[base + 9u] = far_coc / far_weight; }
     target_pixels[base + 10u] = near_valid / divisor;
     target_pixels[base + 11u] = far_valid / divisor;
 }
@@ -77,7 +91,8 @@ fn pack_layers(@builtin(global_invocation_id) gid: vec3<u32>) {
     textureStore(near_color, gid.xy, load_source(base));
     textureStore(far_color, gid.xy, load_source(base + 4u));
     textureStore(near_metadata, gid.xy, vec4<f32>(coc.x * coc.z, coc.z, max(edge, 0.0), select(0.0, 1.0, edge >= 0.0)));
-    textureStore(far_metadata, gid.xy, vec4<f32>(coc.y * coc.w, coc.w, 0.0, 0.0));
+    let light = far_light(load_source(base + 4u).rgb, coc.w);
+    textureStore(far_metadata, gid.xy, vec4<f32>(coc.y * coc.w, coc.w, coc.y * light, light));
 }
 
 // Writes the source colour that the gather reads. A near pixel takes its prepared colour, which the preparation cleaned

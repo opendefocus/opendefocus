@@ -105,7 +105,7 @@ async fn hardware_gather_matches_brute_force_disc_mean_on_gradients() {
 /// Plan item 3, pyramid part. The GPU mip chain must equal the tent-filtered
 /// reference in [`reduce_reference`] (which copies `adaptive_pyramid.wgsl`:
 /// colours are [1 3 3 1] tent-weighted means with taps beyond the source
-/// dropped, `CoC` is the valid-weighted mean, valid is the mean). Level 0 must be the input. The
+/// dropped, the near `CoC` is the valid-weighted mean, the far one weighted by light, valid is the mean). Level 0 must be the input. The
 /// mixed validity/CoC scene keeps the near and far layers separate.
 /// Tolerance 1e-5 relative (measured 2e-6).
 #[tokio::test]
