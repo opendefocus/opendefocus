@@ -157,3 +157,48 @@ async fn hardware_background_edge_crossing_a_dark_silhouette_stays_background() 
         assert!(step < 0.1, "speck with a step of {step} at ({edge}, {y})");
     }
 }
+
+#[tokio::test]
+#[ignore = "requires a hardware GPU"]
+/// An edge pixel whose colour is only about a mixture counts as less of the subject than its colour shows. It must not
+/// keep the light of that difference: it stayed as a bright dot where the background's blur is brighter than the
+/// background right beside the silhouette.
+async fn hardware_uncertain_edge_pixels_are_no_bright_dots() {
+    /// First column of the background.
+    const EDGE: usize = SIDE / 2;
+    /// Columns of the background that are dark, narrower than its blur.
+    const DARK_COLUMNS: usize = 10;
+    /// Values of the subject, of the dark columns and of the background behind them.
+    const VALUES: [f32; 3] = [0.8, 0.1, 0.9];
+    /// Share of the subject in the edge pixels.
+    const SHARE: f32 = 0.6;
+    /// How far red and green of the edge pixels are off that mixture.
+    const OFFSET: f32 = 0.16;
+    let [subject, dark, bright] = VALUES;
+    let image = Array3::from_shape_fn((SIDE, SIDE, 4), |(_, x, channel)| match (x, channel) {
+        (_, 3) => 1.0,
+        (EDGE, _) => {
+            let mixture = subject * SHARE + dark * (1.0 - SHARE);
+            mixture + OFFSET * [1.0, -1.0, 0.0][channel]
+        }
+        (..EDGE, _) => subject,
+        _ if x < EDGE + DARK_COLUMNS => dark,
+        _ => bright,
+    });
+    let coc = Array2::from_shape_fn(
+        (SIDE, SIDE),
+        |(_, x)| {
+            if x < EDGE { 0.0 } else { BACKGROUND_COC }
+        },
+    );
+    for quality in [Quality::Accurate, Quality::Unified] {
+        let output = render(image.clone(), coc.clone(), quality).await;
+        let row = SIDE / 2;
+        let (edge, behind) = (output[[row, EDGE, 2]], output[[row, EDGE + 1, 2]]);
+        let most = subject * SHARE + behind * (1.0 - SHARE);
+        assert!(
+            edge < most + 0.02,
+            "{quality:?}: {edge} beside {behind}, at most {most} expected"
+        );
+    }
+}
