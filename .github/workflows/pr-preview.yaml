@@ -111,6 +111,7 @@ jobs:
     concurrency:
       group: gh-pages
       cancel-in-progress: false
+      queue: max
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       PR: ${{ github.event.pull_request.number }}
@@ -149,21 +150,25 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pull-requests: read
     concurrency:
       group: gh-pages
       cancel-in-progress: false
+      queue: max
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      PR: ${{ github.event.pull_request.number }}
     steps:
-      - name: Remove the images of the closed pull request
+      - name: Remove the images of all closed pull requests
         run: |
           git init -q previews
           cd previews
           git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git fetch -q --depth 1 origin gh-pages || exit 0
           git checkout -q FETCH_HEAD
-          rm -rf "pr-${PR}"
+          open=$(gh pr list --repo "$GITHUB_REPOSITORY" --limit 1000 --json number --jq '.[].number')
+          for folder in pr-*; do
+            grep -qx "${folder#pr-}" <<< "$open" || rm -rf "$folder"
+          done
           git checkout -q --orphan snapshot
           git add -A
           git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
