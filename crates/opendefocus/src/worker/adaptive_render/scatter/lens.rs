@@ -1,9 +1,10 @@
 //! Bokeh shape of scattered highlights with an aperture image or lens effects (catseye, barndoors, astigmatism, axial
-//! and spherical aberration, and shimmer), ported from the gather's `non_uniform_parts`, `axial_radii` and `aperture_sample` so that a
-//! scattered disc has the shape the gather gives the pixels around it.
+//! and spherical aberration, shimmer and coma), ported from the gather's `non_uniform_parts`, `axial_radii` and
+//! `aperture_sample` so that a scattered disc has the shape the gather gives the pixels around it.
 use super::aperture::Aperture;
 use crate::convolve_settings::{ConvolveSettings, GlobalFlags, NonUniformFlags};
-use crate::shimmer;
+use crate::{coma, shimmer};
+use glam::Vec2;
 use std::sync::Arc;
 
 /// Share of a source's distance by which the astigmatic offset moves it per unit of amount (`ASTIGMATIC_WARP`).
@@ -113,14 +114,21 @@ impl Lens {
         }
     }
 
-    /// Returns how many times the radius a disc of the source at `source` (row, column) can reach: astigmatism
-    /// squeezes it along one axis, which stretches the other.
+    /// Returns the coma of the source at `source` (row, column) for a disc without fade.
+    pub(super) fn coma(&self, source: [f32; 2]) -> Vec2 {
+        let real = Vec2::from_array(self.real_position(source));
+        self.settings.coma_vector(real)
+    }
+
+    /// Returns how many times the radius a disc of the source at `source` (row, column) can reach: coma draws it out,
+    /// and astigmatism squeezes it along one axis, which stretches the other.
     pub(super) fn reach_scale(&self, source: [f32; 2]) -> f32 {
+        let coma = coma::reach(self.coma(source).length());
         if !self
             .effects()
             .contains(NonUniformFlags::ASTIGMATISM_ENABLED)
         {
-            return 1.0;
+            return coma;
         }
         let screen = self.screen(self.real_position(source));
         let lens = &self.settings;
@@ -128,7 +136,7 @@ impl Lens {
             .abs()
             .max(screen[1].abs())
             .powf(1.0 / lens.astigmatism_gamma);
-        astigmatic_stretch(lens.astigmatism_amount, strength)
+        astigmatic_stretch(lens.astigmatism_amount, strength) * coma
     }
 }
 

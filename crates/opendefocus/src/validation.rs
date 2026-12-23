@@ -272,6 +272,9 @@ fn validate_lens_effects(lens: &datamodel::non_uniform::Settings) -> Result<()> 
     if lens.spherical_aberration.enable && !lens.spherical_aberration.amount.is_finite() {
         return reject("spherical aberration amount must be finite");
     }
+    if lens.coma.enable && !lens.coma.amount.is_finite() {
+        return reject("coma amount must be finite");
+    }
     if lens.shimmer.enable
         && ![
             lens.shimmer.amount,

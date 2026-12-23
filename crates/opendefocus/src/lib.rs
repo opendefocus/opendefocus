@@ -6,6 +6,8 @@
 
 /// Process-wide abort flag that long-running renders poll.
 pub mod abort;
+/// Map of the rays of a disc under coma.
+mod coma;
 /// Error type and `Result` alias returned by the public API.
 mod error;
 /// Bend of the plane of focus towards the corners.
@@ -166,7 +168,7 @@ const ACCURATE_CONTEXT: u32 = 16;
 /// from whole 16 px tiles. Measured on random scenes: with 48 px a tile could still differ from the full frame.
 const UNIFIED_CONTEXT: u32 = 56;
 
-/// Returns how many pixels the largest disc reaches without astigmatism, widened for axial aberration.
+/// Returns how many pixels the largest disc reaches without astigmatism, widened for axial aberration and coma.
 pub(crate) fn adaptive_aperture_padding(settings: &datamodel::Settings) -> u32 {
     let mut aperture_padding = field_curvature::largest_radius(settings).ceil() as u32;
     if settings.non_uniform.axial_aberration.enable {
@@ -176,7 +178,7 @@ pub(crate) fn adaptive_aperture_padding(settings: &datamodel::Settings) -> u32 {
             .max(1.0);
         aperture_padding = (aperture_padding as f64 * scale as f64).ceil() as u32;
     }
-    aperture_padding
+    (aperture_padding as f32 * settings.non_uniform.coma.reach()).ceil() as u32
 }
 
 /// Returns the source context in pixels that a render region needs without astigmatism: twice the aperture padding, for

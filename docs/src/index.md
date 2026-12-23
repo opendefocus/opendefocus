@@ -45,6 +45,7 @@ Looking for specific features? Look at the [detailed](./detailed.md) section whi
   * [Astigmatism](https://opendefocus.github.io/opendefocus/detailed/non_uniform/astigmatism.html)
   * [Axial aberration](https://opendefocus.github.io/opendefocus/detailed/non_uniform/axial_aberration.html)
   * [Spherical aberration](https://opendefocus.github.io/opendefocus/detailed/non_uniform/spherical_aberration.html)
+  * [Coma](https://opendefocus.github.io/opendefocus/detailed/non_uniform/coma.html)
   * [Shimmer](https://opendefocus.github.io/opendefocus/detailed/non_uniform/shimmer.html)
   * [Field curvature](https://opendefocus.github.io/opendefocus/detailed/non_uniform/field_curvature.html)
   * [Inversed bokehs in foreground](https://opendefocus.github.io/opendefocus/detailed/non_uniform/inverse_foreground.html)

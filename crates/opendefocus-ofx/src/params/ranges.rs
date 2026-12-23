@@ -25,6 +25,7 @@ pub const DISPLAY_RANGES: &[(&str, f64, f64)] = &[
     ("astigmatismGamma", 0.2, 4.0),
     ("axialAberrationAmount", -1.0, 1.0),
     ("sphericalAberrationAmount", -1.0, 1.0),
+    ("comaAmount", -1.0, 1.0),
     ("shimmerScale", 0.1, 2.0),
     ("shimmerAngle", -90.0, 90.0),
     ("fieldCurvatureAmount", -50.0, 50.0),

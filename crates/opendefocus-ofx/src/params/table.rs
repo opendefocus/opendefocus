@@ -8,6 +8,7 @@ use super::{
 
 /// Rows of the barndoors group.
 mod barndoors;
+mod coma;
 mod field_curvature;
 mod highlight_boost;
 mod onion_rings;
@@ -550,6 +551,8 @@ pub const PARAMS: &[ParamDef] = &[
         group: "sphericalAberration",
         apply: |s, v| s.non_uniform.spherical_aberration.amount = float(v),
     },
+    coma::ENABLE,
+    coma::AMOUNT,
     shimmer::ENABLE,
     shimmer::AMOUNT,
     shimmer::COLOR,

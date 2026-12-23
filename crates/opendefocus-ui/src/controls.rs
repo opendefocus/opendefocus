@@ -629,6 +629,12 @@ impl Viewer {
         ui.add_enabled_ui(spherical.enable, |ui| {
             changed |= slider(ui, &mut spherical.amount, -1.0..=1.0, "spherical amount");
         });
+        section(ui, "Coma");
+        let coma = &mut non_uniform.coma;
+        changed |= ui.checkbox(&mut coma.enable, "Enable coma").changed();
+        ui.add_enabled_ui(coma.enable, |ui| {
+            changed |= slider(ui, &mut coma.amount, -1.0..=1.0, "coma amount");
+        });
         section(ui, "Shimmer");
         let shimmer = &mut non_uniform.shimmer;
         changed |= ui.checkbox(&mut shimmer.enable, "Enable shimmer").changed();

@@ -31,6 +31,7 @@ pub(super) const GATED_BY_TOGGLE: &[(&str, &[&str])] = &[
         &["axialAberrationAmount", "axialAberrationColorType"],
     ),
     ("sphericalAberrationEnable", &["sphericalAberrationAmount"]),
+    ("comaEnable", &["comaAmount"]),
     (
         "shimmerEnable",
         &[

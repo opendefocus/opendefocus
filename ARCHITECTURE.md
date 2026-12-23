@@ -241,7 +241,7 @@ The size is a share of `settings.render.resolution.x`, so proxies and ROIs match
   gathers and the CPU highlight scatter. It is a lens feature switch (`NON_UNIFORM_BITS`), so it routes away from the plain
   circle pipelines and a disabled effect renders byte-identical to a build without it.
 - Edge blocks weigh at block centres, so they stay on only where the profile changes by less than `SPHERICAL_EDGE_SLOPE` over a
-  block, and are off with axial aberration, whose channels have different profiles.
+  block, and have a weight per channel with axial aberration, whose channels have different profiles (`splits_edges`).
 - A tree node holds sums, so accepting one weighs its pixels by the mean profile. Cauchy-Schwarz bounds the error by the
   deviation of its colour times half the profile's change over the node, and the node must also have a second-order term below
   `SPHERICAL_CURVATURE_LIMIT`. Both need the nodes' deviations, which the host builds whenever the effect is on and a disc is large
@@ -259,6 +259,22 @@ The size is a share of `settings.render.resolution.x`, so proxies and ROIs match
   CLI at 1080p on the render3d scene (amount 0.75, seven repeats, median): Accurate 375 ms on main, 393 ms with the effect off
   and 1569 ms on (4x); Fast ("unified") 169, 171 and 230 ms (1.35x). The Accurate cost is the weight per pixel and the nodes
   that must descend near the rim.
+
+## Coma
+
+- Model (`coma.rs`, mirrored in `adaptive_convolution.wgsl` and `scatter/shape.rs`): the ray through the pupil position `b` lands at
+  `b - 2 (c . b) b - (|b|^2 - 1) c`, as a share of the radius. `c` points from the lens centre to the source and is
+  `COMA_MAX * amount` long in a corner. The last term moves the disc by its mean, so its light stays centred. The weight is the inverse
+  of the Jacobian, which keeps the energy. The map is even in `b`, so the tail points the same way on both sides of the focus.
+- The map folds at a strength of 1/6. `COMA_MAX` is 0.1, because the tip gets brighter by `1 / ((1 - 6k)(1 - 2k))` and pixels sample a
+  steep tip badly: at 0.15 a disc of 16 pixels lost 3% of its light and moved by half a pixel. It fades in between `COMA_FADE_FROM`
+  and `COMA_FADE_TO` pixels of full-size radius for the same reason.
+- `c` depends on the source and never on the pixel that gathers, so every pixel of a disc sees the same disc. A disc reaches
+  `1 + 2k` times its radius, which padding, tile reach and node bounds include.
+- The rim lands at `1 - 2 c . d` in the direction `d`. Nodes are tested against that rim in the image instead of in the pupil, as the
+  discs are convex and their rim is known there. Beyond the rim the inverse goes on in a straight line, so the soft edge never meets
+  the fold.
+- With axial aberration every channel has a disc of another size, and so another coma (`channel_warp`). Those renders are the slowest.
 
 ## Shimmer
 

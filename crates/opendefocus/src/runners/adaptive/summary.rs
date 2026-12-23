@@ -126,7 +126,7 @@ impl LayerSummary {
     }
 
     /// Returns the gather radius of every tile, no larger than `max_radius_px`: the near radii, then the far radii.
-    /// With `lens`, a source tile reaches as far as its astigmatic warp lets it (`astigmatic_reach`).
+    /// With `lens`, a source tile reaches as far as its astigmatism and coma let it (`lens_reach`).
     pub(crate) fn search_radii(
         &self,
         max_radius_px: f32,
@@ -139,7 +139,7 @@ impl LayerSummary {
                     * TILE_SIZE as f32
                     - self.tile_origin.as_vec2()
                     + glam::Vec2::new(lens.full_region.x as f32, lens.full_region.y as f32);
-                lens.astigmatic_reach(corner, corner + (TILE_SIZE - 1) as f32)
+                lens.lens_reach(corner, corner + (TILE_SIZE - 1) as f32)
             })
         };
         let radii = |radius: fn(&TileSummary) -> f32| {

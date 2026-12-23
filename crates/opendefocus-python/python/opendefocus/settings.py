@@ -403,6 +403,22 @@ class SphericalAberration:
 
 
 @dataclass
+class Coma:
+    """Coma: a bokeh with a bright and a dim side, more towards the frame corners.
+
+    See https://opendefocus.github.io/opendefocus/detailed/non_uniform/coma.html.
+
+    Attributes:
+        enable: Turn the effect on.
+        amount: Strength of the effect in the corners, -1 to 1. The tail points away
+            from the centre, or towards it for a negative amount.
+    """
+
+    enable: bool = False
+    amount: float = 0.5
+
+
+@dataclass
 class Shimmer:
     """Shimmer: soft, tinted bands inside the bokeh that differ per disc.
 
@@ -502,6 +518,7 @@ class NonUniform:
         catseye: Catseye.
         axial_aberration: Axial aberration.
         spherical_aberration: Spherical aberration.
+        coma: Coma.
         shimmer: Shimmer.
         field_curvature: Field curvature.
         astigmatism: Astigmatism.
@@ -516,6 +533,7 @@ class NonUniform:
     spherical_aberration: SphericalAberration = field(
         default_factory=SphericalAberration,
     )
+    coma: Coma = field(default_factory=Coma)
     shimmer: Shimmer = field(default_factory=Shimmer)
     field_curvature: FieldCurvature = field(default_factory=FieldCurvature)
     astigmatism: Astigmatism = field(default_factory=Astigmatism)
