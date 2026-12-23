@@ -2,10 +2,12 @@
 //! camera and the pixel scaling that a reduced render scale needs.
 
 use super::{
-    HostResult, HostSuites, OFX_PROP_TIME, OFX_STAT_FAILED, OfxError, OfxImageEffectHandle,
-    OfxPropertySetHandle, OfxTime, Props, Settings, read_connected_camera,
-    read_settings_with_camera, render_scale, stored_suites,
+    HostResult, HostSuites, InputEncoding, OFX_PROP_TIME, OFX_STAT_FAILED, OfxError,
+    OfxImageEffectHandle, OfxPropertySetHandle, OfxTime, Outcome, Props, Settings,
+    read_connected_camera, read_settings_with_camera, render_scale, stored_suites,
 };
+use crate::params::{INPUT_ENCODING_PARAM, param_handle};
+use crate::suites::param_get_i32;
 
 /// Reads the settings a Render or `GetRegionsOfInterest` call at `in_args` uses: the parameters at
 /// the call's time, with a connected Nuke camera (if the host has one) in place of the plain
@@ -54,6 +56,28 @@ pub(super) unsafe fn read_effect_settings(
     scale_pixel_settings(&mut settings, render_scale(in_props).0);
     Ok(settings)
 }
+/// Reads how the colours of the Source are encoded at `time`.
+///
+/// # Safety
+///
+/// `effect` must be the handle the host passed to the current action.
+///
+/// # Errors
+///
+/// Fails when the host rejects the parameter or gives an option that does not exist.
+pub(super) unsafe fn read_input_encoding(
+    suites: &HostSuites,
+    effect: OfxImageEffectHandle,
+    time: OfxTime,
+) -> Outcome<InputEncoding> {
+    let mut param_set = core::ptr::null_mut();
+    // SAFETY: `effect` is the handle of this action; `param_set` is an out pointer.
+    crate::suites::check(unsafe { (suites.image_effect.getParamSet)(effect, &raw mut param_set) })?;
+    // SAFETY: `param_set` was just returned by the host for this effect.
+    let param = unsafe { param_handle(suites, param_set, INPUT_ENCODING_PARAM) }?;
+    InputEncoding::from_index(param_get_i32(param, time)?)
+}
+
 /// Scales the settings that are measured in pixels, so a render at scale `s` shows the same
 /// picture as the full-scale render, reduced by `s`. Only the circle of confusion sizes are in
 /// pixels; the camera max size is too. Barndoor and bokeh positions are relative to the frame.

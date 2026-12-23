@@ -53,6 +53,7 @@ const COMPONENTS_ALPHA: &str = "OfxImageComponentAlpha";
 
 mod action;
 mod clip;
+mod encoding;
 mod failure;
 mod geometry;
 mod images;
@@ -65,6 +66,7 @@ mod turn;
 
 pub use action::*;
 use clip::{clip_handles, clip_region_of_definition, read_doubles, read_ints, render_window};
+use encoding::InputEncoding;
 use failure::{Failure, Outcome, fail, report, with_context};
 use geometry::{
     PixelMap, Rect, clip_pixel_aspect, intersect, lens_frame, reads_remote_source, rect_text,
@@ -72,7 +74,7 @@ use geometry::{
 };
 use images::{
     Image, check_abort, check_format, check_image, clear_window, fetch_image, is_unpremultiplied,
-    premultiply, read_window, read_window_padded, write_window,
+    read_window, read_window_padded, write_window,
 };
 pub use instance::*;
 pub use regions::*;

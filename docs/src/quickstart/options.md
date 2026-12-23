@@ -11,4 +11,4 @@ The most important parameters are:
 * **Focal Plane**: the depth value that stays in focus (default 0). ([<i class="fa-solid fa-arrows-to-eye"></i> Focal plane](../detailed/focal_plane_setup.md))
 * **Quality**: `Unified` (default) or `Accurate`. ([<i class="fa-solid fa-star"></i> Quality](./quality.md))
 
-The Defocus tab also has **Protect** (the width of the in-focus band around the focal plane), **Size Multiplier** and **Highlight Boost**, which turns clipped lights into bright bokeh. ([<i class="fa-solid fa-lightbulb"></i> Highlight boost](../detailed/highlight_boost.md))
+The Defocus tab also has **Protect** (the width of the in-focus band around the focal plane), **Size Multiplier**, **Input Encoding** for log and display-encoded footage ([Input encoding](./inputs.md#input-encoding)) and **Highlight Boost**, which turns clipped lights into bright bokeh. ([<i class="fa-solid fa-lightbulb"></i> Highlight boost](../detailed/highlight_boost.md))

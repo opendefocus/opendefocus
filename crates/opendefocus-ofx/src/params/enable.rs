@@ -138,7 +138,7 @@ pub unsafe fn sync_enabled(param_set: OfxParamSetHandle) -> Result<()> {
 /// # Safety
 ///
 /// `param_set` must be valid for the call.
-pub(super) unsafe fn param_handle(
+pub(crate) unsafe fn param_handle(
     suites: &HostSuites,
     param_set: OfxParamSetHandle,
     name: &str,

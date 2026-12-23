@@ -9,4 +9,19 @@ The plugin has two inputs, an optional **Bokeh** input, and a further optional i
 
 The output is float RGBA, premultiplied. Errors, such as a missing Depth input in Depth mode or a missing Bokeh input with the Image filter type, are written to the host's log.
 
+## Input encoding
+
+A lens blurs light, so the blur needs an image whose values are proportional to light. Log and display encodings compress the highlights: blurred as they are, bright lights give dim, muddy bokeh.
+
+When the Source is not linear, choose its curve under **Input Encoding** on the Defocus tab. The plugin converts the Source to linear light, renders, and gives the result back in the same encoding, so nothing changes for the nodes after it. **Linear** (default) converts nothing.
+
+| Input Encoding | Use it for |
+| --- | --- |
+| Linear | Compositing hosts such as Natron, which work in linear light |
+| DaVinci Intermediate | A Resolve timeline in DaVinci Wide Gamut Intermediate |
+| ARRI LogC3 (EI 800), ARRI LogC4, Sony S-Log3, RED Log3G10 | Camera footage that is still in its log curve |
+| sRGB, Rec.709 (gamma 2.4) | Images and timelines that are already encoded for a display |
+
+Only the curve is converted. Colour primaries, alpha, Depth and the Bokeh image stay as they are. Footage that was clipped when it was encoded for a display has lost the brightness of its lights; [Highlight Boost](../detailed/highlight_boost.md) brings some of it back.
+
 ---

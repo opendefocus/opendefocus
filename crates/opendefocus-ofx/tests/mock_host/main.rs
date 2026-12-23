@@ -91,6 +91,7 @@ mod fault_sweep;
 mod hardware;
 mod host;
 mod image_effect_suite;
+mod input_encoding;
 mod lifecycle;
 mod memory_thread_message;
 mod parameter_pages;

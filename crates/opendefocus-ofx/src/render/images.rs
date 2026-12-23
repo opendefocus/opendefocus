@@ -128,16 +128,6 @@ pub(super) fn is_unpremultiplied(
     }
 }
 
-/// Multiplies the colours of the RGBA `values` by their alpha.
-pub(super) fn premultiply(values: &mut Array3<f32>) {
-    for mut pixel in values.lanes_mut(Axis(2)) {
-        let alpha = pixel[3];
-        for channel in 0..3 {
-            pixel[channel] *= alpha;
-        }
-    }
-}
-
 /// Checks pixel depth and components, without looking at the bounds.
 /// Returns the number of channels stored per pixel.
 pub(super) fn check_format(image: &Image<'_>, what: &str, allowed: &[&str]) -> Outcome<usize> {
