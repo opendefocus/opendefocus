@@ -1,10 +1,10 @@
 //! Dispatches layer preparation on the WGPU runner: initialization, jump-flood propagation and composition of the near and far layers.
 use super::validate_adaptive_inputs;
-use super::{GatherLayers, PrepareParams, TileFeatures, WgpuRunner};
+use super::{GatherLayers, PrepareParams, TileFeatures, Turn, WgpuRunner};
 use crate::abort::get_aborted;
 use crate::error::{Error, Result};
 use crate::runners::adaptive::{AdaptiveLayerPixel, CocPolarity, PreparedLayers};
-use crate::runners::wgpu::recorder::PassRecorder;
+use crate::runners::wgpu::{recorder::PassRecorder, transfer::PendingReadback};
 use ndarray::{Array2, Array3};
 use std::borrow::Cow;
 
@@ -160,7 +160,7 @@ impl WgpuRunner {
             max_radius_px,
             sizes,
         );
-        let pending = self.encode_readback(&mut encoder, &layers);
+        let pending = self.encode_layer_readback(&mut encoder, &layers);
         encoder.submit();
         self.wait_for_gpu()?;
         pending.read(width, height).await
@@ -180,14 +180,14 @@ impl WgpuRunner {
         max_radius_px: f32,
     ) -> Result<(Vec<TileFeatures>, PreparedLayers)> {
         let (features, layers) = self
-            .classify_prepare_and_summarize(rgba, coc, origin, max_radius_px, true)
+            .classify_prepare_and_summarize(rgba, coc, origin, max_radius_px, true, &Turn::Alone)
             .await?;
         let prepared = layers.host.ok_or(Error::InvalidDimensions)?;
         Ok((features, prepared.into_owned()))
     }
 
     /// Classifies the frame into tiles and leaves its prepared layers on the GPU, ready for a gather. `origin` is the
-    /// position of the frame in the full frame. With `read_layers` they are read back too.
+    /// position of the frame in the full frame. With `read_layers` they are read back too. The work is submitted on `turn`.
     ///
     /// # Errors
     /// Returns an error when the inputs are invalid, or when a GPU resource cannot be created or read back.
@@ -198,6 +198,7 @@ impl WgpuRunner {
         origin: [i32; 2],
         max_radius_px: f32,
         read_layers: bool,
+        turn: &Turn,
     ) -> Result<(Vec<TileFeatures>, GatherLayers<'static>)> {
         let pipelines = self.prepare_pipelines()?;
         let (height, width, channels) = rgba.dim();
@@ -229,8 +230,8 @@ impl WgpuRunner {
         let pixels =
             self.encode_preparation(&mut encoder, &pipelines, inputs, size, max_radius_px, sizes);
         let summary = self.encode_summary(&mut encoder, &pixels, size, origin, max_radius_px)?;
-        let host = read_layers.then(|| self.encode_readback(&mut encoder, &pixels));
-        encoder.submit();
+        let host = read_layers.then(|| self.encode_layer_readback(&mut encoder, &pixels));
+        turn.take(|| encoder.submit());
         self.wait_for_gpu()?;
         let features = features.read().await?;
         let (summary, edge_distances) = summary.read().await?;
@@ -393,23 +394,16 @@ impl WgpuRunner {
     }
 
     /// Records the copy of the prepared `layers` for reading back.
-    fn encode_readback(
+    fn encode_layer_readback(
         &self,
         encoder: &mut PassRecorder<'_>,
         layers: &wgpu::Buffer,
     ) -> PendingLayers {
-        let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Adaptive prepared layer readback"),
-            size: layers.size(),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        encoder.copy_buffer_to_buffer(layers, 0, &staging, 0, layers.size());
-        let (sender, receiver) = futures_channel::oneshot::channel();
-        encoder.map_buffer_on_submit(&staging, wgpu::MapMode::Read, .., |result| {
-            crate::runners::wgpu::complete_readback(sender, result);
-        });
-        PendingLayers { staging, receiver }
+        PendingLayers(self.encode_readback(
+            encoder,
+            "Adaptive prepared layer readback",
+            &[(layers, 0, layers.size())],
+        ))
     }
 }
 
@@ -436,12 +430,7 @@ fn preparation_sizes(
 }
 
 /// Prepared layers that a recorded preparation copies for reading back, available once its submission completes.
-struct PendingLayers {
-    /// Mappable copy of the prepared layers.
-    staging: wgpu::Buffer,
-    /// Completes when the copy is mapped.
-    receiver: futures_channel::oneshot::Receiver<std::result::Result<(), wgpu::BufferAsyncError>>,
-}
+struct PendingLayers(PendingReadback);
 
 impl PendingLayers {
     /// Waits for the mapping and returns the prepared layers of a `width` x `height` frame. The submission that copies
@@ -450,12 +439,10 @@ impl PendingLayers {
     /// # Errors
     /// Returns an error when the mapping fails.
     async fn read(self, width: usize, height: usize) -> Result<PreparedLayers> {
-        self.receiver.await??;
-        let view = self.staging.slice(..).get_mapped_range()?;
-        let (layer_pixels, mut near_edge_distance) =
-            layers_from_readback(bytemuck::cast_slice(&view), width * height);
-        drop(view);
-        self.staging.unmap();
+        let (layer_pixels, mut near_edge_distance) = self
+            .0
+            .read(|bytes| layers_from_readback(bytemuck::cast_slice(bytes), width * height))
+            .await?;
         clear_flat_edges(&layer_pixels, &mut near_edge_distance, width, height);
         Ok(PreparedLayers {
             width,

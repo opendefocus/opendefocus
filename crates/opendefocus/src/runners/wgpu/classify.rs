@@ -1,6 +1,6 @@
 //! Dispatches the adaptive tile classifier and reads back per-tile features.
 use super::validate_adaptive_inputs;
-use super::{ClassifierParams, PassRecorder, TileFeatures, WgpuRunner};
+use super::{ClassifierParams, PassRecorder, TileFeatures, WgpuRunner, transfer::PendingReadback};
 use crate::error::{Error, Result};
 use ndarray::Array3;
 use wgpu::util::DeviceExt;
@@ -108,12 +108,6 @@ impl WgpuRunner {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
-        let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Adaptive classifier readback"),
-            size: output_size,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Adaptive classifier bindings"),
             layout: &classifier.get_bind_group_layout(0),
@@ -165,22 +159,16 @@ impl WgpuRunner {
             pass.set_bind_group(1, &propagation_bind_group, &[]);
             pass.dispatch_workgroups(tiles_x, tiles_y, 1);
         });
-        encoder.copy_buffer_to_buffer(&output, 0, &staging, 0, output_size);
-        let (sender, receiver) = futures_channel::oneshot::channel();
-        encoder.map_buffer_on_submit(&staging, wgpu::MapMode::Read, .., |result| {
-            crate::runners::wgpu::complete_readback(sender, result);
-        });
-        Ok(PendingFeatures { staging, receiver })
+        Ok(PendingFeatures(self.encode_readback(
+            encoder,
+            "Adaptive classifier readback",
+            &[(&output, 0, output_size)],
+        )))
     }
 }
 
 /// Tile features that a recorded classification copies for reading back, available once its submission completes.
-pub(crate) struct PendingFeatures {
-    /// Mappable copy of the propagated tile features.
-    staging: wgpu::Buffer,
-    /// Completes when the copy is mapped.
-    receiver: futures_channel::oneshot::Receiver<std::result::Result<(), wgpu::BufferAsyncError>>,
-}
+pub(crate) struct PendingFeatures(PendingReadback);
 
 impl PendingFeatures {
     /// Waits for the mapping and returns the tile features. The submission that copies them must have been made.
@@ -188,11 +176,8 @@ impl PendingFeatures {
     /// # Errors
     /// Returns an error when the mapping fails.
     pub(crate) async fn read(self) -> Result<Vec<TileFeatures>> {
-        self.receiver.await??;
-        let view = self.staging.slice(..).get_mapped_range()?;
-        let features = bytemuck::cast_slice::<u8, TileFeatures>(&view).to_vec();
-        drop(view);
-        self.staging.unmap();
-        Ok(features)
+        self.0
+            .read(|bytes| bytemuck::cast_slice(bytes).to_vec())
+            .await
     }
 }

@@ -14,7 +14,7 @@ use super::adaptive_gpu;
 use super::disc_shift;
 use super::summary::tile_origin;
 use super::{
-    GatherLayers, GatherParams, LensSpecialization, TileFeatures, WgpuRunner, eclipses_bokeh,
+    GatherLayers, GatherParams, LensSpecialization, TileFeatures, Turn, WgpuRunner, eclipses_bokeh,
 };
 use crate::AdaptiveSampleBudget;
 use crate::convolve_settings::{ConvolveSettings, GlobalFlags};
@@ -145,7 +145,7 @@ impl WgpuRunner {
     /// [`GATHER_OUTPUT_CHANNELS`] channels: RGBA and the sampled front-layer transmittance.
     /// `skipped_quadrants` holds one value per tile of `features`, whose low four bits mark the 8 px quadrants
     /// (row-major) the gather leaves unwritten and whose [`SPARSE_TILE`] bit leaves the tile's pixels at odd
-    /// coordinates unwritten; `None` gathers every pixel.
+    /// coordinates unwritten; `None` gathers every pixel. The gather is submitted on `turn`.
     /// # Errors
     /// Returns an error when the inputs are invalid or GPU work fails.
     pub(crate) async fn gather_adaptive_frame_with_transmittance(
@@ -158,12 +158,14 @@ impl WgpuRunner {
         lens: &ConvolveSettings,
         aperture: Option<&MipmapBuffer>,
         skipped_quadrants: Option<&[u32]>,
+        turn: &Turn,
     ) -> Result<Array3<f32>> {
         let request = GatherRequest {
             lens: Some(lens),
             aperture,
             fused_capped_circle: true,
             skipped_quadrants,
+            turn,
         };
         self.gather_all_channels(
             source,
@@ -195,6 +197,7 @@ impl WgpuRunner {
             aperture,
             fused_capped_circle,
             skipped_quadrants: None,
+            turn: &Turn::Alone,
         };
         let tile_origin = lens.map_or(glam::UVec2::ZERO, |lens| {
             tile_origin([lens.full_region.x, lens.full_region.y])
@@ -231,6 +234,7 @@ impl WgpuRunner {
             aperture,
             fused_capped_circle,
             skipped_quadrants,
+            turn,
         } = request;
         if skipped_quadrants.is_some_and(|skipped| skipped.len() != features.len()) {
             return Err(Error::InvalidDimensions);
@@ -368,7 +372,9 @@ impl WgpuRunner {
         );
         let work = gather_work(&classes, max_radius_px, use_integrals, aperture.is_some());
         let size = (width, height, geometry.output_size);
-        let mut gathered = self.run_gather(&pipelines, &bindings, size, work).await?;
+        let mut gathered = self
+            .run_gather(&pipelines, &bindings, size, work, turn)
+            .await?;
         layers
             .summary
             .resolve_subpixel_focus(&mut gathered, |x, y| {
@@ -527,6 +533,8 @@ struct GatherRequest<'a> {
     /// Quadrants per tile that the gather leaves unwritten; see
     /// [`WgpuRunner::gather_adaptive_frame_with_transmittance`].
     skipped_quadrants: Option<&'a [u32]>,
+    /// When the gather may be submitted.
+    turn: &'a Turn,
 }
 
 /// Edge in pixels of a gather tile.

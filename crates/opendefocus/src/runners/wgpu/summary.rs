@@ -1,7 +1,7 @@
 //! Prepared layers as a gather takes them: on the GPU, with the summary that the host needs of them. After a preparation
 //! `adaptive_summary.wgsl` computes that summary, because reading the layers back took longer than anything the host does
 //! with them.
-use super::{WgpuRunner, recorder::PassRecorder};
+use super::{WgpuRunner, recorder::PassRecorder, transfer::PendingReadback};
 use crate::error::{Error, Result};
 use crate::runners::adaptive::{
     LayerSummary, PIXELS_PER_WORD, PreparedLayers, TileSummary, tile_grid,
@@ -57,8 +57,8 @@ pub(crate) struct GatherLayers<'a> {
 
 /// Summary that a recorded pass copies for reading back, available once its submission completes.
 pub(super) struct PendingSummary {
-    /// Mappable copy of the tiles, followed by the crossings.
-    staging: wgpu::Buffer,
+    /// Copy of the tiles, followed by the crossings.
+    readback: PendingReadback,
     /// Bytes of the tiles.
     tile_bytes: u64,
     /// Width and height of the frame.
@@ -67,8 +67,6 @@ pub(super) struct PendingSummary {
     tile_origin: glam::UVec2,
     /// Silhouette distances for the gather.
     pub(super) edge_distances: wgpu::Buffer,
-    /// Completes when the copy is mapped.
-    receiver: futures_channel::oneshot::Receiver<std::result::Result<(), wgpu::BufferAsyncError>>,
 }
 
 impl PendingSummary {
@@ -78,17 +76,18 @@ impl PendingSummary {
     /// # Errors
     /// Returns an error when the mapping fails.
     pub(super) async fn read(self) -> Result<(LayerSummary, wgpu::Buffer)> {
-        self.receiver.await??;
-        let view = self.staging.slice(..).get_mapped_range()?;
-        let (tiles, crossings) = view.split_at(self.tile_bytes as usize);
-        let summary = LayerSummary {
-            size: self.size,
-            tile_origin: self.tile_origin,
-            tiles: bytemuck::cast_slice::<_, TileSummary>(tiles).to_vec(),
-            crossings: bytemuck::cast_slice(crossings).to_vec(),
-        };
-        drop(view);
-        self.staging.unmap();
+        let summary = self
+            .readback
+            .read(|bytes| {
+                let (tiles, crossings) = bytes.split_at(self.tile_bytes as usize);
+                LayerSummary {
+                    size: self.size,
+                    tile_origin: self.tile_origin,
+                    tiles: bytemuck::cast_slice::<_, TileSummary>(tiles).to_vec(),
+                    crossings: bytemuck::cast_slice(crossings).to_vec(),
+                }
+            })
+            .await?;
         Ok((summary, self.edge_distances))
     }
 }
@@ -163,11 +162,6 @@ impl WgpuRunner {
             u64::from(size.0) * u64::from(size.1) * size_of::<f32>() as u64,
             result,
         );
-        let staging = create(
-            "Adaptive layer summary readback",
-            tile_bytes + crossing_bytes,
-            wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        );
         let params = self.uniform_buffer(
             "Adaptive layer summary parameters",
             bytemuck::bytes_of(&SummaryParams {
@@ -203,19 +197,17 @@ impl WgpuRunner {
                 size.1.div_ceil(PIXEL_WORKGROUP[1]),
             ],
         );
-        encoder.copy_buffer_to_buffer(&tiles, 0, &staging, 0, tile_bytes);
-        encoder.copy_buffer_to_buffer(&crossings, 0, &staging, tile_bytes, crossing_bytes);
-        let (sender, receiver) = futures_channel::oneshot::channel();
-        encoder.map_buffer_on_submit(&staging, wgpu::MapMode::Read, .., |result| {
-            super::complete_readback(sender, result);
-        });
+        let readback = self.encode_readback(
+            encoder,
+            "Adaptive layer summary readback",
+            &[(&tiles, 0, tile_bytes), (&crossings, 0, crossing_bytes)],
+        );
         Ok(PendingSummary {
-            staging,
+            readback,
             tile_bytes,
             size: frame,
             tile_origin,
             edge_distances,
-            receiver,
         })
     }
 

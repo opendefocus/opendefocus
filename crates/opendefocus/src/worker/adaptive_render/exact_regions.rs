@@ -20,7 +20,7 @@ use super::{
 use crate::datamodel::{IVector4, Settings, render::Quality};
 use crate::{
     error::Result,
-    runners::{WgpuRunner, adaptive::SPARSE_TILE},
+    runners::{Turn, WgpuRunner, adaptive::SPARSE_TILE},
 };
 use ndarray::{Array2, Array3, ArrayView3, ArrayViewMut3, s};
 
@@ -345,7 +345,7 @@ fn exact_regions(
         .collect()
 }
 
-/// Renders the hard regions of `frame` with Accurate's exact gather.
+/// Renders the hard regions of `frame` with Accurate's exact gather, submitting the GPU stages on `turn`.
 ///
 /// # Errors
 /// Returns an error when the settings are invalid, the aperture cannot be built, or the exact render fails.
@@ -356,6 +356,7 @@ async fn render_exact(
     source: &SourceFrame,
     filter: Option<Array3<f32>>,
     max_block_pixels: usize,
+    turn: Turn,
 ) -> Result<Exact> {
     let max_radius = validated_max_radius(settings)?;
     let offset = grid_offset(&frame.full);
@@ -382,13 +383,14 @@ async fn render_exact(
         max_block_pixels,
     )?;
     let aperture = build_aperture(runner, filter, &accurate)?;
-    let context = RenderContext {
+    let mut context = RenderContext {
         runner,
         settings: &accurate,
         plan: &plan,
         aperture: aperture.as_deref(),
         filter_resolution: aperture_resolution(aperture.as_deref(), &accurate),
         gather_cells: Some(&cells),
+        turn,
     };
     let mut parts = Vec::new();
     for region in exact_regions(&plan.strategy, bounds, &cells.written, &frame.full) {
@@ -398,6 +400,8 @@ async fn render_exact(
             region,
             render_block(&context, source, &block, &region).await?,
         ));
+        // Only the first blocks of both renders start together; later ones would wait for the whole half-size render.
+        context.turn = Turn::Alone;
     }
     Ok(Exact { weights, parts })
 }
@@ -595,6 +599,8 @@ pub(super) async fn render_fast(
     max_block_pixels: usize,
 ) -> Result<()> {
     let exact_filter = filter.clone();
+    // The half-size render still has its upsampling and highlights to do on the host after its gather.
+    let (half_turn, exact_turn) = Turn::pair();
     let source = &source;
     // Skipped pixels at the edge of the requested region interpolate from the half-size render one pixel beyond it,
     // which is rendered too and put back afterwards, so that only the requested region is written.
@@ -607,7 +613,7 @@ pub(super) async fn render_fast(
     };
     #[cfg(not(target_arch = "wasm32"))]
     let exact = std::thread::scope(|scope| {
-        let exact = scope.spawn(|| {
+        let exact = scope.spawn(move || {
             block_on(render_exact(
                 runner,
                 settings,
@@ -615,6 +621,7 @@ pub(super) async fn render_fast(
                 source,
                 exact_filter,
                 max_block_pixels,
+                exact_turn,
             ))
         });
         let half = block_on(render_half(
@@ -625,6 +632,7 @@ pub(super) async fn render_fast(
             source,
             filter,
             max_block_pixels,
+            half_turn,
         ));
         let exact = exact
             .join()
@@ -641,6 +649,7 @@ pub(super) async fn render_fast(
             source,
             filter,
             max_block_pixels,
+            half_turn,
         )
         .await?;
         render_exact(
@@ -650,6 +659,7 @@ pub(super) async fn render_fast(
             source,
             exact_filter,
             max_block_pixels,
+            exact_turn,
         )
         .await?
     };
