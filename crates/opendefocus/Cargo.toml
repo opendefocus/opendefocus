@@ -30,7 +30,7 @@ bytemuck = { version = "1.25.2", features = ["derive", "extern_crate_alloc"] }
 ndarray = "0.17.2"
 glam = { version = "0.34.1", features = ["bytemuck"] }
 thiserror = "2.0.21"
-wgpu = { version = "30.0.1", default-features = false, features = [
+wgpu = { version = "31.0.1", default-features = false, features = [
     "metal",
     "vulkan",
     "wgsl",
@@ -48,7 +48,7 @@ futures-channel = "0.3.34"
 
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wgpu = { version = "30.0.1", default-features = false, features = ["webgpu"], optional = true }
+wgpu = { version = "31.0.1", default-features = false, features = ["webgpu"], optional = true }
 
 [dev-dependencies]
 assert_approx_eq = "1.1.0"
