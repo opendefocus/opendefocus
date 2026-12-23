@@ -377,6 +377,32 @@ fn seed_at(position: vec2<i32>, focused: bool) -> vec2<i32> {
     return unpack_seed(seeds_in[pixel_index(u32(inside.x), u32(inside.y)) * SEEDS_PER_PIXEL + select(0u, 1u, focused)]);
 }
 
+// Colour with which `seed` continues over `distance` pixels: its own, without highlights smaller than that. A light
+// beside a silhouette is not a wall of light behind it; copied, it drew a glowing fan under a blurred foreground.
+fn seed_color(seed: vec2<i32>, focused: bool, distance: f32) -> vec4<f32> {
+    let color = source_at(seed);
+    // Closer by where the background around the seed is only a narrow gap.
+    for (var reach = distance; reach >= 1.0; reach *= 0.5) {
+        // The second highest value, as the highest may be another light.
+        var highest = vec4<f32>(0.0);
+        var surround = vec4<f32>(0.0);
+        var found = 0;
+        for (var k = 0; k < 8; k += 1) {
+            let position = seed + vec2<i32>(round(BLEND_DIRECTIONS[k] * reach));
+            var inside = true;
+            let value_coc = coc_at(position, &inside);
+            if (inside && (!foreground(value_coc) || (focused && value_coc == 0.0))) {
+                let value = source_at(position);
+                surround = max(surround, min(highest, value));
+                highest = max(highest, value);
+                found += 1;
+            }
+        }
+        if (found >= 2) { return min(color, surround); }
+    }
+    return color;
+}
+
 // Adds `seed` to the sums for `pixel` with an inverse-square weight when it lies within `reach` and not much
 // farther than the `nearest` seed distance.
 // A focused seed continues sharp, so it adds a CoC of zero.
@@ -387,7 +413,7 @@ fn add_continuation_seed(pixel: vec2<i32>, seed: vec2<i32>, focused: bool, reach
     let fade = max(1.0 - smoothstep(BLEND_FADE_START * reach, reach, distance), BLEND_MIN_WEIGHT);
     let relative = 1.0 - smoothstep(1.0, BLEND_RELATIVE_REACH, distance / nearest);
     let weight = fade * relative / max(distance * distance, 1.0);
-    (*sums).color += weight * source_at(seed);
+    (*sums).color += weight * seed_color(seed, focused, distance);
     (*sums).coc += weight * select(coc[pixel_index(u32(seed.x), u32(seed.y))], 0.0, focused);
     *weight_sum += weight;
 }
