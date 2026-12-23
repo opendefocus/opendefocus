@@ -1,5 +1,6 @@
 //! Hardware tests: the summary shader agrees with the host summary of the same layers.
 use super::*;
+use crate::runners::Turn;
 use ndarray::Array2;
 
 /// Largest disc radius of the scene.
@@ -61,7 +62,7 @@ async fn hardware_the_summary_equals_that_of_the_host() {
     ] {
         let (color, coc) = scene(width, height);
         let (_, layers) = runner
-            .classify_prepare_and_summarize(&color, &coc, origin, MAX_RADIUS, true)
+            .classify_prepare_and_summarize(&color, &coc, origin, MAX_RADIUS, true, &Turn::Alone)
             .await
             .unwrap();
         let host = layers.host.as_deref().unwrap();

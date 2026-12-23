@@ -110,6 +110,7 @@ pub(super) async fn render_block(
             [block.x, block.y],
             plan.max_radius,
             context.settings.non_uniform.eclipsed_bokeh,
+            &context.turn,
         )
         .await?;
     let (block_width, block_height) = region_size(block)?;
@@ -140,6 +141,7 @@ pub(super) async fn render_block(
             &lens,
             context.aperture,
             skipped.as_deref(),
+            &context.turn,
         )
         .await?;
     if output.dim() != (block_height, block_width, GATHER_OUTPUT_CHANNELS) {

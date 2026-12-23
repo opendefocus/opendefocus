@@ -69,8 +69,12 @@ mod streamed;
 
 use crate::datamodel::{Settings, render::RenderSpecs};
 use crate::{
-    error::Result, is_bokeh_filter_preview, renders::resize::MipmapBuffer, runners::WgpuRunner,
-    validate_adaptive_settings, worker::adaptive_preview::render_adaptive_preview,
+    error::Result,
+    is_bokeh_filter_preview,
+    renders::resize::MipmapBuffer,
+    runners::{Turn, WgpuRunner},
+    validate_adaptive_settings,
+    worker::adaptive_preview::render_adaptive_preview,
 };
 use blocked::render_blocks;
 use blocks::adaptive_block_pixel_limit;
@@ -108,6 +112,8 @@ struct RenderContext<'a> {
     filter_resolution: UVec2,
     /// 8 px cells of the frame, from its full-region origin, that the gather writes; `None` writes every pixel.
     gather_cells: Option<&'a exact_regions::GatherCells>,
+    /// When the render may submit its GPU stages.
+    turn: Turn,
 }
 
 /// Full-frame source data an executor renders from.
@@ -232,11 +238,13 @@ async fn render_region(
         source,
         filter,
         max_block_pixels,
+        Turn::Alone,
     )
     .await
 }
 
-/// Plans and renders `source` at its own resolution, writing the requested region of `frame` into `image`.
+/// Plans and renders `source` at its own resolution, writing the requested region of `frame` into `image`. Blocks submit
+/// their GPU stages on `turn`.
 ///
 /// # Errors
 /// Returns an error when the settings are invalid, a block cannot be planned, or GPU work fails.
@@ -248,6 +256,7 @@ async fn render_planned(
     source: SourceFrame,
     filter: Option<Array3<f32>>,
     max_block_pixels: usize,
+    turn: Turn,
 ) -> Result<()> {
     let max_radius = validated_max_radius(settings)?;
     let source = SourceFrame {
@@ -264,6 +273,7 @@ async fn render_planned(
         aperture: aperture.as_deref(),
         filter_resolution: aperture_resolution(aperture.as_deref(), settings),
         gather_cells: None,
+        turn,
     };
     match plan.strategy {
         Strategy::Streamed => render_streamed(&context, image, source).await,

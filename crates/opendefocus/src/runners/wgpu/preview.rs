@@ -190,12 +190,6 @@ impl WgpuRunner {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
-        let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Preview readback"),
-            size: output_size,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Adaptive preview bindings"),
             layout: &pipeline.get_bind_group_layout(0),
@@ -216,18 +210,12 @@ impl WgpuRunner {
                 chunk_height.div_ceil(WORKGROUP_EDGE),
             ],
         );
-        encoder.copy_buffer_to_buffer(&output_buffer, 0, &staging, 0, output_size);
-        let (sender, receiver) = futures_channel::oneshot::channel();
-        encoder.map_buffer_on_submit(&staging, wgpu::MapMode::Read, .., |result| {
-            crate::runners::wgpu::complete_readback(sender, result);
-        });
+        let parts = [(&output_buffer, 0, output_size)];
+        let pending = self.encode_readback(&mut encoder, "Preview readback", &parts);
         encoder.submit();
         self.wait_for_gpu()?;
-        receiver.await??;
-        let view = staging.slice(..).get_mapped_range()?;
-        let rendered = bytemuck::cast_slice::<u8, f32>(&view).to_vec();
-        drop(view);
-        staging.unmap();
-        Ok(rendered)
+        pending
+            .read(|bytes| bytemuck::cast_slice(bytes).to_vec())
+            .await
     }
 }

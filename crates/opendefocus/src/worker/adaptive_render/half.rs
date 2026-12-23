@@ -14,7 +14,7 @@ use crate::datamodel::{
 };
 use crate::{
     error::Result,
-    runners::{GATHER_OUTPUT_CHANNELS, WgpuRunner},
+    runners::{GATHER_OUTPUT_CHANNELS, Turn, WgpuRunner},
 };
 use ndarray::{Array2, Array3, ArrayViewMut2, ArrayViewMut3, Axis, s};
 use std::sync::Arc;
@@ -384,7 +384,8 @@ fn composite_into(
     transmittance
 }
 
-/// Renders the frame at half size through the shared pipeline, upsamples the result and writes the requested region into `image`.
+/// Renders the frame at half size through the shared pipeline, upsamples the result and writes the requested region into
+/// `image`. The render submits its GPU stages on `turn`.
 ///
 /// # Errors
 /// Returns an error when the half-size render fails.
@@ -396,6 +397,7 @@ pub(super) async fn render_half(
     source: &SourceFrame,
     filter: Option<Array3<f32>>,
     max_block_pixels: usize,
+    turn: Turn,
 ) -> Result<()> {
     let specs = RenderSpecs {
         full_region: frame.full,
@@ -451,6 +453,7 @@ pub(super) async fn render_half(
         },
         filter,
         max_block_pixels,
+        turn,
     )
     .await?;
     let (rows, columns) = window(&frame.requested, origin(&frame.full));

@@ -1,7 +1,7 @@
 //! Binds the adaptive gather resources, selects its pipeline and runs the pass with readback.
 use super::super::{
     GatherParams, LensSpecialization, NEAR_MAP_BINDING, SHIMMER_BINDING, SHIMMER_SAMPLER_BINDING,
-    WgpuRunner, buffer_entry, view_entry,
+    Turn, WgpuRunner, buffer_entry, view_entry,
 };
 use super::completion;
 use crate::error::Result;
@@ -221,7 +221,8 @@ impl WgpuRunner {
     }
 
     /// Dispatches the gather over a `width` by `height` frame and reads the five-channel result of `output_size` bytes
-    /// back. The more `work` the gather is (see [`exact_gather_work`]), the smaller the band of rows it starts with.
+    /// back. The more `work` the gather is (see [`exact_gather_work`]), the smaller the band of rows it starts with. The first band
+    /// is submitted on `turn`.
     ///
     /// # Errors
     /// Returns an error when the GPU work fails, did not complete or the readback cannot be mapped.
@@ -231,14 +232,9 @@ impl WgpuRunner {
         bindings: &GatherBindings<'_>,
         (width, height, output_size): (u32, u32, u64),
         work: f32,
+        turn: &Turn,
     ) -> Result<Array3<f32>> {
         let marks_size = completion::marks_size(width, height);
-        let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Adaptive gather readback"),
-            size: output_size + marks_size,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
         let marks_offset = bindings.output.size() - marks_size;
         let mut encoder = self.recorder("Adaptive gather clear");
         encoder.clear_buffer(bindings.output, marks_offset, Some(marks_size));
@@ -248,7 +244,12 @@ impl WgpuRunner {
         while first_row < height {
             rows = rows.min(height - first_row);
             let started = Instant::now();
-            self.submit_band(pipelines, bindings, width, (first_row, rows));
+            let submit = || self.submit_band(pipelines, bindings, width, (first_row, rows));
+            if first_row == 0 {
+                turn.take(submit);
+            } else {
+                submit();
+            }
             first_row += rows;
             if first_row < height {
                 self.wait_for_gpu()?;
@@ -256,38 +257,29 @@ impl WgpuRunner {
             }
         }
         let mut encoder = self.recorder("Adaptive gather readback");
-        encoder.copy_buffer_to_buffer(bindings.output, 0, &staging, 0, output_size);
-        encoder.copy_buffer_to_buffer(
-            bindings.output,
-            marks_offset,
-            &staging,
-            output_size,
-            marks_size,
-        );
-        let (sender, receiver) = futures_channel::oneshot::channel();
-        encoder.map_buffer_on_submit(&staging, wgpu::MapMode::Read, .., |result| {
-            crate::runners::wgpu::complete_readback(sender, result);
-        });
+        let parts = [
+            (bindings.output, 0, output_size),
+            (bindings.output, marks_offset, marks_size),
+        ];
+        let pending = self.encode_readback(&mut encoder, "Adaptive gather readback", &parts);
         encoder.submit();
         self.wait_for_gpu()?;
-        receiver.await??;
-        let view = staging.slice(..).get_mapped_range()?;
-        let (pixels, marks) = view.split_at(output_size as usize);
-        completion::check(
-            bytemuck::cast_slice(marks),
-            pipelines.far_occlusion.is_some(),
-        )?;
-        let output = Array3::from_shape_vec(
-            (
-                height as usize,
-                width as usize,
-                super::GATHER_OUTPUT_CHANNELS,
-            ),
-            crate::parallel::copied(bytemuck::cast_slice::<u8, f32>(pixels)),
-        )?;
-        drop(view);
-        staging.unmap();
-        Ok(output)
+        let pixels = pending
+            .read(|bytes| {
+                let (pixels, marks) = bytes.split_at(output_size as usize);
+                completion::check(
+                    bytemuck::cast_slice(marks),
+                    pipelines.far_occlusion.is_some(),
+                )?;
+                Ok::<_, crate::error::Error>(crate::parallel::copied(bytemuck::cast_slice(pixels)))
+            })
+            .await??;
+        let size = (
+            height as usize,
+            width as usize,
+            super::GATHER_OUTPUT_CHANNELS,
+        );
+        Ok(Array3::from_shape_vec(size, pixels)?)
     }
 }
 

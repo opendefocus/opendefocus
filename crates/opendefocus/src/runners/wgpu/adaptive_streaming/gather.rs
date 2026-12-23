@@ -270,26 +270,16 @@ impl WgpuRunner {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
-        let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Adaptive streamed exact readback"),
-            size: compact_bytes,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
         let mut encoder = self.recorder("Adaptive streamed Accurate compact readback");
         self.encode_stream_compaction(&mut encoder, accumulator, &compact, output_pixels)?;
-        encoder.copy_buffer_to_buffer(&compact, 0, &staging, 0, compact_bytes);
-        let (sender, receiver) = futures_channel::oneshot::channel();
-        encoder.map_buffer_on_submit(&staging, wgpu::MapMode::Read, .., |result| {
-            crate::runners::wgpu::complete_readback(sender, result);
-        });
+        let parts = [(&compact, 0, compact_bytes)];
+        let pending =
+            self.encode_readback(&mut encoder, "Adaptive streamed exact readback", &parts);
         encoder.submit();
         self.wait_for_gpu()?;
-        receiver.await??;
-        let view = staging.slice(..).get_mapped_range()?;
-        let values: Vec<f32> = bytemuck::cast_slice::<u8, f32>(&view).to_vec();
-        drop(view);
-        staging.unmap();
+        let values = pending
+            .read(|bytes| bytemuck::cast_slice(bytes).to_vec())
+            .await?;
         Ok(Array3::from_shape_vec((height, width, 4), values)?)
     }
 }

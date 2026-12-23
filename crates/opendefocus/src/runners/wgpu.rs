@@ -31,6 +31,10 @@ mod recorder;
 mod shimmer;
 /// Prepared layers on the GPU and their summary.
 mod summary;
+/// Large copies between the host and the GPU.
+mod transfer;
+/// Order of two renders that share the GPU.
+mod turn;
 
 pub(crate) use adaptive_streaming::{StreamGather, StreamSource};
 use aperture_cache::CachedAperture;
@@ -41,6 +45,7 @@ use pipelines::{
 };
 use recorder::{PassRecorder, UncheckedPasses};
 pub(crate) use summary::GatherLayers;
+pub(crate) use turn::Turn;
 #[cfg(test)]
 #[path = "adaptive_streaming_gpu_tests.rs"]
 /// Hardware tests for streamed gathers.
@@ -245,6 +250,8 @@ pub struct WgpuRunner {
     pass_mark: std::sync::OnceLock<wgpu::ComputePipeline>,
     /// Submitted passes that the next wait checks. Clones of the runner share them, as they share the queue.
     unchecked_passes: std::sync::Arc<UncheckedPasses>,
+    /// Host-visible buffers kept for the next upload or readback. Clones of the runner share them.
+    transfers: std::sync::Arc<transfer::Transfers>,
     /// Sample offset table buffer, created by `new_adaptive`.
     adaptive_sample_offsets: Option<wgpu::Buffer>,
     /// Name of the graphics backend, such as Metal.
@@ -379,7 +386,7 @@ impl WgpuRunner {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        self.queue.write_buffer(&buffer, 0, contents);
+        self.upload(&buffer, contents);
         buffer
     }
 
@@ -512,6 +519,7 @@ impl WgpuRunner {
             post: std::sync::OnceLock::new(),
             pass_mark: std::sync::OnceLock::new(),
             unchecked_passes: std::sync::Arc::default(),
+            transfers: std::sync::Arc::default(),
             adaptive_sample_offsets: None,
             backend_name,
             adapter_name,

@@ -173,8 +173,7 @@ impl WgpuRunner {
             })
         };
         let mut frame = frame_buffer();
-        self.queue
-            .write_buffer(&frame, 0, bytemuck::cast_slice(&rgba));
+        self.upload(&frame, bytemuck::cast_slice(&rgba));
         let mut encoder = self.recorder("Post pass");
         let mut keep_alive: Vec<Box<dyn std::any::Any>> = Vec::new();
         if let Some((aberration, origin)) = lateral {
@@ -204,24 +203,12 @@ impl WgpuRunner {
         for pass in passes {
             self.encode_scatter(&mut encoder, pipelines, &frame, size, pass, &mut keep_alive);
         }
-        let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Post readback"),
-            size: bytes,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        encoder.copy_buffer_to_buffer(&frame, 0, &staging, 0, bytes);
-        let (sender, receiver) = futures_channel::oneshot::channel();
-        encoder.map_buffer_on_submit(&staging, wgpu::MapMode::Read, .., |result| {
-            crate::runners::wgpu::complete_readback(sender, result);
-        });
+        let pending = self.encode_readback(&mut encoder, "Post readback", &[(&frame, 0, bytes)]);
         encoder.submit();
         self.wait_for_gpu()?;
-        receiver.await??;
-        let view = staging.slice(..).get_mapped_range()?;
-        write_rgba(image, bytemuck::cast_slice(&view));
-        drop(view);
-        staging.unmap();
+        pending
+            .read(|bytes| write_rgba(image, bytemuck::cast_slice(bytes)))
+            .await?;
         drop(keep_alive);
         Ok(())
     }
