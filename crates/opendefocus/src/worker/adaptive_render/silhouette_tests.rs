@@ -4,7 +4,11 @@ use ndarray::{Array2, Array3};
 
 use crate::{
     OpenDefocusRenderer,
-    datamodel::{Settings, defocus::DefocusMode, render::Quality},
+    datamodel::{
+        Settings,
+        defocus::DefocusMode,
+        render::{FilterMode, Quality},
+    },
 };
 
 /// Frame side in pixels.
@@ -47,8 +51,17 @@ fn plate() -> Array3<f32> {
 }
 
 /// Renders `image` with `coc` as direct `CoC` input.
-async fn render(mut image: Array3<f32>, coc: Array2<f32>, quality: Quality) -> Array3<f32> {
-    let mut settings = Settings::default();
+async fn render(image: Array3<f32>, coc: Array2<f32>, quality: Quality) -> Array3<f32> {
+    render_with(Settings::default(), image, coc, quality).await
+}
+
+/// Renders `image` with `coc` as direct `CoC` input and the lens of `settings`.
+async fn render_with(
+    mut settings: Settings,
+    mut image: Array3<f32>,
+    coc: Array2<f32>,
+    quality: Quality,
+) -> Array3<f32> {
     settings.defocus.set_defocus_mode(DefocusMode::Depth);
     settings.defocus.use_direct_math = true;
     settings.defocus.circle_of_confusion.max_size = -BACKGROUND_COC;
@@ -200,5 +213,112 @@ async fn hardware_uncertain_edge_pixels_are_no_bright_dots() {
             edge < most + 0.02,
             "{quality:?}: {edge} beside {behind}, at most {most} expected"
         );
+    }
+}
+
+/// Largest step between neighbouring pixels where a blurred subject meets a less blurred surface behind it. The blur
+/// itself steps by up to 0.11; the subject's blur ended in a step of 0.22 to 0.44 at the silhouette.
+const MAX_BLURRED_STEP: f32 = 0.12;
+
+#[tokio::test]
+#[ignore = "requires a hardware GPU"]
+/// A surface in front of the focus continues behind a more blurred subject, so the subject's blur has no hard edge.
+async fn hardware_blurred_silhouette_over_a_near_surface_has_no_hard_edge() {
+    for quality in [Quality::Accurate, Quality::Unified] {
+        for behind in [3.0f32, 6.0] {
+            let coc = Array2::from_shape_fn((SIDE, SIDE), |(y, x)| {
+                if coverage(x, y) >= 0.5 {
+                    -BACKGROUND_COC
+                } else {
+                    behind
+                }
+            });
+            let output = render(plate(), coc, quality).await;
+            let red = output.slice(ndarray::s![.., .., 0]);
+            let step = red
+                .windows((2, 2))
+                .into_iter()
+                .map(|w| {
+                    (w[[0, 0]] - w[[0, 1]])
+                        .abs()
+                        .max((w[[0, 0]] - w[[1, 0]]).abs())
+                })
+                .fold(0.0f32, f32::max);
+            assert!(
+                step < MAX_BLURRED_STEP,
+                "{quality:?}, surface at {behind}: step of {step}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires a hardware GPU"]
+/// With axial aberration the blur of a slightly blurred surface can reach the pixel beside a silhouette in some
+/// channels only. The others show what lies there instead of black, so a uniform image stays uniform.
+async fn hardware_axial_channel_without_local_light_is_not_dark() {
+    for step in 0..12 {
+        let behind = 0.9 + 0.05 * step as f32;
+        let coc = Array2::from_shape_fn((SIDE, SIDE), |(y, x)| {
+            if coverage(x, y) >= 0.5 {
+                -BACKGROUND_COC
+            } else {
+                behind
+            }
+        });
+        let mut settings = Settings::default();
+        settings.render.filter.set_mode(FilterMode::BokehCreator);
+        settings.non_uniform.axial_aberration.enable = true;
+        settings.non_uniform.axial_aberration.amount = 0.2;
+        let image = Array3::from_elem((SIDE, SIDE, 4), 1.0);
+        let output = render_with(settings, image, coc, Quality::Accurate).await;
+        let darkest = output.iter().copied().fold(f32::MAX, f32::min);
+        assert!(darkest > 0.98, "surface at {behind}: {darkest}");
+    }
+}
+
+/// Largest difference between a pixel and the median of its neighbourhood, relative to that median. Pixels that stayed
+/// in front while those around them moved behind the stem, or took the stem for a slope through the focus, differed by 0.36 to 0.87.
+const MAX_ODD_PIXEL: f32 = 0.05;
+
+#[tokio::test]
+#[ignore = "requires a hardware GPU"]
+/// Where a curved stem in front of the focus crosses the edge between two less blurred surfaces, all three of a
+/// different depth, no single pixels differ from those around them.
+async fn hardware_three_near_surfaces_leave_no_odd_pixels() {
+    const STEM: f32 = -BACKGROUND_COC;
+    for (left, right) in [(14.5f32, 10.0f32), (11.0, 7.0)] {
+        let surface = |x: usize, y: usize| {
+            let (x, y) = (x as f32, y as f32);
+            let stem = 76.0 - 0.6 * y - (y / 40.0).powi(2);
+            if (x - stem).abs() <= 2.0 {
+                (STEM, 0.02)
+            } else if y - 0.5 * x > 20.0 {
+                (left + 0.01 * y, 0.1)
+            } else {
+                (right + 0.02 * y, 0.4)
+            }
+        };
+        let coc = Array2::from_shape_fn((SIDE, SIDE), |(y, x)| surface(x, y).0);
+        let image = Array3::from_shape_fn((SIDE, SIDE, 4), |(y, x, channel)| {
+            if channel == 3 { 1.0 } else { surface(x, y).1 }
+        });
+        for quality in [Quality::Accurate, Quality::Unified] {
+            let output = render(image.clone(), coc.clone(), quality).await;
+            let odd = output
+                .slice(ndarray::s![.., .., 0])
+                .windows((3, 3))
+                .into_iter()
+                .map(|window| {
+                    let mut values: Vec<f32> = window.iter().copied().collect();
+                    values.sort_by(f32::total_cmp);
+                    (window[[1, 1]] - values[4]).abs() / values[4]
+                })
+                .fold(0.0f32, f32::max);
+            assert!(
+                odd < MAX_ODD_PIXEL,
+                "{quality:?}, surfaces at {left} and {right}: {odd}"
+            );
+        }
     }
 }

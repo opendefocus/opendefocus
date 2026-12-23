@@ -164,8 +164,12 @@ pub(super) fn assert_finite_alpha_within_eps(pixels: &[f32]) {
     }
 }
 
+/// Largest difference between stitched tiles and the full frame, relative to values above one. Tiles gather through other
+/// trees, so sums round differently: 4e-7 was measured in most pixels and 1.2e-6 where hidden light is subtracted.
+const MAX_STITCH_DIFFERENCE: f32 = 2e-6;
+
 /// Asserts that every pixel was written, the output is finite with unit alpha, and the stitched tiles
-/// match the full-frame render within 1e-5, the renderer's own ROI/block gate (`hardware_roi_and_block_renders_match_full_frame`). Measured 3.3e-6 to 3.8e-6 (4-7 ulp on values of 5-10), identical to a direct `render_stripe` call without the OFX layer, so the residual is renderer partition rounding, not plugin error.
+/// match the full-frame render within [`MAX_STITCH_DIFFERENCE`].
 pub(super) fn assert_stitched_matches_full(full: &[f32], stitched: &[f32]) {
     assert!(
         stitched.iter().all(|v| v.is_finite()),
@@ -175,7 +179,7 @@ pub(super) fn assert_stitched_matches_full(full: &[f32], stitched: &[f32]) {
     let (worst, max_diff) = full
         .iter()
         .zip(stitched)
-        .map(|(f, t)| (f - t).abs())
+        .map(|(f, t)| (f - t).abs() / f.abs().max(1.0))
         .enumerate()
         .fold(
             (0, 0.0_f32),
@@ -183,13 +187,16 @@ pub(super) fn assert_stitched_matches_full(full: &[f32], stitched: &[f32]) {
         );
     let (pixel, channel) = (worst / 4, worst % 4);
     eprintln!(
-        "stitched max abs diff {max_diff:e} at x={} y={} channel {channel}: full {} stitched {}",
+        "stitched max relative diff {max_diff:e} at x={} y={} channel {channel}: full {} stitched {}",
         pixel % TILE_W,
         pixel / TILE_W,
         full[worst],
         stitched[worst]
     );
-    assert!(max_diff <= 1e-5, "stitched max abs diff {max_diff}");
+    assert!(
+        max_diff <= MAX_STITCH_DIFFERENCE,
+        "stitched max relative diff {max_diff}"
+    );
 }
 
 /// Splits the frame at the given interior x and y cuts into a grid of windows.
