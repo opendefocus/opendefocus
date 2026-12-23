@@ -21,6 +21,12 @@ pub(in crate::runners::wgpu) const APERTURE_VIEW: wgpu::TextureViewDescriptor<'s
         mip_level_count: None,
         base_array_layer: 0,
         array_layer_count: None,
+        swizzle: wgpu::TextureComponentSwizzle {
+            r: wgpu::ComponentSwizzle::R,
+            g: wgpu::ComponentSwizzle::G,
+            b: wgpu::ComponentSwizzle::B,
+            a: wgpu::ComponentSwizzle::A,
+        },
     };
 /// Largest side of an aperture that gets group layers, which take eleven times its memory. Larger ones are integrated
 /// pixel by pixel.
@@ -149,6 +155,7 @@ impl WgpuRunner {
             format: wgpu::TextureFormat::Rgba32Float,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         for (mip_level, mip) in (0..).zip(mip_views) {
             let texels = mip_texels(mip)?;

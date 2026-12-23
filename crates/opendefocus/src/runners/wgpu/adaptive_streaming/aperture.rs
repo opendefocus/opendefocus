@@ -67,6 +67,7 @@ impl WgpuRunner {
                 format: wgpu::TextureFormat::Rgba32Float,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             let mut pixels = Vec::with_capacity(mips.len());
             for (level, mip) in mips.iter().enumerate() {
