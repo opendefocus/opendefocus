@@ -448,6 +448,19 @@ to upload and 4.9 ms to read back through new buffers, and 3.5 ms and 1.8 ms
 through kept ones. The buffers that only the GPU uses are created for each block
 and not kept.
 
+All plugin instances in a process use one renderer
+(`opendefocus-ofx/src/render/instance.rs`), so the device, the pipelines and the
+kept buffers exist once, and limits on kept memory hold for the whole comp: four
+1080p Accurate nodes peak at 1.1 GB instead of 1.5 GB. `OpenDefocusRenderer::share`
+gives each instance its own pass checks and its own cached aperture, shimmer
+pattern and topology, because nodes with other settings would replace each
+other's on every frame. The instances take turns, one render each: four 1080p
+Unified nodes at once peaked at 3.1 GB instead of 1.4 GB for 10% less time, and
+four Accurate nodes at once took longer than one after the other. Users of the
+library may render at the same time on shared renderers; each waits for its own
+submissions only, not for the latest on the device. A lost device is replaced at
+the next render.
+
 The host does not read the prepared layers of a block back either.
 `adaptive_summary.wgsl` reduces them to the reach of every 16 px tile, the capped
 pixels and the narrow focus crossings, which `LayerSummary` holds; that took 7 ms

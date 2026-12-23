@@ -188,7 +188,10 @@ mod tests {
             .map_async(wgpu::MapMode::Read, move |result| {
                 sender.send(result).ok();
             });
-        runner.wait_for_gpu().unwrap();
+        runner
+            .device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
         receiver.await.unwrap().unwrap();
         bytemuck::cast_slice(&staging.slice(..).get_mapped_range().unwrap()).to_vec()
     }

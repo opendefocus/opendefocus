@@ -504,7 +504,10 @@ mod tests {
             crate::runners::wgpu::complete_readback(sender, result);
         });
         runner.queue.submit([encoder.finish()]);
-        runner.wait_for_gpu().unwrap();
+        runner
+            .device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
         receiver.await.unwrap().unwrap();
         let bytes = staging.slice(..).get_mapped_range().unwrap();
         let expected = prepared.decontaminated_source(&source).unwrap();

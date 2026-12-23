@@ -12,7 +12,9 @@ type Mapped = std::result::Result<(), wgpu::BufferAsyncError>;
 
 /// The count of finished passes of one submission, mapped once the submission completes.
 #[derive(Debug)]
-struct SubmittedPasses {
+pub(super) struct SubmittedPasses {
+    /// Position of the submission in the queue, `None` when it did not start or on the web.
+    index: Option<wgpu::SubmissionIndex>,
     /// Passes the submission recorded.
     recorded: u32,
     /// Mappable copy of the count of passes that finished.
@@ -36,6 +38,22 @@ impl SubmittedPasses {
             bytemuck::cast_slice::<u8, u32>(&view) == [self.recorded],
         ))
     }
+
+    /// Returns whether every recorded pass finished. The submission has completed, but another thread that polled the
+    /// device at the same time may still be about to report the mapped count. The web reports it only after this
+    /// returns, so there it is `None` until a later wait.
+    ///
+    /// # Errors
+    /// Returns an error when the count cannot be mapped.
+    fn wait_until_checked(&mut self) -> Result<Option<bool>> {
+        loop {
+            let finished = self.all_finished()?;
+            if finished.is_some() || cfg!(target_arch = "wasm32") {
+                return Ok(finished);
+            }
+            std::thread::yield_now();
+        }
+    }
 }
 
 /// Submissions whose passes were not checked yet.
@@ -43,32 +61,43 @@ impl SubmittedPasses {
 pub(super) struct UncheckedPasses(Mutex<Vec<SubmittedPasses>>);
 
 impl UncheckedPasses {
-    /// Checks and forgets the submissions that completed.
+    /// Waits for the submissions so far and returns them. Work that others submitted to the device later is not waited
+    /// for: renders that run at the same time would otherwise wait for each other.
     ///
-    /// The two parts of a Fast frame share this list, so either may report the other's aborted pass; both fail the frame.
-    ///
-    /// shortcut: separate renders that share a runner at the same time also share the list, so the error can go to the
-    /// wrong one; give each render its own list if such renders become common.
+    /// # Errors
+    /// Returns an error when the device cannot be polled.
+    pub(super) fn wait(&self, device: &wgpu::Device) -> Result<Vec<SubmittedPasses>> {
+        let submissions = std::mem::take(&mut *self.lock());
+        for submission in &submissions {
+            device.poll(wgpu::PollType::Wait {
+                submission_index: submission.index.clone(),
+                timeout: None,
+            })?;
+        }
+        Ok(submissions)
+    }
+
+    /// Checks `submissions`, which the GPU has completed. Threads that render at the same time each need their own
+    /// list, see [`WgpuRunner::with_own_checks`]: one would otherwise wait for the work of the other in its place.
     ///
     /// # Errors
     /// Returns `GpuWorkIncomplete` when a pass did not finish, or an error when a count cannot be mapped.
-    pub(super) fn check(&self) -> Result<()> {
-        // A poisoned lock still holds a valid list: entries are pushed whole.
-        let mut submissions = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+    pub(super) fn check(&self, submissions: Vec<SubmittedPasses>) -> Result<()> {
         let mut result = Ok(());
-        submissions.retain_mut(|submission| match submission.all_finished() {
-            Ok(None) => true,
-            Ok(Some(true)) => false,
-            Ok(Some(false)) => {
-                result = Err(Error::GpuWorkIncomplete);
-                false
+        for mut submission in submissions {
+            match submission.wait_until_checked() {
+                Ok(Some(true)) => {}
+                Ok(Some(false)) => result = Err(Error::GpuWorkIncomplete),
+                Ok(None) => self.lock().push(submission),
+                Err(error) => result = Err(error),
             }
-            Err(error) => {
-                result = Err(error);
-                false
-            }
-        });
+        }
         result
+    }
+
+    /// Locks the list. A poisoned lock still holds a valid list: entries are pushed whole.
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<SubmittedPasses>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -175,17 +204,21 @@ impl PassRecorder<'_> {
             .map_buffer_on_submit(&count, wgpu::MapMode::Read, .., |result| {
                 super::complete_readback(sender, result);
             });
-        self.runner.queue.submit([self.encoder.finish()]);
-        self.runner
-            .unchecked_passes
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(SubmittedPasses {
-                recorded: self.recorded,
-                count,
-                receiver,
-            });
+        let index = self.runner.queue.submit([self.encoder.finish()]);
+        self.runner.unchecked_passes.lock().push(SubmittedPasses {
+            index,
+            recorded: self.recorded,
+            count,
+            receiver,
+        });
+    }
+}
+
+#[cfg(test)]
+impl PassRecorder<'_> {
+    /// Records what the system leaves of an aborted pass: one that never raised the count.
+    pub(super) fn pass_without_mark(&mut self) {
+        self.recorded += 1;
     }
 }
 
@@ -207,8 +240,7 @@ mod tests {
 
         let mut recorder = runner.recorder("Aborted");
         recorder.pass("Finished", |_| {});
-        // An aborted pass is one that was recorded and never raised the count.
-        recorder.recorded += 1;
+        recorder.pass_without_mark();
         recorder.submit();
         runner.recorder("Later work").submit();
         assert!(matches!(

@@ -43,6 +43,32 @@ impl OpenDefocusRenderer {
         }
     }
 
+    /// Returns a renderer for another user of the same graphics device, such as another node of a compositing host.
+    ///
+    /// It shares the device, the compiled shaders and the memory kept between frames, and can render at the same time
+    /// as this one. The memory is freed when the last of them is dropped.
+    #[must_use]
+    pub fn share(&self) -> Self {
+        Self {
+            #[cfg(feature = "wgpu")]
+            runner: self.runner.share(),
+        }
+    }
+
+    /// Returns whether the graphics device was lost, for example after a driver reset. Every render then fails, and
+    /// so does every renderer that [shares](#method.share) the device; create a new one.
+    #[must_use]
+    pub fn is_lost(&self) -> bool {
+        #[cfg(feature = "wgpu")]
+        {
+            self.runner.is_lost()
+        }
+        #[cfg(not(feature = "wgpu"))]
+        {
+            false
+        }
+    }
+
     /// Run the opt-in adaptive tile analysis on this renderer's hardware GPU.
     ///
     /// Inputs are linear premultiplied RGBA32F and signed `CoC` in full-resolution pixels.
@@ -202,6 +228,7 @@ impl OpenDefocusRenderer {
     /// Source context needed by preparation followed by Adaptive gathering.
     /// Keep aperture image resolution separate from this buffer padding. Enabled diffusion and bloom add the reach of
     /// their halos.
+    #[must_use]
     pub fn padding(&self, settings: &datamodel::Settings) -> u32 {
         if is_bokeh_filter_preview(settings)
             || settings.render.result_mode() == datamodel::render::ResultMode::FocalPlaneSetup
@@ -212,6 +239,7 @@ impl OpenDefocusRenderer {
     }
 
     /// Automatic stripe height for interactive hosts and viewers.
+    #[must_use]
     pub fn stripe_height(&self, settings: &datamodel::Settings) -> u32 {
         if settings.render.result_mode() == datamodel::render::ResultMode::FocalPlaneSetup {
             return 32;
@@ -514,6 +542,66 @@ mod tests {
         settings.defocus.set_defocus_mode(DefocusMode::Depth);
         let depth = Array2::<f32>::zeros((1, 1));
         assert!(OpenDefocusRenderer::validate(&settings, Some(&depth), None).is_ok());
+    }
+
+    /// Settings of nodes whose caches would replace each other's entries: other sizes, apertures and qualities.
+    fn settings_of_different_nodes() -> [datamodel::Settings; 3] {
+        use crate::datamodel::render::Quality;
+        let mut nodes = [(); 3].map(|()| datamodel::Settings::default());
+        let [disc, blades, unified] = &mut nodes;
+        disc.defocus.circle_of_confusion.size = 9.0;
+        disc.render.quality = Quality::Accurate as i32;
+        blades.defocus.circle_of_confusion.size = 14.0;
+        blades.render.quality = Quality::Accurate as i32;
+        blades.render.filter.mode = FilterMode::BokehCreator as i32;
+        unified.defocus.circle_of_confusion.size = 20.0;
+        unified.render.quality = Quality::Unified as i32;
+        unified.render.filter.mode = FilterMode::BokehCreator as i32;
+        unified.post.diffusion.enable = true;
+        nodes
+    }
+
+    #[test]
+    #[ignore = "requires a hardware GPU with FLOAT32_FILTERABLE"]
+    /// Nodes that render at the same time on one device give the pixels that each gives alone.
+    fn hardware_shared_renderers_at_the_same_time_match_each_alone() {
+        const FRAMES: usize = 4;
+        let render = |renderer: &OpenDefocusRenderer,
+                      node: usize,
+                      settings: &datamodel::Settings| {
+            let size = 160 + 32 * node;
+            let mut image = Array3::from_shape_fn((size, size, 4), |(y, x, channel)| {
+                let bright = (y * 7 + x * 13) % 97 == 0;
+                match (channel, bright) {
+                    (3, _) => 1.0,
+                    (_, true) => 20.0,
+                    _ => (x + channel * 40) as f32 / 400.0,
+                }
+            });
+            tokio_test::block_on(renderer.render(settings.clone(), image.view_mut(), None, None))
+                .unwrap();
+            image
+        };
+        let nodes = settings_of_different_nodes();
+        let first = tokio_test::block_on(OpenDefocusRenderer::new(&mut nodes[0].clone())).unwrap();
+        let alone: Vec<_> = nodes
+            .iter()
+            .enumerate()
+            .map(|(node, settings)| render(&first.share(), node, settings))
+            .collect();
+        std::thread::scope(|scope| {
+            for (node, settings) in nodes.iter().enumerate() {
+                let (renderer, alone) = (first.share(), &alone[node]);
+                scope.spawn(move || {
+                    for frame in 0..FRAMES {
+                        assert!(
+                            render(&renderer, node, settings) == *alone,
+                            "node {node} differs in frame {frame}"
+                        );
+                    }
+                });
+            }
+        });
     }
 
     #[tokio::test]
