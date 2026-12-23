@@ -488,7 +488,7 @@ impl Viewer {
         self.set_image(ctx, sample.name.to_owned(), preview);
         if sample.depth.is_some() {
             self.depth_name = Some(if sample.direct_coc {
-                format!("{} (bundled, sign-correct direct CoC)", sample.name)
+                format!("{} (bundled direct CoC)", sample.name)
             } else {
                 format!("{} (bundled depth)", sample.name)
             });

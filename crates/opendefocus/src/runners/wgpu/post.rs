@@ -4,7 +4,7 @@ use super::{PostParams, WgpuRunner};
 use crate::abort::get_aborted;
 use crate::error::{Error, Result};
 use crate::post::{Aberration, BLOOM_KNEE, Scatter, ScatterPass};
-use crate::runners::wgpu::dispatch_pass;
+use crate::runners::wgpu::recorder::PassRecorder;
 use ndarray::ArrayViewMut3;
 
 /// Threads per workgroup edge of the post shader.
@@ -175,11 +175,7 @@ impl WgpuRunner {
         let mut frame = frame_buffer();
         self.queue
             .write_buffer(&frame, 0, bytemuck::cast_slice(&rgba));
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Post pass"),
-            });
+        let mut encoder = self.recorder("Post pass");
         let mut keep_alive: Vec<Box<dyn std::any::Any>> = Vec::new();
         if let Some((aberration, origin)) = lateral {
             let shifted = frame_buffer();
@@ -190,8 +186,7 @@ impl WgpuRunner {
                 &pipelines.aberrate,
                 &[(0, &uniform), (1, &frame), (2, &shifted)],
             );
-            dispatch_pass(
-                &mut encoder,
+            encoder.dispatch(
                 "Post aberrate",
                 &pipelines.aberrate,
                 &bind_group,
@@ -220,7 +215,7 @@ impl WgpuRunner {
         encoder.map_buffer_on_submit(&staging, wgpu::MapMode::Read, .., |result| {
             crate::runners::wgpu::complete_readback(sender, result);
         });
-        self.queue.submit([encoder.finish()]);
+        encoder.submit();
         self.wait_for_gpu()?;
         receiver.await??;
         let view = staging.slice(..).get_mapped_range()?;
@@ -236,7 +231,7 @@ impl WgpuRunner {
     /// pushed on `keep_alive`.
     fn encode_scatter(
         &self,
-        encoder: &mut wgpu::CommandEncoder,
+        encoder: &mut PassRecorder<'_>,
         pipelines: &PostPipelines,
         frame: &wgpu::Buffer,
         frame_size: (u32, u32),
@@ -312,8 +307,7 @@ impl WgpuRunner {
                 step.pipeline,
                 &[(0, &uniform), (1, step.source), (2, step.target)],
             );
-            dispatch_pass(
-                encoder,
+            encoder.dispatch(
                 step.label,
                 step.pipeline,
                 &bind_group,

@@ -61,7 +61,7 @@ pub(super) async fn render_blocks(
             let output = render_block(context, source, &block, &render_region).await?;
             copy_region(
                 image,
-                origin(&full),
+                origin(&frame.image),
                 &output.view(),
                 origin(&block),
                 &render_region,

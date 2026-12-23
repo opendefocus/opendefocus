@@ -110,6 +110,18 @@ Settings {
 };
 ```
 
+![Onion rings](https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/onion_rings_intensity.jpg)
+```rust
+use bokeh_creator::{Rings, Settings};
+Settings {
+    rings: Rings {
+        count: 10,
+        intensity: 0.35,
+    },
+    ..Default::default()
+};
+```
+
 ![Expected render 8](https://raw.githubusercontent.com/opendefocus/opendefocus/main/test/images/bokeh-creator/8_expected.jpg)
 ```rust
 use bokeh_creator::{Noise, Settings};

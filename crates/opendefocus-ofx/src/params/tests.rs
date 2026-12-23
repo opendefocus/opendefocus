@@ -72,7 +72,7 @@ fn exposed_defaults_match_settings_default_field_by_field() {
     assert_eq!(tc.protect, cc.protect, "protect");
     assert_eq!(t.use_direct_math, c.use_direct_math, "use_direct_math");
     assert_eq!(t.size_multiplier, c.size_multiplier, "size_multiplier");
-    assert_eq!(t.gamma_correction, c.gamma_correction, "gamma_correction");
+    assert_eq!(t.highlight_boost, c.highlight_boost, "highlight_boost");
     assert_eq!(tc.camera_data, cc.camera_data, "camera_data");
     assert_eq!(table.bokeh, core.bokeh, "bokeh");
     assert_eq!(table.non_uniform, core.non_uniform, "non_uniform");

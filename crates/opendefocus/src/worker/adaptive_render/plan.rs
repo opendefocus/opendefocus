@@ -23,13 +23,15 @@ const MAX_IMAGE_CHANNELS: usize = 4;
 /// Validated geometry of one render request: the caller image and the two regions it is rendered in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct FrameGeometry {
-    /// Image width in pixels, equal to the full region width.
+    /// Width in pixels of the full region.
     pub(super) width: usize,
-    /// Image height in pixels, equal to the full region height.
+    /// Height in pixels of the full region.
     pub(super) height: usize,
     /// Number of channels of the caller image, 1 to 4.
     pub(super) channels: usize,
     /// Region the caller image covers, in global coordinates.
+    pub(super) image: IVector4,
+    /// Region the source covers: the image, or more where `frame_edge` extended it.
     pub(super) full: IVector4,
     /// Region that is written, inside `full`.
     pub(super) requested: IVector4,
@@ -61,6 +63,7 @@ impl FrameGeometry {
             width,
             height,
             channels,
+            image: full,
             full,
             requested,
         })
