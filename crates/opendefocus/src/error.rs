@@ -4,8 +4,9 @@ use thiserror::Error;
 /// Errors that can occur during `OpenDefocus` operations.
 ///
 /// Each variant names one specific failure, so callers can match on the cause
-/// instead of parsing messages.
+/// instead of parsing messages. Later releases can add variants.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum Error {
     /// The array to resize has an empty height, width or channel axis.
     #[error("Resize source must have non-zero height, width and channels")]
@@ -117,5 +118,5 @@ pub enum Error {
     WgpuRequestDevice(#[from] wgpu::RequestDeviceError),
 }
 
-/// Crate result type with [`Error`] as the error.
+/// Crate result type with [`Error`](enum@Error) as the error.
 pub type Result<T> = core::result::Result<T, Error>;

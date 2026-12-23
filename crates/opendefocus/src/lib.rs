@@ -37,6 +37,7 @@ mod validation;
 /// Background workers that execute adaptive blocks and previews.
 mod worker;
 
+pub use error::{Error, Result};
 #[cfg(feature = "wgpu")]
 pub use runners::TileFeatures;
 #[cfg(feature = "wgpu")]
