@@ -61,7 +61,11 @@ pub fn validate_shaders_in_browser(browser: &str) -> Result<()> {
     let profile = tempfile::tempdir()?;
     let mut process = Command::new(browser)
         .args(["--headless=new", "--no-first-run", "--enable-unsafe-webgpu"])
-        .arg("--use-webgpu-adapter=swiftshader")
+        // Linux offers WebGPU, also in software, only with Vulkan.
+        .args([
+            "--use-webgpu-adapter=swiftshader",
+            "--enable-features=Vulkan",
+        ])
         .arg(format!("--user-data-dir={}", profile.path().display()))
         .arg(format!("http://{}/", listener.local_addr()?))
         .stdout(Stdio::null())
