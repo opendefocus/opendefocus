@@ -4,7 +4,7 @@ use super::{
     SourceFrame,
     inputs::{aperture_levels, aperture_resolution, build_aperture, validated_max_radius},
     plan::FrameGeometry,
-    region::origin,
+    region::{origin, window},
     render_planned, scatter,
 };
 use crate::datamodel::{
@@ -51,7 +51,8 @@ pub(super) fn applies(settings: &Settings, frame: &FrameGeometry, coc: &Array2<f
     let (width, height) = if resolution.x > 0 && resolution.y > 0 {
         (resolution.x as usize, resolution.y as usize)
     } else {
-        (frame.width, frame.height)
+        let IVector4 { x, y, z, w } = frame.image;
+        ((z - x) as usize, (w - y) as usize)
     };
     settings.render.get_quality() == Quality::Unified
         && width >= MIN_SIDE as usize
@@ -450,12 +451,9 @@ pub(super) async fn render_half(
         max_block_pixels,
     )
     .await?;
-    let [full_x, full_y] = origin(&frame.full);
-    let (rows, columns) = (
-        (frame.requested.y - full_y) as usize..(frame.requested.w - full_y) as usize,
-        (frame.requested.x - full_x) as usize..(frame.requested.z - full_x) as usize,
-    );
-    let mut target = image.slice_mut(s![rows.clone(), columns.clone(), ..frame.channels]);
+    let (rows, columns) = window(&frame.requested, origin(&frame.full));
+    let (image_rows, image_columns) = window(&frame.requested, origin(&frame.image));
+    let mut target = image.slice_mut(s![image_rows, image_columns, ..frame.channels]);
     let transmittance = composite_into(
         &Inputs {
             source,

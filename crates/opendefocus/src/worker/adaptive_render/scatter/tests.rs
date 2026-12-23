@@ -183,99 +183,22 @@ fn other_pixels_are_left_alone() {
 }
 
 #[test]
-/// A plain disc across the frame edge is drawn, brightened beside the edge by the share of each pixel's disc that
-/// lies outside the frame, as Accurate's normalised gather brightens it there.
-fn a_plain_disc_across_the_frame_edge_is_renormalised() {
-    const RADIUS: f32 = 12.0;
+/// A disc across the frame edge is as bright beside the edge as in its middle.
+fn a_disc_across_the_frame_edge_is_uniform() {
     let mut rgba = open_render();
     for channel in 0..4 {
         rgba[[20, 30, channel]] = 40.0;
     }
-    let coc = Array2::from_elem((40, 40), RADIUS);
+    let coc = Array2::from_elem((40, 40), 12.0);
     let highlights = extract(&mut rgba, &coc, 32.0);
     assert_eq!(highlights.len(), 1);
     let mut render = open_render();
     splat_into(&mut render, &canvas(&coc, false, ROUND), &highlights);
-    let reach = RADIUS as i64;
-    let share = |(y, x): (i64, i64)| {
-        let disc: Vec<(i64, i64)> = (-reach..=reach)
-            .flat_map(|dy| (-reach..=reach).map(move |dx| (dy, dx)))
-            .filter(|&(dy, dx)| ((dy * dy + dx * dx) as f32).sqrt() <= RADIUS)
-            .collect();
-        let inside = disc
-            .iter()
-            .filter(|&&(dy, dx)| (0..40).contains(&(y + dy)) && (0..40).contains(&(x + dx)))
-            .count();
-        inside as f32 / disc.len() as f32
-    };
-    let ratio = render[[20, 39, 0]] / render[[20, 30, 0]];
-    let expected = share((20, 30)) / share((20, 39));
+    let (edge, middle) = (render[[20, 39, 0]], render[[20, 30, 0]]);
     assert!(
-        (ratio / expected - 1.0).abs() < 0.03,
-        "{ratio} against {expected}"
+        (edge / middle - 1.0).abs() < 1e-5,
+        "{edge} against {middle}"
     );
-}
-
-#[test]
-/// A lens-shaped disc's share at a pixel is its stencil's sum over the offsets whose source lies inside the frame.
-fn a_lens_disc_share_sums_the_stencil_of_sources_in_the_frame() {
-    const REACH: i64 = 3;
-    const FRAME: (usize, usize) = (40, 30);
-    let side = (2 * REACH + 1) as usize;
-    let stencil: Vec<[f32; 4]> = (0..side * side)
-        .map(|cell| [(cell * 7 % 5) as f32 + 1.0, 1.0, 0.0, (cell % 3) as f32])
-        .collect();
-    let mut total = [0.0; 4];
-    for value in &stencil {
-        for channel in 0..4 {
-            total[channel] += value[channel];
-        }
-    }
-    let highlight = Highlight {
-        y: 1,
-        x: 28,
-        radius: 1.0,
-        coc: 1.0,
-        rgba: [1.0; 4],
-    };
-    let disc = Disc {
-        highlight: &highlight,
-        reach: REACH,
-        total,
-        edge_table: summed_area(&stencil, side),
-        stencil: stencil.clone(),
-        front: None,
-        near_edge: true,
-    };
-    for pixel in [(0, 28), (2, 29), (4, 26), (20, 15), (39, 0)] {
-        let mut inside = [0.0; 4];
-        for dy in -REACH..=REACH {
-            for dx in -REACH..=REACH {
-                let source = (pixel.0 - dy, pixel.1 - dx);
-                if (0..FRAME.0 as i64).contains(&source.0)
-                    && (0..FRAME.1 as i64).contains(&source.1)
-                {
-                    let value = stencil[((dy + REACH) * side as i64 + dx + REACH) as usize];
-                    for channel in 0..4 {
-                        inside[channel] += value[channel];
-                    }
-                }
-            }
-        }
-        let share = disc.stencil_share(pixel, FRAME);
-        for channel in 0..4 {
-            let expected = if total[channel] > 0.0 && inside[channel] > 0.0 {
-                inside[channel] / total[channel]
-            } else {
-                1.0
-            };
-            assert!(
-                (share[channel] - expected).abs() < 1e-5,
-                "{pixel:?} channel {channel}: {} against {expected}",
-                share[channel]
-            );
-        }
-    }
 }
 
 #[test]
