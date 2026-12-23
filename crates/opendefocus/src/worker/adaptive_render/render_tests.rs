@@ -569,3 +569,27 @@ async fn two_d_render_ignores_a_supplied_depth_map() {
         .unwrap();
     assert_eq!(with, without);
 }
+
+#[tokio::test]
+#[ignore = "requires a hardware GPU"]
+/// A render of a whole image centres the lens effects on it, unless the settings name another centre.
+async fn hardware_lens_effects_are_centred_on_the_image_by_default() {
+    let mut settings = small_settings(DefocusMode::Twod, 6.0);
+    settings.non_uniform.catseye.enable = true;
+    settings.non_uniform.catseye.amount = 1.0;
+    let renderer = OpenDefocusRenderer::new(&mut settings).await.unwrap();
+    let mut renders = Vec::new();
+    for (x, y) in [(0.0, 0.0), (48.0, 32.0), (20.0, 10.0)] {
+        settings.render.center = crate::datamodel::Vector2 { x, y };
+        let mut image = Array3::from_shape_fn((64, 96, 4), |(y, x, channel)| {
+            f32::from(channel == 3 || (x % 24 == 12 && y % 16 == 8))
+        });
+        renderer
+            .render(settings.clone(), image.view_mut(), None, None)
+            .await
+            .unwrap();
+        renders.push(image);
+    }
+    assert_eq!(renders[0], renders[1]);
+    assert_ne!(renders[1], renders[2]);
+}

@@ -472,7 +472,8 @@ pub mod render {
         pub result_mode: i32,
         /// Resolution of the render (width, height)
         pub resolution: super::UVector2,
-        /// Center point of the render
+        /// Centre of the lens effects in pixels of the frame. At (0, 0) a render of a whole image uses its middle; a
+        /// stripe needs the middle of the whole frame here
         pub center: super::Vector2,
         /// Quality level for rendering
         pub quality: i32,
