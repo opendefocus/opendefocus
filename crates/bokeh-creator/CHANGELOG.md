@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0](https://github.com/opendefocus/opendefocus/compare/bokeh-creator-v0.2.1...bokeh-creator-v0.3.0) - 2026-12-23
+
+### Added
+
+- *(bokeh-creator)* [**breaking**] add onion rings to the generated bokeh ([#343](https://github.com/opendefocus/opendefocus/pull/343))
+
 ## [0.2.1](https://github.com/opendefocus/opendefocus/compare/bokeh-creator-v0.2.0...bokeh-creator-v0.2.1) - 2026-12-07
 
 ### Other

@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0](https://github.com/opendefocus/opendefocus/compare/v0.4.1...v0.5.0) - 2026-12-23
+
+### Added
+
+- *(opendefocus)* add shimmer inside the bokeh ([#339](https://github.com/opendefocus/opendefocus/pull/339))
+- *(opendefocus)* add highlight boost and remove the Gamma parameter ([#344](https://github.com/opendefocus/opendefocus/pull/344))
+- *(bokeh-creator)* [**breaking**] add onion rings to the generated bokeh ([#343](https://github.com/opendefocus/opendefocus/pull/343))
+
+### Fixed
+
+- *(opendefocus)* draw no dark lines where a hidden far surface leaves the focus ([#351](https://github.com/opendefocus/opendefocus/pull/351))
+- *(opendefocus)* turn astigmatism in front of the focus ([#349](https://github.com/opendefocus/opendefocus/pull/349))
+- *(opendefocus)* make depth tiles match the full frame and keep alpha between 0 and 1 ([#345](https://github.com/opendefocus/opendefocus/pull/345))
+- *(test)* store the scene CoC with the sign the renderer expects ([#346](https://github.com/opendefocus/opendefocus/pull/346))
+- *(opendefocus)* draw lights beside the frame edge as uniform discs ([#350](https://github.com/opendefocus/opendefocus/pull/350))
+- *(opendefocus)* report every GPU pass the system aborts and split long gathers ([#354](https://github.com/opendefocus/opendefocus/pull/354))
+- *(opendefocus)* keep the colour of pixels where a surface crosses the focus ([#348](https://github.com/opendefocus/opendefocus/pull/348))
+- *(opendefocus)* keep the coverage of slightly blurred transparent foreground in Accurate ([#347](https://github.com/opendefocus/opendefocus/pull/347))
+- *(opendefocus)* build without the wgpu feature ([#341](https://github.com/opendefocus/opendefocus/pull/341))
+
+### Other
+
+- *(opendefocus)* keep the GPU working buffers between frames ([#370](https://github.com/opendefocus/opendefocus/pull/370))
+- *(ofx)* share one renderer between all nodes in a comp ([#369](https://github.com/opendefocus/opendefocus/pull/369))
+- *(opendefocus)* reuse the upload and readback buffers between frames ([#367](https://github.com/opendefocus/opendefocus/pull/367))
+- *(opendefocus)* compile the inverted foreground into the gather ([#360](https://github.com/opendefocus/opendefocus/pull/360))
+- *(opendefocus)* keep the prepared layers of a block on the GPU ([#359](https://github.com/opendefocus/opendefocus/pull/359))
+- *(deps)* bump wgpu from 30.0.2 to 31.0.1 ([#327](https://github.com/opendefocus/opendefocus/pull/327))
+- *(opendefocus)* shorten the host work around the gather ([#356](https://github.com/opendefocus/opendefocus/pull/356))
+- *(opendefocus)* check an HDR source through a custom aperture ([#352](https://github.com/opendefocus/opendefocus/pull/352))
+- *(opendefocus)* describe the crate by what it does on crates.io ([#333](https://github.com/opendefocus/opendefocus/pull/333))
+
 ## [0.4.1](https://github.com/opendefocus/opendefocus/compare/v0.4.0...v0.4.1) - 2026-12-12
 
 ### Fixed
