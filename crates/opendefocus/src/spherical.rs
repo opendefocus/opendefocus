@@ -12,16 +12,23 @@ pub const SPHERICAL_FADE_FROM: f32 = 2.0;
 /// Radius in full-size pixels from which a disc has the full profile; in between `k` fades in smoothly.
 pub const SPHERICAL_FADE_TO: f32 = 8.0;
 
+/// Returns how much of its pattern a disc of `radius` pixels shows, 0 to 1, for pixels that are `full_size_scale` pixels
+/// of the full-size frame wide.
+#[must_use]
+pub fn fade(radius: f32, full_size_scale: f32) -> f32 {
+    let t = ((radius.abs() * full_size_scale - SPHERICAL_FADE_FROM)
+        / (SPHERICAL_FADE_TO - SPHERICAL_FADE_FROM))
+        .clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 /// Returns the profile coefficient of a disc of signed `radius` pixels (positive in front of the focus plane) at
 /// `amount` (-1 to 1), for pixels that are `full_size_scale` pixels of the full-size frame wide. Positive amounts
 /// give far discs a bright rim and near discs a bright core.
 #[must_use]
 pub fn coefficient(amount: f32, radius: f32, full_size_scale: f32) -> f32 {
-    let t = ((radius.abs() * full_size_scale - SPHERICAL_FADE_FROM)
-        / (SPHERICAL_FADE_TO - SPHERICAL_FADE_FROM))
-        .clamp(0.0, 1.0);
-    let fade = t * t * (3.0 - 2.0 * t);
-    SPHERICAL_K_MAX * amount * if radius > 0.0 { 1.0 } else { -1.0 } * fade
+    let side = if radius > 0.0 { 1.0 } else { -1.0 };
+    SPHERICAL_K_MAX * amount * side * fade(radius, full_size_scale)
 }
 
 /// Returns the share of the disc radius at which a pixel weighs the profile: its centre `u`, or, where the pixel

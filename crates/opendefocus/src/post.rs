@@ -9,6 +9,7 @@ pub(crate) const MAX_LEVELS: u32 = 10;
 const SUPPORT_TEXELS: u32 = 4;
 /// Smallest halo radius in pixels. A smaller radius is a single pyramid level.
 const MIN_RADIUS: f32 = 2.0;
+#[cfg(feature = "wgpu")]
 /// Width of the soft knee on either side of the bloom threshold, as a share of the threshold.
 pub(crate) const BLOOM_KNEE: f32 = 0.5;
 /// Rec. 709 luminance weights of linear RGB.
@@ -136,6 +137,7 @@ impl ScatterPass {
         }
     }
 
+    #[cfg(feature = "wgpu")]
     /// Weight of pyramid level `level` (1 is the finest) in the halo. Every level but the last weighs the same, which
     /// gives equal energy per octave like a real glare; the weights add up to 1.
     pub(crate) fn weight(&self, level: u32) -> f32 {

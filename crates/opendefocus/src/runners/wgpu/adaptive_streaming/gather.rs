@@ -133,6 +133,7 @@ impl WgpuRunner {
                 .as_ref()
                 .ok_or(Error::AdaptiveClassifierUnavailable)?,
             near_map: near_map.as_ref(),
+            shimmer: self.shimmer_pattern(gather.lens)?,
             aperture: &aperture,
             pipeline: &pipeline,
             dispatch: [
@@ -203,13 +204,9 @@ impl WgpuRunner {
     /// # Errors
     /// Returns an error when waiting for the GPU fails.
     fn clear_stream_accumulator(&self, accumulator: &wgpu::Buffer) -> Result<()> {
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Clear adaptive streamed accumulators"),
-            });
+        let mut encoder = self.recorder("Clear adaptive streamed accumulators");
         encoder.clear_buffer(accumulator, 0, None);
-        self.queue.submit([encoder.finish()]);
+        encoder.submit();
         self.wait_for_gpu()
     }
 
@@ -279,18 +276,14 @@ impl WgpuRunner {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Adaptive streamed Accurate compact readback"),
-            });
+        let mut encoder = self.recorder("Adaptive streamed Accurate compact readback");
         self.encode_stream_compaction(&mut encoder, accumulator, &compact, output_pixels)?;
         encoder.copy_buffer_to_buffer(&compact, 0, &staging, 0, compact_bytes);
         let (sender, receiver) = futures_channel::oneshot::channel();
         encoder.map_buffer_on_submit(&staging, wgpu::MapMode::Read, .., |result| {
             crate::runners::wgpu::complete_readback(sender, result);
         });
-        self.queue.submit([encoder.finish()]);
+        encoder.submit();
         self.wait_for_gpu()?;
         receiver.await??;
         let view = staging.slice(..).get_mapped_range()?;
