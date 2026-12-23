@@ -25,6 +25,17 @@
 
 ---
 
+Drag the handle to compare a sharp 3D render (left) with the same frame through OpenDefocus (right): defocus, bokeh, colour fringes and glow.
+
+<div class="compare">
+  <img src="./assets/rain_before.jpg" alt="A sharp render of a wizard on a pier in the rain, with lightning">
+  <img src="./assets/rain_after.jpg" alt="The same frame with the town and lamps out of focus">
+  <input type="range" step="any" autocomplete="off" aria-label="Share of the sharp render" oninput="this.parentNode.style.setProperty('--split', this.value + '%')">
+  <span class="handle"></span>
+</div>
+
+---
+
 ## New to OpenDefocus?
 The best way to start is by reading the [<i class="fa-solid fa-rocket"></i> Quickstart](quickstart/index.md). This user targeted guide contains everything you need to know to get the most out of OpenDefocus.
 
