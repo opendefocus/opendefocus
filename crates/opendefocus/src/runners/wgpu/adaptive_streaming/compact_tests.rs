@@ -46,7 +46,7 @@ fn streamed_opacity_requires_every_source_core_to_be_opaque() {
 async fn hardware_stream_compaction_preserves_odd_tail_pixels() {
     let runner = WgpuRunner::new().await.expect("hardware GPU required");
     let pixels = 65usize;
-    let source: Vec<f32> = (0..pixels * 72).map(|index| index as f32 + 0.25).collect();
+    let source: Vec<f32> = (0..pixels * 74).map(|index| index as f32 + 0.25).collect();
     let accumulator = runner
         .device
         .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -67,11 +67,7 @@ async fn hardware_stream_compaction_preserves_odd_tail_pixels() {
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
-    let mut encoder = runner
-        .device
-        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("Synthetic compact test encoder"),
-        });
+    let mut encoder = runner.recorder("Synthetic compact test encoder");
     runner
         .encode_stream_compaction(&mut encoder, &accumulator, &compact, pixels as u64)
         .unwrap();
@@ -80,7 +76,7 @@ async fn hardware_stream_compaction_preserves_odd_tail_pixels() {
     encoder.map_buffer_on_submit(&staging, wgpu::MapMode::Read, .., |result| {
         crate::runners::wgpu::complete_readback(sender, result);
     });
-    runner.queue.submit([encoder.finish()]);
+    encoder.submit();
     runner.wait_for_gpu().unwrap();
     receiver.await.unwrap().unwrap();
     let view = staging.slice(..).get_mapped_range().unwrap();
@@ -89,7 +85,7 @@ async fn hardware_stream_compaction_preserves_odd_tail_pixels() {
         for channel in 0..4 {
             assert_eq!(
                 compacted[pixel * 4 + channel],
-                source[pixel * 72 + 68 + channel]
+                source[pixel * 74 + 68 + channel]
             );
         }
     }

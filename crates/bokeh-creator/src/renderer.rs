@@ -27,6 +27,10 @@ const RING_NORMALIZER: f32 = 0.1;
 const OUTER_BLUR_LIMIT: f32 = 0.4;
 /// Simple value that reduces the overall size of the kernel
 const RADIUS_NORMALIZER: f32 = 0.3;
+/// Onion rings per pixel up to which the rings keep their full strength: four pixels per ring.
+const RINGS_FADE_FROM: f32 = 0.25;
+/// Onion rings per pixel from which the image cannot hold them, so they are gone: two pixels per ring.
+const RINGS_FADE_TO: f32 = 0.5;
 
 /// Object to render bokeh kernels
 ///
@@ -193,10 +197,24 @@ impl Renderer {
         360.0 / blades as f32
     }
 
-    /// Calculate the value of both ring and inner color.
+    /// Factor that the onion rings put on the interior at `pixel_percentage` of `radius`, of which a pixel of the
+    /// image covers `pixel_size`. The square of the radius is the share of the area, so the rings get closer together
+    /// towards the rim and their mean over the shape is one. Rings the image cannot hold fade out.
+    fn get_onion_rings(&self, pixel_percentage: f32, radius: f32, pixel_size: f32) -> f32 {
+        let count = self.settings.rings.count as f32;
+        let rings_per_pixel = 2.0 * count * pixel_percentage * pixel_size / radius;
+        let visible =
+            ((RINGS_FADE_TO - rings_per_pixel) / (RINGS_FADE_TO - RINGS_FADE_FROM)).clamp(0.0, 1.0);
+        let phase = (count * pixel_percentage * pixel_percentage).fract();
+        1.0 + self.settings.rings.intensity.clamp(0.0, 1.0)
+            * visible
+            * (phase * core::f32::consts::TAU).cos()
+    }
+
+    /// Calculate the value of both ring and inner color at `position`, where a pixel of the image covers `pixel_size`.
     ///
     /// TODO: implement channel support
-    fn get_bokeh_value(&self, position: Vec2, _channel: usize) -> f32 {
+    fn get_bokeh_value(&self, position: Vec2, pixel_size: f32, _channel: usize) -> f32 {
         let radius_multiplier = self.get_blade_radius_multiplier(position);
         let calculated_radius = f32::max(
             self.radius_px - ((self.radius_px / (self.settings.blades as f32)) * radius_multiplier),
@@ -205,10 +223,13 @@ impl Renderer {
         let pixel_percentage = position.distance(self.center).abs() / calculated_radius;
         let ring = self.get_ring_value(pixel_percentage);
         let inner = f32::max(Self::get_inner_value(pixel_percentage) - ring, 0.0);
-        Self::screen(
-            ring * self.settings.ring_color,
-            inner * self.settings.inner_color,
-        )
+        let outer_color = ring * self.settings.ring_color;
+        let inner_color = inner * self.settings.inner_color;
+        if inner <= 0.0 || self.settings.rings.intensity <= 0.0 {
+            return Self::screen(outer_color, inner_color);
+        }
+        let rings = self.get_onion_rings(pixel_percentage, calculated_radius, pixel_size);
+        Self::screen(outer_color, inner_color * rings).max(0.0)
     }
 
     /// Render a single pixel and include noise if the `noise` feature is enabled.
@@ -219,7 +240,7 @@ impl Renderer {
             self.settings.aspect_ratio.max(1.0) * 2.0 - 1.0,
         );
         let coordinate = position.as_vec2() * offset_multiplier;
-        let bokeh = self.get_bokeh_value(coordinate, channel);
+        let bokeh = self.get_bokeh_value(coordinate, offset_multiplier.max_element(), channel);
         if self.settings.noise.intensity == 0.0 || self.settings.noise.size == 0.0 {
             return bokeh;
         }

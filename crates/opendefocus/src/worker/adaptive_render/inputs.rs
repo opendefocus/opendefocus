@@ -105,11 +105,23 @@ pub(super) fn build_aperture(
         return Ok(None);
     }
     let padding = settings.defocus.get_padding().max(MIN_APERTURE_PADDING);
-    let single_level = settings.defocus.defocus_mode() == DefocusMode::Twod;
-    let key = ApertureKey::new(filter.as_ref(), settings, padding, single_level);
+    let key = ApertureKey::new(
+        filter.as_ref(),
+        settings,
+        padding,
+        is_single_level(settings),
+    );
     runner
         .cached_aperture(key, || aperture_levels(filter, settings))
         .map(Some)
+}
+
+/// Whether the aperture has no mips, as in 2D mode. Onion rings need them there too: a small disc reads a few texels
+/// of the full-size image, which turns the rings into moire.
+fn is_single_level(settings: &Settings) -> bool {
+    let has_rings = settings.render.filter.mode() == FilterMode::BokehCreator
+        && settings.bokeh.rings.intensity > 0.0;
+    settings.defocus.defocus_mode() == DefocusMode::Twod && !has_rings
 }
 
 /// Builds the aperture of a filter mode other than the simple disc with its mip chain, uncached: a filter image is
@@ -123,7 +135,7 @@ pub(super) fn aperture_levels(
 ) -> Result<MipmapBuffer> {
     let padding = settings.defocus.get_padding().max(MIN_APERTURE_PADDING);
     let filter_image = prepare_filter_image(filter, settings, padding, APERTURE_CHANNELS)?;
-    let mips = if settings.defocus.defocus_mode() == DefocusMode::Twod {
+    let mips = if is_single_level(settings) {
         vec![filter_image]
     } else {
         create_mipmaps(&filter_image)?

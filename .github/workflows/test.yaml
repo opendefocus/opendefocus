@@ -78,6 +78,9 @@ jobs:
       - run: cargo xtask --precommit
       - run: cargo xtask --compile --gpu
       - run: cargo xtask --clippy
+      - run: cargo check -p opendefocus --no-default-features --locked
+        env:
+          RUSTFLAGS: -D warnings
 
   test-linux:
     needs: changes

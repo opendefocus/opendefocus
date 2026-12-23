@@ -11,8 +11,8 @@ use crate::{
 use super::adaptive::{PreparedLayers, build_gather_integral_nodes, gather_integral_topology};
 use super::wgpu::TileFeatures;
 
-/// Bytes of GPU storage the streamed gather accumulator needs per output pixel: 72 floats.
-pub(crate) const ADAPTIVE_OUTPUT_BYTES_PER_PIXEL: u64 = 72 * 4;
+/// Bytes of GPU storage the streamed gather accumulator needs per output pixel: 74 floats.
+pub(crate) const ADAPTIVE_OUTPUT_BYTES_PER_PIXEL: u64 = 74 * 4;
 
 /// One source partition. `context` is prepared with its halo; `core` is the
 /// non-overlapping rectangle contributed to the global source hierarchy.

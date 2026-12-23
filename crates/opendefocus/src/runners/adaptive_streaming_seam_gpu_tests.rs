@@ -296,6 +296,27 @@ async fn hardware_streamed_far_occlusion_matches_full_gather_across_source_seams
     assert_streamed_matches_full_gather_at_seam(far_occluder_fixture, SEAM_PLAN).await;
 }
 
+/// Builds transparent foreground bars of `CoC` 1.6, which the local and the front layer share, on a transparent
+/// frame around the source seam at `seam_x`.
+fn shared_near_fixture(width: usize, height: usize, seam_x: i32) -> (Array3<f32>, Array2<f32>) {
+    let source = Array3::from_shape_fn((height, width, 4), |(_, x, channel)| {
+        let bar = (x as i32 - seam_x).rem_euclid(5) < 2;
+        if bar {
+            [0.6, 0.3, 0.1, 0.7][channel]
+        } else {
+            0.0
+        }
+    });
+    (source, Array2::from_elem((height, width), 1.6))
+}
+
+#[tokio::test]
+#[ignore = "requires an available hardware GPU"]
+/// Hardware check that streaming shares transparent near pixels between the layers as the full gather does.
+async fn hardware_streamed_shared_near_pixels_match_full_gather_across_source_seams() {
+    assert_streamed_matches_full_gather_at_seam(shared_near_fixture, SEAM_PLAN).await;
+}
+
 /// Builds blurred foreground bars in front of a bright, strongly blurred far pattern around the source seam at
 /// `seam_x`.
 fn eclipse_fixture(width: usize, height: usize, seam_x: i32) -> (Array3<f32>, Array2<f32>) {

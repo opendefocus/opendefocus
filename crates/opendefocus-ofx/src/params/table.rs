@@ -6,6 +6,8 @@ use super::{
     ParamKind, Quality, WorldUnit, boolean, camera_mut, choice, float, int,
 };
 
+mod onion_rings;
+
 /// Parameters exposed by the plugin, in display order.
 ///
 /// Defaults must equal the matching fields of `Settings::default()`.
@@ -443,6 +445,8 @@ pub const PARAMS: &[ParamDef] = &[
         group: "bokeh",
         apply: |s, v| s.bokeh.noise.seed = int(v) as u32,
     },
+    onion_rings::COUNT,
+    onion_rings::INTENSITY,
     ParamDef {
         name: "catseyeEnable",
         label: "Enable",

@@ -1,6 +1,6 @@
 //! Dispatches the adaptive tile classifier and reads back per-tile features.
 use super::validate_adaptive_inputs;
-use super::{ClassifierParams, TileFeatures, WgpuRunner};
+use super::{ClassifierParams, PassRecorder, TileFeatures, WgpuRunner};
 use crate::error::{Error, Result};
 use ndarray::Array3;
 use wgpu::util::DeviceExt;
@@ -35,11 +35,7 @@ impl WgpuRunner {
                 contents: bytemuck::cast_slice(coc.as_slice().ok_or(Error::NonContiguousArray)?),
                 usage: wgpu::BufferUsages::STORAGE,
             });
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Adaptive classifier encoder"),
-            });
+        let mut encoder = self.recorder("Adaptive classifier encoder");
         let pending = self.encode_classification(
             &mut encoder,
             [&input_color, &input_coc],
@@ -47,7 +43,7 @@ impl WgpuRunner {
             origin,
             max_radius_px,
         )?;
-        self.queue.submit([encoder.finish()]);
+        encoder.submit();
         self.wait_for_gpu()?;
         pending.read().await
     }
@@ -60,7 +56,7 @@ impl WgpuRunner {
     /// Returns `AdaptiveClassifierUnavailable` when the classifier pipelines were not created.
     pub(crate) fn encode_classification(
         &self,
-        encoder: &mut wgpu::CommandEncoder,
+        encoder: &mut PassRecorder<'_>,
         [input_color, input_coc]: [&wgpu::Buffer; 2],
         (width, height): (usize, usize),
         origin: [i32; 2],
@@ -158,24 +154,17 @@ impl WgpuRunner {
                 },
             ],
         });
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("Adaptive classifier pass"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(classifier);
-            pass.set_bind_group(0, &bind_group, &[]);
-            pass.dispatch_workgroups(tiles_x, tiles_y, 1);
-        }
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("Adaptive blur reach propagation"),
-                timestamp_writes: None,
-            });
+        encoder.dispatch(
+            "Adaptive classifier pass",
+            classifier,
+            &bind_group,
+            [tiles_x, tiles_y],
+        );
+        encoder.pass("Adaptive blur reach propagation", |pass| {
             pass.set_pipeline(propagation);
             pass.set_bind_group(1, &propagation_bind_group, &[]);
             pass.dispatch_workgroups(tiles_x, tiles_y, 1);
-        }
+        });
         encoder.copy_buffer_to_buffer(&output, 0, &staging, 0, output_size);
         let (sender, receiver) = futures_channel::oneshot::channel();
         encoder.map_buffer_on_submit(&staging, wgpu::MapMode::Read, .., |result| {
