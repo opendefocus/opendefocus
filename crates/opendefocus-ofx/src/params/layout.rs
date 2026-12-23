@@ -61,6 +61,12 @@ pub const GROUPS: &[GroupDef] = &[
         parent: None,
     },
     GroupDef {
+        name: "highlightBoost",
+        label: "Highlight Boost",
+        page: "pageDefocus",
+        parent: None,
+    },
+    GroupDef {
         name: "camera",
         label: "Camera",
         page: "pageCamera",
@@ -93,6 +99,12 @@ pub const GROUPS: &[GroupDef] = &[
     GroupDef {
         name: "sphericalAberration",
         label: "Spherical Aberration",
+        page: "pageNonUniform",
+        parent: Some("nonUniform"),
+    },
+    GroupDef {
+        name: "shimmer",
+        label: "Shimmer",
         page: "pageNonUniform",
         parent: Some("nonUniform"),
     },

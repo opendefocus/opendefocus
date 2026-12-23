@@ -20,7 +20,7 @@ mod tests;
 #[cfg(test)]
 pub(crate) use integral::build_gather_integral_nodes_with_deviations;
 pub(crate) use integral::{EMPTY_TOPOLOGY, build_gather_integral_nodes, gather_integral_topology};
-pub(crate) use near_map::{NEAR_MAP_LEVELS, NearMap, NearMapPart};
+pub(crate) use near_map::{NearMap, NearMapPart, to_half};
 pub use previews::classifier_overlay;
 pub use search_radii::{adaptive_far_search_radii, adaptive_near_search_radii};
 pub(crate) use search_radii::{adaptive_layer_search_radii, adaptive_near_far_search_radii};

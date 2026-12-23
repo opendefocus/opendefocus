@@ -25,4 +25,4 @@ When Blade is selected, the number of blades is set by the **Blades** parameter 
 
 ---
 
-Under Disc and Blade, the other Bokeh parameters (Radius, Ring Color, Inner Color, Ring Size, Outer Blur, Inner Blur, Angle, Aspect Ratio and the Noise parameters) shape the result.
+Under Disc and Blade, the other Bokeh parameters (Radius, Ring Color, Inner Color, Ring Size, Outer Blur, Inner Blur, Angle, Aspect Ratio, the Noise parameters and the [onion rings](../detailed/bokeh.md#onion-rings)) shape the result.

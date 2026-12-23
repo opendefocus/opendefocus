@@ -53,6 +53,13 @@ It is also possible to change the colour combination with the **Colors** paramet
 
 ---
 
+## Shimmer
+[<i class="fa-solid fa-star"></i> Shimmer](../detailed/non_uniform/shimmer.md) draws the soft, tinted bands of uneven glass inside the bokeh, different in every disc. The page explains what causes it and shows every setting.
+
+Its parameters are **Amount** (0 to 1, default 0.6), **Color** (tint of the bands, 0 to 1, default 0.6), **Softness** (from thin lines at 0 to broad bands at 1, default 0.9), **Scale** (size of the pattern), **Angle** (direction of the bands) and **Seed**.
+
+---
+
 ## Inverse non uniform in foreground
 The **Inverse Foreground** parameter is on by default. This is optically accurate. This is a technical story so the explanation can be found on the [<i class="fa-solid fa-circle-half-stroke"></i> Inverse foreground](../detailed/non_uniform/inverse_foreground.md) page. In simple terms it means the light rays inverse in the foreground with respect to the background.
 

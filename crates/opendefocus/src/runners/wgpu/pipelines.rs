@@ -8,6 +8,10 @@ use wgpu::util::DeviceExt;
 mod specialization;
 /// Binding of the near map, or its placeholder, in the gather layouts.
 pub(in crate::runners::wgpu) const NEAR_MAP_BINDING: u32 = 19;
+/// Binding of the shimmer pattern.
+pub(in crate::runners::wgpu) const SHIMMER_BINDING: u32 = 20;
+/// Binding of the sampler that repeats the shimmer pattern.
+pub(in crate::runners::wgpu) const SHIMMER_SAMPLER_BINDING: u32 = 21;
 
 /// Layout of a filterable float texture binding with views of `view_dimension`.
 fn float_texture(view_dimension: wgpu::TextureViewDimension) -> wgpu::BindingType {
@@ -99,7 +103,7 @@ impl WgpuRunner {
     fn create_adaptive_convolution_layout(device: &wgpu::Device) -> wgpu::PipelineLayout {
         // Keep one resource contract for circular and spatial aperture kernels.
         let entries: Vec<_> = (0..17)
-            .chain([NEAR_MAP_BINDING])
+            .chain([NEAR_MAP_BINDING, SHIMMER_BINDING, SHIMMER_SAMPLER_BINDING])
             .map(|binding| wgpu::BindGroupLayoutEntry {
                 binding,
                 visibility: wgpu::ShaderStages::COMPUTE,
@@ -109,9 +113,11 @@ impl WgpuRunner {
                         has_dynamic_offset: false,
                         min_binding_size: None,
                     },
-                    1 => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    1 | SHIMMER_SAMPLER_BINDING => {
+                        wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)
+                    }
                     3..=7 | NEAR_MAP_BINDING => float_texture(wgpu::TextureViewDimension::D2),
-                    14 => float_texture(wgpu::TextureViewDimension::D2Array),
+                    14 | SHIMMER_BINDING => float_texture(wgpu::TextureViewDimension::D2Array),
                     _ => wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Storage {
                             read_only: binding != 2,
@@ -184,7 +190,7 @@ impl WgpuRunner {
             )),
         });
         let entries: Vec<_> = (0..18)
-            .chain([NEAR_MAP_BINDING])
+            .chain([NEAR_MAP_BINDING, SHIMMER_BINDING, SHIMMER_SAMPLER_BINDING])
             .map(|binding| wgpu::BindGroupLayoutEntry {
                 binding,
                 visibility: wgpu::ShaderStages::COMPUTE,
@@ -194,9 +200,11 @@ impl WgpuRunner {
                         has_dynamic_offset: false,
                         min_binding_size: None,
                     },
-                    1 => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    1 | SHIMMER_SAMPLER_BINDING => {
+                        wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)
+                    }
                     3..=7 | NEAR_MAP_BINDING => float_texture(wgpu::TextureViewDimension::D2),
-                    14 => float_texture(wgpu::TextureViewDimension::D2Array),
+                    14 | SHIMMER_BINDING => float_texture(wgpu::TextureViewDimension::D2Array),
                     _ => wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Storage {
                             read_only: binding != 2,
@@ -280,6 +288,25 @@ impl WgpuRunner {
             layout: None,
             module: &shader,
             entry_point: Some("build_tree_level"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        })
+    }
+
+    /// Creates the pipeline that counts a finished pass (entry point `mark_pass`).
+    pub(super) fn create_pass_mark(device: &wgpu::Device) -> wgpu::ComputePipeline {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Finished pass mark"),
+            source: wgpu::ShaderSource::Wgsl(crate::kernel::wgsl(
+                crate::kernel::ADAPTIVE_PASS_MARK_WGSL,
+                "adaptive_pass_mark.wgsl",
+            )),
+        });
+        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("Finished pass mark"),
+            layout: None,
+            module: &shader,
+            entry_point: Some("mark_pass"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             cache: None,
         })

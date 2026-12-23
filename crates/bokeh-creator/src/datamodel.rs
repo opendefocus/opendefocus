@@ -1,4 +1,4 @@
-//! Settings types for the bokeh kernel: noise, the full settings bundle, and the
+//! Settings types for the bokeh kernel: noise, onion rings, the full settings bundle, and the
 //! filter type enum with its integer and schema-name conversions.
 
 /// Noise specific settings.
@@ -26,6 +26,26 @@ impl Default for Noise {
             intensity: 0.25,
             octaves: 7,
             seed: 0,
+        }
+    }
+}
+
+/// Onion rings: fine concentric rings in the interior, as the tooling marks of a moulded aspherical element leave them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "documented", derive(documented::DocumentedFields))]
+pub struct Rings {
+    /// Number of rings from the centre to the rim
+    pub count: u32,
+    /// Strength of the rings, from 0 (none) to 1 (the dark rings are black)
+    pub intensity: f32,
+}
+
+impl Default for Rings {
+    fn default() -> Self {
+        Self {
+            count: 10,
+            intensity: 0.0,
         }
     }
 }
@@ -59,6 +79,9 @@ pub struct Settings {
     pub curvature: f32,
     /// Noise settings for the bokeh
     pub noise: Noise,
+    /// Onion rings in the interior of the bokeh
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub rings: Rings,
     /// Aspect ratio for the bokeh
     pub aspect_ratio: f32,
 }
@@ -77,6 +100,7 @@ impl Default for Settings {
             angle: 0.0,
             curvature: 0.5,
             noise: Noise::default(),
+            rings: Rings::default(),
             aspect_ratio: 1.0,
         }
     }

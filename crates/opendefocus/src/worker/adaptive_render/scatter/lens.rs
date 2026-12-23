@@ -1,16 +1,23 @@
-//! Bokeh shape of scattered highlights with an aperture image or lens effects (catseye, barndoors, astigmatism and
-//! axial aberration), ported from the gather's `non_uniform_parts`, `axial_radii` and `aperture_sample` so that a
+//! Bokeh shape of scattered highlights with an aperture image or lens effects (catseye, barndoors, astigmatism, axial
+//! and spherical aberration, and shimmer), ported from the gather's `non_uniform_parts`, `axial_radii` and `aperture_sample` so that a
 //! scattered disc has the shape the gather gives the pixels around it.
 use super::aperture::Aperture;
 use crate::convolve_settings::{ConvolveSettings, GlobalFlags, NonUniformFlags};
-use crate::spherical;
+use crate::{shimmer, spherical};
+use std::sync::Arc;
 
 /// Value of the barndoor edge function at which the cut lies (`BARNDOOR_EDGE`).
 const BARNDOOR_EDGE: f32 = 1.0e-5;
-/// Share of the CoC by which the astigmatic offset moves a sample per unit of amount (`0.4` times the kernel's `2`).
+/// Share of a source's distance by which the astigmatic offset moves it per unit of amount (`ASTIGMATIC_WARP`).
 const ASTIGMATISM_SCALE: f32 = 0.8;
 /// Smallest share of the radius that astigmatism leaves the disc along its squeezed axis, which bounds the reach.
 const MIN_ASTIGMATIC_SQUEEZE: f32 = 0.25;
+
+/// Returns how many times its radius a disc can reach under astigmatism of `amount` at the screen position `strength`,
+/// zero at the lens centre and one at the frame edge.
+pub(in super::super) fn astigmatic_stretch(amount: f32, strength: f32) -> f32 {
+    1.0 / (1.0 - ASTIGMATISM_SCALE * amount.abs() * strength).max(MIN_ASTIGMATIC_SQUEEZE)
+}
 /// CoC in pixels from which catseye and barndoors reach their full amount (`0.2` in the gather).
 const EFFECT_FULL_COC: f32 = 5.0;
 
@@ -18,6 +25,8 @@ const EFFECT_FULL_COC: f32 = 5.0;
 pub(in crate::worker::adaptive_render) struct Lens {
     /// The gather's uniform for the full-size frame.
     settings: ConvolveSettings,
+    /// Shimmer pattern, `None` without shimmer.
+    shimmer: Option<Arc<shimmer::Pattern>>,
     /// Aperture image, `None` for a disc.
     aperture: Option<Aperture>,
 }
@@ -35,10 +44,19 @@ impl Lens {
         aperture: Option<Aperture>,
     ) -> Option<Self> {
         let flags = GlobalFlags::from_bits_truncate(settings.flags);
-        (aperture.is_some()
-            || flags
-                .intersects(GlobalFlags::USE_NON_UNIFORM | GlobalFlags::AXIAL_ABERRATION_ENABLE))
-        .then_some(Self { settings, aperture })
+        let effects = GlobalFlags::USE_NON_UNIFORM | GlobalFlags::AXIAL_ABERRATION_ENABLE;
+        if aperture.is_none() && !flags.intersects(effects) {
+            return None;
+        }
+        let mut lens = Self {
+            settings,
+            shimmer: None,
+            aperture,
+        };
+        if lens.effects().contains(NonUniformFlags::SHIMMER_ENABLED) {
+            lens.shimmer = Some(shimmer::Pattern::shared(settings.shimmer_softness));
+        }
+        Some(lens)
     }
 
     /// Returns the spherical aberration profile of a disc of signed `radius` at the share `u` of its radius, one
@@ -174,8 +192,7 @@ impl Lens {
             .abs()
             .max(screen[1].abs())
             .powf(1.0 / lens.astigmatism_gamma);
-        1.0 / (1.0 - ASTIGMATISM_SCALE * lens.astigmatism_amount.abs() * strength)
-            .max(MIN_ASTIGMATIC_SQUEEZE)
+        astigmatic_stretch(lens.astigmatism_amount, strength)
     }
 
     /// Returns whether the barndoors leave open the sample at `corrected` (aspect-corrected distance) from the
@@ -261,14 +278,16 @@ impl Lens {
         }
     }
 
-    /// Returns the astigmatic offset (x, y) of a sample of `kernel` of the source at pixel position `source` and screen
-    /// position `screen`, rotated by the source's direction to the lens centre (the shader's `astigmatic_rotation`).
+    /// Returns the astigmatic offset (x, y) of a sample at `corrected` (aspect-corrected distance) of the source at pixel
+    /// position `source` and screen position `screen`, rotated by the source's direction to the lens centre (the
+    /// shader's `astigmatic_offset`). A source in `front` of the focus takes the other direction than one behind it
+    /// when the foreground is inverted.
     fn astigmatism(
         &self,
         source: [f32; 2],
         screen: [f32; 2],
-        kernel: [f32; 2],
-        coc: f32,
+        corrected: [f32; 2],
+        front: bool,
     ) -> [f32; 2] {
         let lens = &self.settings;
         let delta = [lens.center.x - source[0], lens.center.y - source[1]];
@@ -287,18 +306,23 @@ impl Lens {
                 [-dy, -dx]
             };
         }
-        // A negative amount warps as the positive one conjugated by a quarter turn, as the shader's
+        // The turned direction warps as the other one conjugated by a quarter turn, as the shader's
         // `astigmatism_turned`: the rotation becomes `zwxy` and the screen powers swap axes.
-        let (rotation, axes) = if lens.astigmatism_amount < 0.0 {
-            ([rotation[2], rotation[3], rotation[0], rotation[1]], screen)
-        } else {
+        let inverted = front
+            && GlobalFlags::from_bits_truncate(lens.flags)
+                .contains(GlobalFlags::INVERSE_FOREGROUND_BOKEH_SHAPE);
+        let (rotation, axes) = if (lens.astigmatism_amount < 0.0) == inverted {
             (rotation, [screen[1], screen[0]])
+        } else {
+            ([rotation[2], rotation[3], rotation[0], rotation[1]], screen)
         };
-        let scale = coc * 0.4 * lens.astigmatism_amount.abs();
+        let scale = ASTIGMATISM_SCALE * lens.astigmatism_amount.abs();
         let gamma = 1.0 / lens.astigmatism_gamma;
         [
-            (kernel[0] * rotation[1] + kernel[1] * rotation[0]) * scale * axes[0].abs().powf(gamma),
-            (-kernel[0] * rotation[2] + kernel[1] * rotation[3])
+            (corrected[0] * rotation[1] + corrected[1] * rotation[0])
+                * scale
+                * axes[0].abs().powf(gamma),
+            (-corrected[0] * rotation[2] + corrected[1] * rotation[3])
                 * scale
                 * axes[1].abs().powf(gamma),
         ]
@@ -316,19 +340,10 @@ impl Lens {
         let kernel = corrected.map(|value| value / coc * 2.0);
         let effects = self.effects();
         let mut opacity = 1.0;
-        let mut offset = [0.0; 2];
         if effects.contains(NonUniformFlags::BARNDOORS_ENABLED)
             && !self.barndoors_open(screen, kernel, coc)
         {
             return [0.0; 4];
-        }
-        if effects.contains(NonUniformFlags::ASTIGMATISM_ENABLED) {
-            offset = self.astigmatism(
-                [real[0] + corrected[0], real[1] + corrected[1]],
-                screen,
-                kernel,
-                coc,
-            );
         }
         if effects.contains(NonUniformFlags::CATSEYE_ENABLED) {
             opacity *= self.catseye(screen, kernel, coc);
@@ -336,17 +351,28 @@ impl Lens {
         if opacity <= 0.0 {
             return [0.0; 4];
         }
-        let transformed = [distance[0] + offset[0], distance[1] + offset[1]];
+        let glass = self.shimmer.as_ref().map_or([1.0; 4], |pattern| {
+            pattern.weight(&self.settings, real, distance, coc)
+        });
+        let astigmatic = effects.contains(NonUniformFlags::ASTIGMATISM_ENABLED);
+        let source_position = [real[0] + corrected[0], real[1] + corrected[1]];
         let radii = self.settings.axial_radii(coc);
         let mut result = [0.0; 4];
         let mut previous: Option<(f32, [f32; 4])> = None;
         for (channel, radius) in radii.into_iter().enumerate() {
             let kernel = match previous {
                 Some((last, kernel)) if last.to_bits() == radius.to_bits() => kernel,
-                _ => self.kernel(radius, transformed),
+                _ => {
+                    let offset = if astigmatic {
+                        self.astigmatism(source_position, screen, corrected, radius > 0.0)
+                    } else {
+                        [0.0; 2]
+                    };
+                    self.kernel(radius, [distance[0] + offset[0], distance[1] + offset[1]])
+                }
             };
             previous = Some((radius, kernel));
-            result[channel] = kernel[channel] * opacity;
+            result[channel] = kernel[channel] * opacity * glass[channel];
         }
         result
     }
@@ -463,6 +489,59 @@ mod tests {
             at(-COC, 0.0) > 1.3 * at(-COC, 10.5),
             "core in front of the focus plane"
         );
+    }
+
+    #[test]
+    /// With the inverted foreground a disc in front of the focus is stretched along the other axis than one behind it,
+    /// and axial aberration turns a channel that it moves to the other side. Without it both sides stretch alike.
+    fn astigmatism_turns_in_front_of_the_focus() {
+        let source = [150.0, 330.0];
+        let tilted = |inverse: bool, amount: f32| {
+            lens(move |settings| {
+                settings.non_uniform.astigmatism.enable = true;
+                settings.non_uniform.astigmatism.amount = amount;
+                settings.non_uniform.inverse_foreground = inverse;
+            })
+        };
+        for amount in [1.0, -1.0] {
+            let [behind, front] = [COC, -COC].map(|coc| slant(&tilted(true, amount), source, coc));
+            let [behind_off, front_off] =
+                [COC, -COC].map(|coc| slant(&tilted(false, amount), source, coc));
+            assert!(behind[3] * front[3] < 0.0, "{amount}: {behind:?} {front:?}");
+            assert!(
+                behind_off[3] * front_off[3] > 0.0,
+                "{amount}: inverse foreground off"
+            );
+            assert!(
+                (behind[3] - behind_off[3]).abs() < 1e-3,
+                "{amount}: background"
+            );
+        }
+        let split = lens(|settings| {
+            settings.non_uniform.astigmatism.enable = true;
+            settings.non_uniform.axial_aberration.enable = true;
+            settings.non_uniform.axial_aberration.amount = 8.0;
+        });
+        let [red, _, _, alpha] = slant(&split, source, COC);
+        assert!(red * alpha < 0.0, "red beyond the focus: {red} {alpha}");
+    }
+
+    /// Returns the covariance of row and column offsets per channel of the disc of signed `coc` of a source at `source`
+    /// (row, column), over its weight: its sign tells along which diagonal the disc is stretched.
+    fn slant(lens: &Lens, source: [f32; 2], coc: f32) -> [f32; 4] {
+        let reach = (coc.abs() * lens.reach_scale(source)).ceil() as i32 + 2;
+        let (mut moment, mut total) = ([0.0; 4], [0.0_f32; 4]);
+        for dy in -reach..=reach {
+            for dx in -reach..=reach {
+                let (dy, dx) = (dy as f32, dx as f32);
+                let weights = lens.weights([source[0] + dy, source[1] + dx], source, coc);
+                for channel in 0..4 {
+                    moment[channel] += weights[channel] * dy * dx;
+                    total[channel] += weights[channel];
+                }
+            }
+        }
+        std::array::from_fn(|channel| moment[channel] / total[channel])
     }
 
     /// Returns the alpha widths (along the row, along the column) of the disc of a source at `source` (row, column).

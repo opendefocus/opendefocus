@@ -37,8 +37,9 @@ fn luma_at(x: i32, y: i32) -> f32 {
 @compute @workgroup_size(1, 1, 1)
 fn classify(@builtin(workgroup_id) tile: vec3<u32>) {
     if (tile.x >= params.tiles_x || tile.y >= params.tiles_y) { return; }
-    let base_x = (params.origin_x / TILE_SIZE) * TILE_SIZE + i32(tile.x) * TILE_SIZE;
-    let base_y = (params.origin_y / TILE_SIZE) * TILE_SIZE + i32(tile.y) * TILE_SIZE;
+    // The mask rounds down for negative origins too, where a division rounds towards zero.
+    let base_x = (params.origin_x & ~(TILE_SIZE - 1)) + i32(tile.x) * TILE_SIZE;
+    let base_y = (params.origin_y & ~(TILE_SIZE - 1)) + i32(tile.y) * TILE_SIZE;
     var min_coc = 3.402823e+38;
     var max_coc = -3.402823e+38;
     var min_alpha = 3.402823e+38;

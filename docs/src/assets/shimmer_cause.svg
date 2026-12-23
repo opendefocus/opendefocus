@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 420" font-family="Helvetica, Arial, sans-serif" font-size="17" role="img" aria-label="Light from two lamps crosses different parts of an uneven piece of glass, so their bokeh discs show different bands">
+<rect width="920" height="420" rx="8" fill="#ffffff"/>
+<path d="M60 110 L560 130 L720 265 L800 332 V243 L720 265 L560 310 Z" fill="#d9822b" fill-opacity=".16"/>
+<path d="M60 330 L560 130 L720 175 L800 197 V107 L720 175 L560 310 Z" fill="#2f7fc1" fill-opacity=".16"/>
+<path d="M60 110 L560 130 L800 332 M60 110 L560 310 L800 243" fill="none" stroke="#d9822b" stroke-width="2"/>
+<path d="M60 330 L560 130 L800 197 M60 330 L560 310 L800 107" fill="none" stroke="#2f7fc1" stroke-width="2"/>
+<path d="M352 90 q-5 12 0 24 q6 12 0 24 q-5 12 0 24 q6 12 0 24 q-5 12 0 24 q6 12 0 24 q-5 12 0 24 q6 12 0 24 q-5 12 0 24 q6 12 0 24 q-5 12 0 24 L372 354 q-7 -12 0 -24 q5 -12 0 -24 q-7 -12 0 -24 q5 -12 0 -24 q-7 -12 0 -24 q5 -12 0 -24 q-7 -12 0 -24 q5 -12 0 -24 q-7 -12 0 -24 q5 -12 0 -24 q-7 -12 0 -24 Z" fill="#9fb8c8" fill-opacity=".55" stroke="#5d7a8c" stroke-width="2"/>
+<path d="M340 122 V230" stroke="#d9822b" stroke-width="7" stroke-linecap="round"/>
+<path d="M384 210 V318" stroke="#2f7fc1" stroke-width="7" stroke-linecap="round"/>
+<ellipse cx="560" cy="220" rx="20" ry="112" fill="#c9dbe6" fill-opacity=".7" stroke="#5d7a8c" stroke-width="2"/>
+<path d="M800 80 V360" stroke="#333333" stroke-width="4"/>
+<circle cx="60" cy="110" r="10" fill="#d9822b"/><circle cx="60" cy="330" r="10" fill="#2f7fc1"/>
+<clipPath id="a"><circle cx="850" cy="287" r="45"/></clipPath><circle cx="850" cy="287" r="45" fill="#d9822b" fill-opacity=".3"/><g clip-path="url(#a)" fill="none"><path d="M805 263 q16 5 32 0 q16 -5 32 0 q16 5 32 0" transform="rotate(-20 850 287)" stroke="#ffffff" stroke-width="5" opacity=".85"/><path d="M805 268 q16 5 32 0 q16 -5 32 0 q16 5 32 0" transform="rotate(-20 850 287)" stroke="#d9822b" stroke-width="3" opacity=".85"/><path d="M805 299 q16 6 32 0 q16 -6 32 0 q16 6 32 0" transform="rotate(-20 850 287)" stroke="#ffffff" stroke-width="4" opacity=".85"/></g><circle cx="850" cy="287" r="45" fill="none" stroke="#d9822b" stroke-width="2"/>
+<clipPath id="b"><circle cx="850" cy="152" r="45"/></clipPath><circle cx="850" cy="152" r="45" fill="#2f7fc1" fill-opacity=".3"/><g clip-path="url(#b)" fill="none"><path d="M805 154 q16 7 32 0 q16 -7 32 0 q16 7 32 0" transform="rotate(-20 850 152)" stroke="#ffffff" stroke-width="6" opacity=".85"/><path d="M805 160 q16 7 32 0 q16 -7 32 0 q16 7 32 0" transform="rotate(-20 850 152)" stroke="#2f7fc1" stroke-width="3" opacity=".85"/><path d="M805 178 q16 4 32 0 q16 -4 32 0 q16 4 32 0" transform="rotate(-20 850 152)" stroke="#ffffff" stroke-width="3" opacity=".85"/></g><circle cx="850" cy="152" r="45" fill="none" stroke="#2f7fc1" stroke-width="2"/>
+<g fill="#333333" text-anchor="middle"><text x="62" y="86">Lamp A</text><text x="62" y="366">Lamp B</text><text x="362" y="392">Uneven glass</text><text x="560" y="392">Lens</text><text x="800" y="392">Sensor</text><text x="850" y="66">Bokeh</text></g>
+</svg>
