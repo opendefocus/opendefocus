@@ -18,8 +18,6 @@ pub(super) struct CachedAperture {
     aperture: Arc<MipmapBuffer>,
     /// Aperture textures, indexed by whether they hold the group layers.
     pub(super) textures: [Option<wgpu::Texture>; 2],
-    /// Packed aperture bounds of the integral traversal.
-    pub(super) bounds: Option<wgpu::Buffer>,
 }
 
 impl WgpuRunner {
@@ -51,7 +49,6 @@ impl WgpuRunner {
                 key,
                 aperture: Arc::clone(&aperture),
                 textures: [None, None],
-                bounds: None,
             },
         );
         cached.truncate(CACHED_APERTURES);
@@ -110,17 +107,27 @@ mod tests {
         let uploads = Cell::new(0);
         let upload = || {
             uploads.set(uploads.get() + 1);
-            Ok(runner.storage_buffer("Test aperture bounds", &[0; 16]))
+            Ok(runner.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Test aperture"),
+                size: wgpu::Extent3d::default(),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            }))
         };
         for _ in 0..2 {
             runner
-                .resident_aperture(&cached, |entry| &mut entry.bounds, upload)
+                .resident_aperture(&cached, |entry| &mut entry.textures[0], upload)
                 .unwrap();
         }
         assert_eq!(uploads.get(), 1);
         for _ in 0..2 {
             runner
-                .resident_aperture(&other, |entry| &mut entry.bounds, upload)
+                .resident_aperture(&other, |entry| &mut entry.textures[0], upload)
                 .unwrap();
         }
         assert_eq!(uploads.get(), 3);

@@ -1,13 +1,21 @@
 //! Mean and deviation of the aperture weights in square groups of pixels, which the exact gather uses to aggregate
 //! integral tree nodes through an image aperture.
-use super::adaptive_aperture_integral::ApertureMip;
-use glam::Vec4;
+use glam::{UVec2, Vec4};
 
 /// Group sizes with their own layers: squares of 2, 4, 8, 16 and 32 pixels. Matches `GROUP_LEVELS` in the gather shader.
 pub const APERTURE_GROUP_LEVELS: u32 = 5;
 
 /// Weights of a bilinear sample half a texel either side of a texel centre, along one axis.
 const HALF_TEXEL_PAIR: [f32; 3] = [0.25, 0.5, 0.25];
+
+/// One caller-prepared aperture mip level, row-major, in the same linear color
+/// space as the texture used by the gather.
+pub struct ApertureMip<'a> {
+    /// Size of this mip in pixels, as (width, height).
+    pub resolution: UVec2,
+    /// Row-major RGBA texels of this mip.
+    pub pixels: &'a [Vec4],
+}
 
 /// The group layers of one aperture mip, one entry per group size from the smallest on, each as large as the mip.
 pub struct ApertureGroups {

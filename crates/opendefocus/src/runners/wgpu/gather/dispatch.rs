@@ -73,9 +73,7 @@ pub(super) struct GatherBindings<'a> {
     pub(super) integral_nodes: [&'a WorkingBuffer; 2],
     /// Aperture mip chain view, or the source view when there is no aperture (binding 14).
     pub(super) aperture_view: &'a wgpu::TextureView,
-    /// Aperture integral bounds, or the unused circle bounds (binding 15).
-    pub(super) aperture_bounds: &'a wgpu::Buffer,
-    /// Exclusive subtree end of each integral node (binding 16).
+    /// Exclusive subtree end of each integral node (binding 15).
     pub(super) topology: &'a wgpu::Buffer,
     /// Near map view, or the source view without eclipsed bokeh (binding 19).
     pub(super) near_map_view: &'a wgpu::TextureView,
@@ -107,8 +105,7 @@ impl GatherBindings<'_> {
             view_entry(14, self.aperture_view),
             buffer_entry(12, self.integral_nodes[0]),
             buffer_entry(13, self.integral_nodes[1]),
-            buffer_entry(15, self.aperture_bounds),
-            buffer_entry(16, self.topology),
+            buffer_entry(15, self.topology),
             view_entry(NEAR_MAP_BINDING, self.near_map_view),
             view_entry(SHIMMER_BINDING, self.shimmer_view),
             wgpu::BindGroupEntry {

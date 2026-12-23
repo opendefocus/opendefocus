@@ -102,7 +102,7 @@ impl WgpuRunner {
     /// Creates the explicit pipeline layout shared by every adaptive convolution entry point.
     fn create_adaptive_convolution_layout(device: &wgpu::Device) -> wgpu::PipelineLayout {
         // Keep one resource contract for circular and spatial aperture kernels.
-        let entries: Vec<_> = (0..17)
+        let entries: Vec<_> = (0..16)
             .chain([NEAR_MAP_BINDING, SHIMMER_BINDING, SHIMMER_SAMPLER_BINDING])
             .map(|binding| wgpu::BindGroupLayoutEntry {
                 binding,
@@ -189,8 +189,13 @@ impl WgpuRunner {
                 "adaptive_convolution.wgsl",
             )),
         });
-        let entries: Vec<_> = (0..18)
-            .chain([NEAR_MAP_BINDING, SHIMMER_BINDING, SHIMMER_SAMPLER_BINDING])
+        let entries: Vec<_> = (0..16)
+            .chain([
+                17,
+                NEAR_MAP_BINDING,
+                SHIMMER_BINDING,
+                SHIMMER_SAMPLER_BINDING,
+            ])
             .map(|binding| wgpu::BindGroupLayoutEntry {
                 binding,
                 visibility: wgpu::ShaderStages::COMPUTE,

@@ -293,8 +293,6 @@ impl WgpuRunner {
         let aperture_texture = aperture
             .map(|aperture| self.upload_aperture_texture(aperture, lens, groups_aperture))
             .transpose()?;
-        let aperture_bounds =
-            self.aperture_bounds(aperture.filter(|_| use_integrals), geometry.max_storage)?;
         let aperture_max_mip = aperture.map_or(0.0, |aperture| {
             aperture.get_images_view().len().saturating_sub(1) as f32
         });
@@ -355,7 +353,6 @@ impl WgpuRunner {
             lens: &lens_buffer,
             integral_nodes: [&near_nodes_buffer, &far_nodes_buffer],
             aperture_view: &aperture_view,
-            aperture_bounds: &aperture_bounds,
             topology: &topology,
             near_map_view: near_map_view.as_ref().unwrap_or(&source_view),
             shimmer_view: shimmer
@@ -386,24 +383,6 @@ impl WgpuRunner {
 }
 
 impl WgpuRunner {
-    /// Returns the packed bounds of `aperture`, or a placeholder without one, because the shader still binds it.
-    ///
-    /// # Errors
-    /// Returns the errors of `upload_aperture_bounds`.
-    fn aperture_bounds(
-        &self,
-        aperture: Option<&MipmapBuffer>,
-        max_storage: u64,
-    ) -> Result<wgpu::Buffer> {
-        match aperture {
-            Some(aperture) => self.upload_aperture_bounds(aperture, max_storage),
-            None => Ok(self.storage_buffer(
-                "Circular aperture unused bounds",
-                bytemuck::cast_slice(&[1.0_f32; 8]),
-            )),
-        }
-    }
-
     /// Returns the search radii per tile of the prepared frame. When `lens` enables eclipsed bokeh, they are followed by
     /// the reach of the near map, which is uploaded and returned too.
     ///

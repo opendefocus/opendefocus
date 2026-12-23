@@ -195,8 +195,7 @@ impl WgpuRunner {
                     .as_ref()
                     .unwrap_or(&source.source_array_view),
             ),
-            buffer_entry(15, &destination.aperture.bounds),
-            buffer_entry(16, &source.topology),
+            buffer_entry(15, &source.topology),
             buffer_entry(17, &stream_params),
             view_entry(
                 NEAR_MAP_BINDING,

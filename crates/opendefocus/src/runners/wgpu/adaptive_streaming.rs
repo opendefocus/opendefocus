@@ -181,8 +181,6 @@ struct StreamAperture {
     view: Option<wgpu::TextureView>,
     /// Aperture texture kept alive for its view.
     _texture: Option<wgpu::Texture>,
-    /// Aperture bounds buffer.
-    bounds: wgpu::Buffer,
 }
 
 impl WgpuRunner {
