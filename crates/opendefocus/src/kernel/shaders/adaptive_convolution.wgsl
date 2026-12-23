@@ -197,8 +197,8 @@ const NON_UNIFORM_BARNDOORS: u32 = 0x20u;
 const NON_UNIFORM_SPHERICAL: u32 = 0x200u;
 const NON_UNIFORM_SHIMMER: u32 = 0x400u;
 
-// Simple disc, non-uniform effects, axial aberration and monochrome apertures.
-const SPECIALIZED_LENS_BITS: u32 = 0x12au;
+// Simple disc, inverted foreground, non-uniform effects, axial aberration and monochrome apertures.
+const SPECIALIZED_LENS_BITS: u32 = 0x13au;
 // Catseye, astigmatism, barndoors, spherical aberration and shimmer enabled, and astigmatism turned.
 const SPECIALIZED_NON_UNIFORM_BITS: u32 = 0x731u;
 const NON_UNIFORM_ASTIGMATISM_TURNED: u32 = 0x100u;
