@@ -166,12 +166,8 @@ const ACCURATE_CONTEXT: u32 = 16;
 /// from whole 16 px tiles. Measured on random scenes: with 48 px a tile could still differ from the full frame.
 const UNIFIED_CONTEXT: u32 = 56;
 
-// Astigmatism can fold remote aperture coordinates back into support. A radius
-// halo cannot conservatively bound that warp; preserve the complete frame.
-/// Returns the pristine source context in pixels needed around a render region: twice the aperture padding, for the gather
-/// and for the background continued behind the sources it reads, plus the fixed reach of the quality, widened for axial aberration.
-/// With astigmatism it is at least the larger resolution side, because astigmatism can fold distant aperture coordinates back into support.
-pub(crate) fn adaptive_source_padding(settings: &datamodel::Settings) -> u32 {
+/// Returns how many pixels the largest disc reaches without astigmatism, widened for axial aberration.
+pub(crate) fn adaptive_aperture_padding(settings: &datamodel::Settings) -> u32 {
     let mut aperture_padding = field_curvature::largest_radius(settings).ceil() as u32;
     if settings.non_uniform.axial_aberration.enable {
         // Large axial amounts can reverse and enlarge a color channel's CoC.
@@ -180,11 +176,25 @@ pub(crate) fn adaptive_source_padding(settings: &datamodel::Settings) -> u32 {
             .max(1.0);
         aperture_padding = (aperture_padding as f64 * scale as f64).ceil() as u32;
     }
+    aperture_padding
+}
+
+/// Returns the source context in pixels that a render region needs without astigmatism: twice the aperture padding, for
+/// the gather and for the background continued behind the sources it reads, plus the fixed reach of the quality.
+pub(crate) fn adaptive_unwarped_padding(settings: &datamodel::Settings) -> u32 {
     let context = match settings.render.get_quality() {
         Quality::Unified => UNIFIED_CONTEXT,
         Quality::Accurate => ACCURATE_CONTEXT,
     };
-    let padding = aperture_padding.saturating_mul(2).saturating_add(context);
+    adaptive_aperture_padding(settings)
+        .saturating_mul(2)
+        .saturating_add(context)
+}
+
+/// Returns the pristine source context in pixels needed around any render region (see [`adaptive_unwarped_padding`]).
+/// With astigmatism it is at least the larger resolution side, because a strong warp folds distant sources into a disc.
+pub(crate) fn adaptive_source_padding(settings: &datamodel::Settings) -> u32 {
+    let padding = adaptive_unwarped_padding(settings);
     if settings.non_uniform.astigmatism.enable && settings.non_uniform.astigmatism.amount != 0.0 {
         padding.max(
             settings
