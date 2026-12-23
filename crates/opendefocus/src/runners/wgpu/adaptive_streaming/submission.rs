@@ -66,21 +66,14 @@ impl WgpuRunner {
         bind_group: &wgpu::BindGroup,
         dispatch: [u32; 2],
     ) -> Result<()> {
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Adaptive streamed Accurate source contribution"),
-            });
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("Adaptive streamed Accurate source contribution"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, bind_group, &[]);
-            pass.dispatch_workgroups(dispatch[0], dispatch[1], 1);
-        }
-        self.queue.submit([encoder.finish()]);
+        let mut encoder = self.recorder("Adaptive streamed Accurate source contribution");
+        encoder.dispatch(
+            "Adaptive streamed Accurate source contribution",
+            pipeline,
+            bind_group,
+            dispatch,
+        );
+        encoder.submit();
         self.wait_for_gpu()
     }
 }

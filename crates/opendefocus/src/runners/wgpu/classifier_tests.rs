@@ -12,6 +12,7 @@ fn native_adaptive_shaders_validate() {
         ("classifier", crate::kernel::ADAPTIVE_CLASSIFIER_WGSL),
         ("prepare", crate::kernel::ADAPTIVE_PREPARE_WGSL),
         ("pyramid", crate::kernel::ADAPTIVE_PYRAMID_WGSL),
+        ("pass mark", crate::kernel::ADAPTIVE_PASS_MARK_WGSL),
         ("integral tree", crate::kernel::ADAPTIVE_INTEGRAL_TREE_WGSL),
         ("convolution", crate::kernel::ADAPTIVE_CONVOLUTION_WGSL),
         ("preview", crate::kernel::ADAPTIVE_PREVIEW_WGSL),
