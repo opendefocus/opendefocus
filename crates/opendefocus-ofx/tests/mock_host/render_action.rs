@@ -288,7 +288,10 @@ fn read_settings_maps_each_group_from_the_param_set() {
     session.set_param_value("math", Value::Int(2));
     session.set_param_value("protect", Value::Double(2.5));
     session.set_param_value("sizeMultiplier", Value::Double(1.5));
-    session.set_param_value("gamma", Value::Double(2.0));
+    session.set_param_value("highlightBoostEnable", Value::Int(1));
+    session.set_param_value("highlightBoostAmount", Value::Double(3.0));
+    session.set_param_value("highlightBoostThreshold", Value::Double(0.9));
+    session.set_param_value("highlightBoostMaximum", Value::Double(20.0));
     session.set_param_value("quality", Value::Int(Quality::Unified as i32));
     session.set_param_value("cameraEnabled", Value::Int(1));
     session.set_param_value("focalLength", Value::Double(35.0));
@@ -349,7 +352,10 @@ fn read_settings_maps_each_group_from_the_param_set() {
     coc.protect = 2.5;
     expected.defocus.use_direct_math = true;
     expected.defocus.size_multiplier = 1.5;
-    expected.defocus.gamma_correction = 2.0;
+    expected.defocus.highlight_boost.enable = true;
+    expected.defocus.highlight_boost.amount = 3.0;
+    expected.defocus.highlight_boost.threshold = 0.9;
+    expected.defocus.highlight_boost.maximum = 20.0;
     expected.render.quality = Quality::Unified as i32;
     expected.render.farm_quality = Quality::Unified as i32;
     expected.render.gui = false;

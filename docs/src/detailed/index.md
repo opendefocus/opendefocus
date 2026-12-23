@@ -12,6 +12,7 @@ Check the sidebar for the topic you want to know more about.
   - [Depth](./depth_math.md)
   - [Size](./defocus_size.md)
   - [Focal plane](./focal_plane_setup.md)
+  - [Highlight boost](./highlight_boost.md)
   - [Post effects](./post_effects.md)
   - [Non uniform](./non_uniform/index.md)
     - [Catseye](./non_uniform/catseye.md)

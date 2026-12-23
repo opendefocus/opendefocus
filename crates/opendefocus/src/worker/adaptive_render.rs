@@ -26,6 +26,8 @@ mod exact_regions;
 mod frame_edge;
 /// Half-resolution path of the Fast quality.
 mod half;
+/// Gain on the highlights of the source before the blur.
+mod highlight_boost;
 /// Preparation of the CoC, aperture and RGBA inputs.
 mod inputs;
 #[cfg(test)]
@@ -203,12 +205,10 @@ async fn render_region(
     if render_adaptive_preview(runner, settings, image.view_mut(), Some(coc.view())).await? {
         return Ok(());
     }
-    let (frame, source) = frame_edge::extend(
-        frame,
-        SourceFrame { rgba, coc },
-        settings,
-        validated_max_radius(settings)?,
-    );
+    let mut source = SourceFrame { rgba, coc };
+    highlight_boost::apply(settings, &mut source)?;
+    let (frame, source) =
+        frame_edge::extend(frame, source, settings, validated_max_radius(settings)?);
     if half::applies(settings, &frame, &source.coc) {
         return exact_regions::render_fast(
             runner,
