@@ -1,13 +1,11 @@
 //! Creates the sampler and GPU aperture resources for streamed gathers.
 use crate::convolve_settings::ConvolveSettings;
-use crate::kernel::ApertureMip;
 use crate::runners::wgpu::gather::APERTURE_VIEW;
 use crate::{
     error::{Error, Result},
     renders::resize::MipmapBuffer,
     runners::wgpu::WgpuRunner,
 };
-use wgpu::util::DeviceExt;
 
 use super::StreamAperture;
 
@@ -69,7 +67,6 @@ impl WgpuRunner {
                 view_formats: &[],
                 texture_binding_view_dimension: None,
             });
-            let mut pixels = Vec::with_capacity(mips.len());
             for (level, mip) in mips.iter().enumerate() {
                 let values = mip.as_slice().ok_or(Error::NonContiguousArray)?;
                 self.queue.write_texture(
@@ -91,67 +88,18 @@ impl WgpuRunner {
                         depth_or_array_layers: 1,
                     },
                 );
-                pixels.push(
-                    values
-                        .as_chunks::<4>()
-                        .0
-                        .iter()
-                        .map(|pixel| glam::Vec4::new(pixel[0], pixel[1], pixel[2], pixel[3]))
-                        .collect::<Vec<_>>(),
-                );
             }
-            let aperture_mips: Vec<_> = pixels
-                .iter()
-                .zip(mips.iter())
-                .map(|(pixels, mip)| ApertureMip {
-                    resolution: glam::UVec2::new(mip.dim().1 as u32, mip.dim().0 as u32),
-                    pixels,
-                })
-                .collect();
-            let mut bounds = crate::kernel::build_aperture_bounds(&aperture_mips);
-            bounds.extend(crate::kernel::build_aperture_bounds_layout(&aperture_mips));
-            let packed_bounds: Vec<f32> = bounds
-                .iter()
-                .flat_map(|bound| {
-                    [
-                        bound.min.x,
-                        bound.min.y,
-                        bound.min.z,
-                        bound.min.w,
-                        bound.max.x,
-                        bound.max.y,
-                        bound.max.z,
-                        bound.max.w,
-                    ]
-                })
-                .collect();
-            let bounds = self
-                .device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("Adaptive streamed aperture bounds"),
-                    contents: bytemuck::cast_slice(&packed_bounds),
-                    usage: wgpu::BufferUsages::STORAGE,
-                });
             let view = texture.create_view(&APERTURE_VIEW);
             Ok(StreamAperture {
                 sampler,
                 view: Some(view),
                 _texture: Some(texture),
-                bounds,
             })
         } else {
-            let bounds = self
-                .device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("Adaptive streamed circular bounds"),
-                    contents: bytemuck::cast_slice(&[1.0_f32; 8]),
-                    usage: wgpu::BufferUsages::STORAGE,
-                });
             Ok(StreamAperture {
                 sampler,
                 view: None,
                 _texture: None,
-                bounds,
             })
         }
     }

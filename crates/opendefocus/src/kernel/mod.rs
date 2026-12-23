@@ -1,8 +1,8 @@
-//! Native WGSL kernel sources and the CPU helpers that feed them: sample offsets, integral trees and aperture bounds.
+//! Native WGSL kernel sources and the CPU helpers that feed them: sample offsets, integral trees and aperture groups.
 //! The shader sources are embedded at compile time and validated by `cargo xtask --compile --gpu`.
 /// Sample offset tables for the adaptive gather patterns.
 mod adaptive_gather_offsets;
-/// Host-side builders for integral trees and aperture bounds.
+/// Host-side builders for integral trees and aperture groups.
 mod stages;
 
 pub(crate) use adaptive_gather_offsets::{
@@ -11,9 +11,8 @@ pub(crate) use adaptive_gather_offsets::{
     adaptive_gather_sample_offsets,
 };
 
-pub use stages::adaptive_aperture_groups::{APERTURE_GROUP_LEVELS, build_aperture_groups};
-pub use stages::adaptive_aperture_integral::{
-    ApertureMip, build_aperture_bounds, build_aperture_bounds_layout,
+pub use stages::adaptive_aperture_groups::{
+    APERTURE_GROUP_LEVELS, ApertureMip, build_aperture_groups,
 };
 pub use stages::adaptive_integral::{
     IntegralPixel, MAX_INTEGRAL_SIDE, build_integral_topology, build_integral_trees_packed,

@@ -1,11 +1,10 @@
-//! Uploads the aperture mip chain and its integral bounds for the adaptive gather.
+//! Uploads the aperture mip chain and its groups for the adaptive gather.
 use super::super::WgpuRunner;
 use crate::convolve_settings::{ConvolveSettings, GlobalFlags};
 use crate::error::{Error, Result};
 use crate::kernel::{APERTURE_GROUP_LEVELS, ApertureMip, build_aperture_groups};
 use crate::renders::resize::MipmapBuffer;
 use ndarray::ArrayView3;
-use wgpu::util::DeviceExt;
 
 /// Bytes of one RGBA32F aperture texel.
 const APERTURE_TEXEL_BYTES: u32 = 16;
@@ -216,80 +215,5 @@ impl WgpuRunner {
                 depth_or_array_layers: 1,
             },
         );
-    }
-
-    /// Returns the min/max bounds of the aperture mips that the integral traversal uses to skip empty regions, as a
-    /// storage buffer. The bounds of the runner's cached aperture are built once and reused.
-    ///
-    /// # Errors
-    /// Returns `NonContiguousArray` when a mip cannot be read directly, and `SizeLimitExceeded` when the
-    /// bounds exceed `max_storage` bytes.
-    pub(super) fn upload_aperture_bounds(
-        &self,
-        aperture: &MipmapBuffer,
-        max_storage: u64,
-    ) -> Result<wgpu::Buffer> {
-        let bounds = self.resident_aperture(
-            aperture,
-            |entry| &mut entry.bounds,
-            || self.build_aperture_bounds(aperture, max_storage),
-        )?;
-        if bounds.size() > max_storage {
-            return Err(Error::SizeLimitExceeded);
-        }
-        Ok(bounds)
-    }
-
-    /// Builds the aperture bounds of [`Self::upload_aperture_bounds`] and uploads them.
-    ///
-    /// # Errors
-    /// Returns `NonContiguousArray` when a mip cannot be read directly, and `SizeLimitExceeded` when the
-    /// bounds exceed `max_storage` bytes.
-    fn build_aperture_bounds(
-        &self,
-        aperture: &MipmapBuffer,
-        max_storage: u64,
-    ) -> Result<wgpu::Buffer> {
-        let mip_views = aperture.get_images_view();
-        let aperture_pixels = mip_views
-            .iter()
-            .map(mip_texels)
-            .collect::<Result<Vec<_>>>()?;
-        let aperture_mips: Vec<_> = aperture_pixels
-            .iter()
-            .zip(&mip_views)
-            .map(|(pixels, mip)| ApertureMip {
-                resolution: mip_resolution(mip),
-                pixels,
-            })
-            .collect();
-        let mut bounds = crate::kernel::build_aperture_bounds(&aperture_mips);
-        bounds.extend(crate::kernel::build_aperture_bounds_layout(&aperture_mips));
-        let packed_bounds: Vec<f32> = bounds
-            .iter()
-            .flat_map(|bound| {
-                [
-                    bound.min.x,
-                    bound.min.y,
-                    bound.min.z,
-                    bound.min.w,
-                    bound.max.x,
-                    bound.max.y,
-                    bound.max.z,
-                    bound.max.w,
-                ]
-            })
-            .collect();
-        let bounds_bytes = (packed_bounds.len() as u64) * 4;
-        if bounds_bytes == 0 || bounds_bytes > max_storage {
-            return Err(Error::SizeLimitExceeded);
-        }
-        Ok(self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Adaptive aperture integral bounds"),
-                contents: bytemuck::cast_slice(&packed_bounds),
-                usage: wgpu::BufferUsages::STORAGE,
-            }))
     }
 }

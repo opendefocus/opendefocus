@@ -76,11 +76,6 @@ struct IntegralNode {
     occupied_area: f32,
 };
 
-struct ApertureBounds {
-    min: vec4<f32>,
-    max: vec4<f32>,
-};
-
 struct LayerSample {
     color: vec4<f32>,
     coc: f32,
@@ -126,12 +121,6 @@ struct LocalIntegral {
     split_front: vec2<f32>,
 };
 
-struct ApertureRange {
-    min: vec4<f32>,
-    max: vec4<f32>,
-    valid: bool,
-};
-
 struct NodeClass {
     empty_mask: u32,
     accept_mask: u32,
@@ -163,8 +152,7 @@ struct Interval {
 @group(0) @binding(12) var<storage, read> near_nodes: array<NodeSums>;
 @group(0) @binding(13) var<storage, read> far_nodes: array<NodeSums>;
 @group(0) @binding(14) var aperture: texture_2d_array<f32>;
-@group(0) @binding(15) var<storage, read> aperture_bounds: array<ApertureBounds>;
-@group(0) @binding(16) var<storage, read> topology: array<vec4<u32>>;
+@group(0) @binding(15) var<storage, read> topology: array<vec4<u32>>;
 // Foreground map of the whole frame, or a placeholder without ECLIPSED.
 @group(0) @binding(19) var near_map: texture_2d<f32>;
 // Mip chains of the shimmer pattern at the softness of the frame, a layer per size of disc, and its repeating sampler, or placeholders without shimmer.
@@ -698,13 +686,6 @@ fn aperture_extent() -> vec2<f32> {
     return vec2<f32>(min(lens.filter_aspect_ratio, 1.0), min(lens.filter_aspect_ratio_normalizer, 1.0));
 }
 
-// Texels of the aperture per pixel of CoC diameter along its finer axis.
-fn aperture_texel_density() -> f32 {
-    let extent = aperture_extent();
-    let scale = pixel_aspect_scale();
-    return min(f32(lens.filter_resolution.x) * scale.x / extent.x, f32(lens.filter_resolution.y) * scale.y / extent.y);
-}
-
 // Share of the disc of the CoC that the bokeh spans along each pixel axis: the
 // aperture extent squeezed by the pixel aspect. Fast squeezes its samples into it.
 fn footprint_extent() -> vec2<f32> {
@@ -817,62 +798,6 @@ fn aperture_weight_channel(position: vec2<u32>, distance: vec2<f32>, coc: f32, c
 fn ceil_log2(value: u32) -> u32 {
     if value <= 1u { return 0u; }
     return 32u - countLeadingZeros(value - 1u);
-}
-
-const APERTURE_LAYOUT_LEVELS: u32 = 16u;
-
-fn filter_range(uv_min: vec2<f32>, uv_max: vec2<f32>, lod_min: f32, lod_max: f32) -> ApertureRange {
-    let invalid = ApertureRange(vec4<f32>(0.0), vec4<f32>(0.0), false);
-    if any(uv_min > uv_max) || lod_min > lod_max { return invalid; }
-    let mip_count = textureNumLevels(aperture);
-    if mip_count == 0u { return invalid; }
-    let bounds_length = arrayLength(&aperture_bounds);
-    let layout_length = mip_count * APERTURE_LAYOUT_LEVELS;
-    if bounds_length < layout_length { return invalid; }
-    let layout_base = bounds_length - layout_length;
-    let first_mip = min(u32(max(floor(lod_min), 0.0)), mip_count - 1u);
-    let last_mip = min(u32(max(ceil(lod_max), 0.0)), mip_count - 1u);
-    var range_min = vec4<f32>(3.402823e38);
-    var range_max = vec4<f32>(-3.402823e38);
-    var has_values = false;
-    var mip = first_mip;
-    loop {
-        let resolution = textureDimensions(aperture, mip);
-        let texel_min = uv_min * vec2<f32>(resolution) - vec2<f32>(0.5);
-        let texel_max = uv_max * vec2<f32>(resolution) - vec2<f32>(0.5);
-        let x0 = u32(clamp(i32(floor(texel_min.x)), 0, i32(resolution.x) - 1));
-        let y0 = u32(clamp(i32(floor(texel_min.y)), 0, i32(resolution.y) - 1));
-        let x1 = u32(clamp(i32(ceil(texel_max.x)), 0, i32(resolution.x) - 1));
-        let y1 = u32(clamp(i32(ceil(texel_max.y)), 0, i32(resolution.y) - 1));
-        let extent = max(x1 - x0 + 1u, y1 - y0 + 1u);
-        let mip_layout_index = layout_base + mip * APERTURE_LAYOUT_LEVELS;
-        let mip_layout = bitcast<vec4<u32>>(aperture_bounds[mip_layout_index].min);
-        if mip_layout.w == 0u { return invalid; }
-        let level = min(ceil_log2((extent + 1u) / 2u), mip_layout.w - 1u);
-        let bounds_layout = bitcast<vec4<u32>>(aperture_bounds[mip_layout_index + level].min);
-        let scale = bounds_layout.z;
-        let min_x = x0 / scale;
-        let min_y = y0 / scale;
-        let max_x = x1 / scale;
-        let max_y = y1 / scale;
-        var y = min_y;
-        while y <= max_y {
-            var x = min_x;
-            while x <= max_x {
-                let index = bounds_layout.x + y * bounds_layout.y + x;
-                if index >= layout_base { return invalid; }
-                let bounds = aperture_bounds[index];
-                range_min = min(range_min, bounds.min);
-                range_max = max(range_max, bounds.max);
-                has_values = true;
-                x += 1u;
-            }
-            y += 1u;
-        }
-        if mip == last_mip { break; }
-        mip += 1u;
-    }
-    return ApertureRange(range_min, range_max, has_values);
 }
 
 fn ratio_interval(numerator: Interval, denominator: Interval) -> Interval {
@@ -1284,7 +1209,7 @@ fn aperture_node_class_unweighted(
         }
         return result;
     }
-    if !PLAIN_CIRCLE && (lens_flags() & (GLOBAL_USE_NON_UNIFORM | GLOBAL_AXIAL_ABERRATION)) == 0u {
+    if (lens_flags() & GLOBAL_AXIAL_ABERRATION) == 0u {
         let radius = Interval(max(coc_min, 0.5), max(coc_max, 0.5));
         let diameter = Interval(max(radius.lo * 2.0, 1.0), max(radius.hi * 2.0, 1.0));
         let extent = aperture_extent();
@@ -1308,9 +1233,9 @@ fn aperture_node_class_unweighted(
             result.empty_mask = CHANNEL_MASK;
             return result;
         }
-        // Nodes inside the disk descend to their pixels. Aggregating them needs
-        // an aperture range per node and channel, which measured slower than
-        // the pixels it saves, for flat apertures too.
+        // Nodes inside the disk descend to their pixels, here and per channel
+        // below. Aggregating them needs an aperture range per node and channel,
+        // which cost up to 35 times the pixels it saved, for flat apertures too.
         return result;
     }
     if (lens_flags() & GLOBAL_SIMPLE_DISC) != 0u {
@@ -1319,10 +1244,9 @@ fn aperture_node_class_unweighted(
     for (var channel = 0u; channel < 4u; channel++) {
         let bit = 1u << channel;
         if (channels & bit) == 0u { continue; }
-        let scale = select(1.0, axial_scale(sign_value, channel), (lens_flags() & GLOBAL_AXIAL_ABERRATION) != 0u);
+        let scale = axial_scale(sign_value, channel);
         if scale != scale || abs(scale) > 3.402823e38 { continue; }
         let radius = Interval(max(coc_min * abs(scale), 0.5), max(coc_max * abs(scale), 0.5));
-        if radius.lo <= 0.0 { continue; }
 
         let diameter = Interval(max(radius.lo * 2.0, 1.0), max(radius.hi * 2.0, 1.0));
         let extent = aperture_extent();
@@ -1342,31 +1266,6 @@ fn aperture_node_class_unweighted(
         let outside = max(max(uv_min - vec2<f32>(0.5), vec2<f32>(0.0)), vec2<f32>(0.5) - uv_max);
         if dot(outside, outside) >= 0.25 + 32.0 * 1.1920929e-7 {
             result.empty_mask |= bit;
-            continue;
-        }
-        let min_resolution = f32(min(lens.filter_resolution.x, lens.filter_resolution.y));
-        if min_resolution <= 0.0 { continue; }
-        let density = aperture_texel_density();
-        let lod_min = max(log2(density / diameter.hi), 0.0);
-        let lod_max = max(log2(density / diameter.lo), 0.0);
-        let range = filter_range(uv_min, uv_max, lod_min, lod_max);
-        if !range.valid { continue; }
-        let minimum = component(range.min, channel);
-        let maximum = component(range.max, channel);
-        if minimum == 0.0 && maximum == 0.0 {
-            result.empty_mask |= bit;
-        } else if minimum == maximum {
-            let farthest = max(
-                max(length(uv_min - vec2<f32>(0.5)), length(uv_max - vec2<f32>(0.5))),
-                max(length(vec2<f32>(uv_min.x, uv_max.y) - vec2<f32>(0.5)), length(vec2<f32>(uv_max.x, uv_min.y) - vec2<f32>(0.5))),
-            );
-            if farthest < 0.5 {
-                let weight_scale = node_weight_scale(coc_min, coc_max, scale);
-                if weight_scale > 0.0 && opacity == 1u {
-                    result.accept_mask |= bit;
-                    result.coefficient = with_component(result.coefficient, channel, minimum * search_radius * search_radius * weight_scale);
-                }
-            }
         }
     }
     return result;
