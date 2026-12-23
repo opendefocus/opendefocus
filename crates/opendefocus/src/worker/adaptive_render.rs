@@ -34,6 +34,9 @@ mod highlight_boost;
 /// Preparation of the CoC, aperture and RGBA inputs.
 mod inputs;
 #[cfg(test)]
+/// Hardware test of the edge of a blurred lamp.
+mod lamp_edge_tests;
+#[cfg(test)]
 /// Hardware tests of lateral chromatic aberration.
 mod lateral_tests;
 #[cfg(test)]
