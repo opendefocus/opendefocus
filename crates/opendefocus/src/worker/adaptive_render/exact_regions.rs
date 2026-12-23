@@ -601,6 +601,7 @@ pub(super) async fn render_fast(
     let exact_filter = filter.clone();
     // The half-size render still has its upsampling and highlights to do on the host after its gather.
     let (half_turn, exact_turn) = Turn::pair();
+    let exact_runner = &runner.with_own_checks();
     let source = &source;
     // Skipped pixels at the edge of the requested region interpolate from the half-size render one pixel beyond it,
     // which is rendered too and put back afterwards, so that only the requested region is written.
@@ -615,7 +616,7 @@ pub(super) async fn render_fast(
     let exact = std::thread::scope(|scope| {
         let exact = scope.spawn(move || {
             block_on(render_exact(
-                runner,
+                exact_runner,
                 settings,
                 &frame,
                 source,
@@ -653,7 +654,7 @@ pub(super) async fn render_fast(
         )
         .await?;
         render_exact(
-            runner,
+            exact_runner,
             settings,
             &frame,
             source,

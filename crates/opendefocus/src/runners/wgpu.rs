@@ -27,6 +27,8 @@ mod preview;
 mod pyramid;
 /// Command recording that notices passes the system aborted.
 mod recorder;
+/// Several users of one device.
+mod share;
 /// The shimmer pattern as a texture.
 mod shimmer;
 /// Prepared layers on the GPU and their summary.
@@ -225,10 +227,10 @@ pub struct WgpuRunner {
         std::sync::Mutex<std::collections::HashMap<LensSpecialization, GatherPipelines>>,
     >,
     /// Exact plain-circle Accurate specializations without and with eclipsed bokeh, built on first use.
-    adaptive_convolution_circle: [std::sync::OnceLock<GatherPipelines>; 2],
+    adaptive_convolution_circle: std::sync::Arc<[std::sync::OnceLock<GatherPipelines>; 2]>,
     /// Fused plain-circle Accurate specializations that walk the near tree once, without and with eclipsed bokeh, built
     /// on first use.
-    adaptive_convolution_circle_fused: [std::sync::OnceLock<GatherPipelines>; 2],
+    adaptive_convolution_circle_fused: std::sync::Arc<[std::sync::OnceLock<GatherPipelines>; 2]>,
     /// Frame size and buffer of the last integral tree topology. Clones of the runner share it.
     integral_topology_cache: std::sync::Arc<std::sync::Mutex<Option<((u32, u32), wgpu::Buffer)>>>,
     /// Last apertures built and their inputs, most recently used first, reused while they are unchanged. Clones of
@@ -241,15 +243,17 @@ pub struct WgpuRunner {
         std::sync::Mutex<std::collections::HashMap<LensSpecialization, wgpu::ComputePipeline>>,
     >,
     /// Compaction pipeline that packs finalized RGBA into 16 bytes per pixel, built on first use.
-    adaptive_stream_compact: std::sync::OnceLock<wgpu::ComputePipeline>,
+    adaptive_stream_compact: std::sync::Arc<std::sync::OnceLock<wgpu::ComputePipeline>>,
     /// Focal and bokeh preview pipeline, built on first use.
-    adaptive_preview: std::sync::OnceLock<wgpu::ComputePipeline>,
+    adaptive_preview: std::sync::Arc<std::sync::OnceLock<wgpu::ComputePipeline>>,
     /// Diffusion and bloom pipelines, built on first use.
-    post: std::sync::OnceLock<post::PostPipelines>,
+    post: std::sync::Arc<std::sync::OnceLock<post::PostPipelines>>,
     /// Pipeline that counts finished passes, built on first use.
-    pass_mark: std::sync::OnceLock<wgpu::ComputePipeline>,
-    /// Submitted passes that the next wait checks. Clones of the runner share them, as they share the queue.
+    pass_mark: std::sync::Arc<std::sync::OnceLock<wgpu::ComputePipeline>>,
+    /// Submitted passes that the next wait checks. Clones of the runner share them, except [`Self::with_own_checks`].
     unchecked_passes: std::sync::Arc<UncheckedPasses>,
+    /// Whether the device was lost.
+    device_state: share::DeviceState,
     /// Host-visible buffers kept for the next upload or readback. Clones of the runner share them.
     transfers: std::sync::Arc<transfer::Transfers>,
     /// Sample offset table buffer, created by `new_adaptive`.
@@ -418,13 +422,13 @@ impl WgpuRunner {
         })
     }
 
-    /// Blocks until all submitted GPU work has finished, and checks that every pass ran to its end.
+    /// Blocks until the GPU work of this runner has finished, and checks that every pass ran to its end.
     ///
     /// # Errors
     /// Returns `GpuWorkIncomplete` when the system aborted a pass, or an error when the device cannot be polled.
     pub(crate) fn wait_for_gpu(&self) -> Result<()> {
-        self.device.poll(wgpu::PollType::wait_indefinitely())?;
-        self.unchecked_passes.check()
+        let completed = self.unchecked_passes.wait(&self.device)?;
+        self.unchecked_passes.check(completed)
     }
 
     /// Creates a runner on the first suitable WGPU adapter. On macOS only the Metal backend is used; elsewhere all backends are tried.
@@ -492,6 +496,7 @@ impl WgpuRunner {
                 trace: wgpu::Trace::default(),
             })
             .await?;
+        let device_state = share::DeviceState::watch(&device);
 
         Ok(Self {
             device,
@@ -508,17 +513,18 @@ impl WgpuRunner {
             adaptive_integral_tree: None,
             adaptive_convolution_sampled: std::sync::Arc::default(),
             adaptive_convolution_high: std::sync::Arc::default(),
-            adaptive_convolution_circle: Default::default(),
-            adaptive_convolution_circle_fused: Default::default(),
+            adaptive_convolution_circle: std::sync::Arc::default(),
+            adaptive_convolution_circle_fused: std::sync::Arc::default(),
             integral_topology_cache: std::sync::Arc::default(),
             aperture_cache: std::sync::Arc::default(),
             shimmer: std::sync::Arc::default(),
             adaptive_convolution_stream_high: std::sync::Arc::default(),
-            adaptive_stream_compact: std::sync::OnceLock::new(),
-            adaptive_preview: std::sync::OnceLock::new(),
-            post: std::sync::OnceLock::new(),
-            pass_mark: std::sync::OnceLock::new(),
+            adaptive_stream_compact: std::sync::Arc::default(),
+            adaptive_preview: std::sync::Arc::default(),
+            post: std::sync::Arc::default(),
+            pass_mark: std::sync::Arc::default(),
             unchecked_passes: std::sync::Arc::default(),
+            device_state,
             transfers: std::sync::Arc::default(),
             adaptive_sample_offsets: None,
             backend_name,

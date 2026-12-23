@@ -10,7 +10,7 @@ use super::{
     clip_pixel_aspect, fail, fetch_image, instance_mut, intersect, lens_frame,
     read_effect_settings, read_window, read_window_padded, reads_remote_source, rect_text,
     render_scale, render_window, report, s, set_frame, source_padding, source_request,
-    stored_suites, top_down, with_context, write_window,
+    stored_suites, take_turn, top_down, with_context, write_window,
 };
 
 /// The Render action. Returns `kOfxStatFailed` on any error; never unwinds.
@@ -264,6 +264,7 @@ pub(super) fn draw(
         }
         _ => None,
     };
+    let turn = take_turn();
     check_abort(suites, effect)?;
 
     // Frame coordinates follow the CLI `--render-mode striped` split: `color` covers the padded
@@ -282,6 +283,7 @@ pub(super) fn draw(
         filter,
     ))
     .map_err(|error| Failure::Message(format!("OpenDefocus render failed: {error} {context}")))?;
+    drop(turn);
     check_abort(suites, effect)?;
 
     let top = (request.y2 - window.y2) as usize;
