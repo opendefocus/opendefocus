@@ -60,6 +60,13 @@ Its parameters are **Amount** (0 to 1, default 0.6), **Color** (tint of the band
 
 ---
 
+## Field curvature
+[<i class="fa-solid fa-circle-dot"></i> Field curvature](../detailed/non_uniform/field_curvature.md) focuses the corners of the image at another distance than the centre, as many old lenses do.
+
+Its parameter is **Amount**: how much the blur changes at the corners, in pixels (default 10). Positive focuses the corners closer to the camera, negative farther away.
+
+---
+
 ## Inverse non uniform in foreground
 The **Inverse Foreground** parameter is on by default. This is optically accurate. This is a technical story so the explanation can be found on the [<i class="fa-solid fa-circle-half-stroke"></i> Inverse foreground](../detailed/non_uniform/inverse_foreground.md) page. In simple terms it means the light rays inverse in the foreground with respect to the background.
 

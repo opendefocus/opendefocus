@@ -79,7 +79,7 @@ fn expected_landing(settings: &Settings, source: (f32, f32), sign: f32) -> (f32,
     }
     let mut landed = radius;
     for _ in 0..64 {
-        landed = radius + sign * aberration.shift(landed / aberration.half_diagonal());
+        landed = radius + sign * aberration.shift(landed / aberration.field.half_diagonal());
     }
     (
         CENTRE.0 + dx / radius * landed,

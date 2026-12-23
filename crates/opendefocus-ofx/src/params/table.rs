@@ -6,6 +6,7 @@ use super::{
     ParamKind, Quality, WorldUnit, boolean, camera_mut, choice, float, int,
 };
 
+mod field_curvature;
 mod highlight_boost;
 mod onion_rings;
 mod shimmer;
@@ -552,6 +553,8 @@ pub const PARAMS: &[ParamDef] = &[
     shimmer::SCALE,
     shimmer::ANGLE,
     shimmer::SEED,
+    field_curvature::ENABLE,
+    field_curvature::AMOUNT,
     ParamDef {
         name: "astigmatismEnable",
         label: "Enable",

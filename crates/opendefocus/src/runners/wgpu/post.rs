@@ -338,15 +338,15 @@ fn aberration_params(aberration: &Aberration, origin: [i32; 2], size: (u32, u32)
         weights: [origin[0] as f32, origin[1] as f32, 0.0, 0.0],
         bloom: [0.0; 4],
         lens: [
-            aberration.centre[0],
-            aberration.centre[1],
+            aberration.field.centre[0],
+            aberration.field.centre[1],
             aberration.shift(1.0),
-            aberration.half_diagonal(),
+            aberration.field.half_diagonal(),
         ],
         lateral: [
             aberration.gamma,
-            aberration.aspect[0],
-            aberration.aspect[1],
+            aberration.field.aspect[0],
+            aberration.field.aspect[1],
             0.0,
         ],
     }

@@ -8,9 +8,13 @@
 pub mod abort;
 /// Error type and `Result` alias returned by the public API.
 mod error;
+/// Bend of the plane of focus towards the corners.
+mod field_curvature;
 #[cfg(feature = "wgpu")]
 /// Embedded WGSL shader sources and the kernel constants that name them.
 mod kernel;
+/// Distances from the lens centre.
+mod lens_field;
 /// Band-wise work on several threads.
 mod parallel;
 /// Planning of the lateral chromatic aberration, diffusion and bloom post effects.
@@ -168,7 +172,7 @@ const UNIFIED_CONTEXT: u32 = 56;
 /// and for the background continued behind the sources it reads, plus the fixed reach of the quality, widened for axial aberration.
 /// With astigmatism it is at least the larger resolution side, because astigmatism can fold distant aperture coordinates back into support.
 pub(crate) fn adaptive_source_padding(settings: &datamodel::Settings) -> u32 {
-    let mut aperture_padding = settings.defocus.get_padding();
+    let mut aperture_padding = field_curvature::largest_radius(settings).ceil() as u32;
     if settings.non_uniform.axial_aberration.enable {
         // Large axial amounts can reverse and enlarge a color channel's CoC.
         let scale = (1.0 - settings.non_uniform.axial_aberration.amount.abs() * 0.25)

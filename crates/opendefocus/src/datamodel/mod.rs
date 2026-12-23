@@ -3,6 +3,7 @@
 use crate::convolve_settings::{
     ConvolveSettings, GlobalFlags, NonUniformFlags, pixel_aspect_scale,
 };
+use crate::field_curvature::largest_radius;
 use circle_of_confusion::Math;
 use glam::{IVec4, UVec2, Vec2};
 
@@ -337,7 +338,7 @@ pub fn settings_to_convolve_settings(
     image_elements: u32,
 ) -> ConvolveSettings {
     let max_size = if settings.defocus.defocus_mode() == DefocusMode::Twod {
-        settings.defocus.get_size()
+        largest_radius(settings)
     } else {
         settings.defocus.get_raw_max_size()
     };

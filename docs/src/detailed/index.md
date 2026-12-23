@@ -21,5 +21,6 @@ Check the sidebar for the topic you want to know more about.
     - [Axial aberration](./non_uniform/axial_aberration.md)
     - [Spherical aberration](./non_uniform/spherical_aberration.md)
     - [Shimmer](./non_uniform/shimmer.md)
+    - [Field curvature](./non_uniform/field_curvature.md)
     - [Inverse foreground](./non_uniform/inverse_foreground.md)
     - [Eclipsed bokeh](./non_uniform/eclipsed_bokeh.md)
