@@ -1,10 +1,7 @@
-//! Small GPU resources shared by the adaptive gather: storage buffers, the source texture, the sampler and the lens uniform.
+//! Small GPU resources shared by the adaptive gather: the sampler and the lens uniform.
 use super::super::WgpuRunner;
 use crate::convolve_settings::{ConvolveSettings, GlobalFlags};
 use crate::renders::resize::MipmapBuffer;
-
-/// Bytes of one RGBA32F texel.
-const RGBA32F_TEXEL_BYTES: u32 = 16;
 
 /// Builds the lens settings the shader reads: the caller's lens, or a neutral one covering the frame.
 /// Without an aperture texture the shader gathers a simple disc.
@@ -37,41 +34,6 @@ pub(super) fn native_lens(
 }
 
 impl WgpuRunner {
-    /// Uploads `data`, tightly packed RGBA32F rows, as a `width` by `height` texture.
-    pub(super) fn upload_source_texture(
-        &self,
-        width: u32,
-        height: u32,
-        data: &[u8],
-    ) -> wgpu::Texture {
-        let size = wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        };
-        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Adaptive gather source texture"),
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba32Float,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        self.queue.write_texture(
-            texture.as_image_copy(),
-            data,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(width * RGBA32F_TEXEL_BYTES),
-                rows_per_image: Some(height),
-            },
-            size,
-        );
-        texture
-    }
-
     /// Creates the clamped linear sampler of the gather. Aperture lookups filter between mips; layer lookups do not.
     pub(super) fn gather_sampler(&self, use_aperture: bool, max_lod: f32) -> wgpu::Sampler {
         self.device.create_sampler(&wgpu::SamplerDescriptor {

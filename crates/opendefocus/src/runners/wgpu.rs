@@ -31,6 +31,7 @@ use aperture_cache::CachedAperture;
 pub(crate) use gather::GATHER_OUTPUT_CHANNELS;
 use gather::GatherPipelines;
 use pipelines::{LensSpecialization, NEAR_MAP_BINDING, eclipses_bokeh};
+pub(crate) use prepare::ResidentLayers;
 #[cfg(test)]
 #[path = "adaptive_streaming_gpu_tests.rs"]
 /// Hardware tests for streamed gathers.
@@ -191,6 +192,8 @@ pub struct WgpuRunner {
     adaptive_pyramid: Option<wgpu::ComputePipeline>,
     /// Packing pipeline that writes the gather layout.
     adaptive_pack: Option<wgpu::ComputePipeline>,
+    /// Pass that writes the source colour of the gather.
+    adaptive_pack_source: Option<wgpu::ComputePipeline>,
     /// Integral tree pipeline that sums one level of the near and far trees.
     adaptive_integral_tree: Option<wgpu::ComputePipeline>,
     /// Sampled gather pipelines for Fast, one per lens flag combination, built on first use. Clones of the runner
@@ -490,6 +493,7 @@ impl WgpuRunner {
             adaptive_prepare_compose: None,
             adaptive_pyramid: None,
             adaptive_pack: None,
+            adaptive_pack_source: None,
             adaptive_integral_tree: None,
             adaptive_convolution_sampled: std::sync::Arc::default(),
             adaptive_convolution_high: std::sync::Arc::default(),
@@ -521,6 +525,7 @@ impl WgpuRunner {
         runner.adaptive_prepare_compose = Some(compose_layers);
         runner.adaptive_pyramid = Some(Self::create_adaptive_pyramid(&runner.device));
         runner.adaptive_pack = Some(Self::create_adaptive_pack(&runner.device));
+        runner.adaptive_pack_source = Some(Self::create_adaptive_pack_source(&runner.device));
         runner.adaptive_integral_tree = Some(Self::create_adaptive_integral_tree(&runner.device));
         runner.adaptive_sample_offsets = Some(Self::create_adaptive_sample_offsets(&runner.device));
         Ok(runner)

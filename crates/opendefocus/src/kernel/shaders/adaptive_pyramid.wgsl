@@ -1,12 +1,14 @@
-// Near/far mip reduction and padded texture packing share the buffer contract.
+// Near/far mip reduction and the writes of the gather textures share the layer buffer.
 struct PyramidSettings { frame: vec4<u32>, }
 @group(0) @binding(0) var<uniform> settings: PyramidSettings;
 @group(0) @binding(1) var<storage, read> source: array<f32>;
 @group(0) @binding(2) var<storage, read_write> target_pixels: array<f32>;
-@group(0) @binding(3) var<storage, read_write> far_color: array<f32>;
-@group(0) @binding(4) var<storage, read_write> near_metadata: array<f32>;
-@group(0) @binding(5) var<storage, read_write> far_metadata: array<f32>;
+@group(0) @binding(2) var near_color: texture_storage_2d<rgba32float, write>;
+@group(0) @binding(3) var far_color: texture_storage_2d<rgba32float, write>;
+@group(0) @binding(4) var near_metadata: texture_storage_2d<rgba32float, write>;
+@group(0) @binding(5) var far_metadata: texture_storage_2d<rgba32float, write>;
 @group(0) @binding(6) var<storage, read> edge_distances: array<f32>;
+@group(0) @binding(6) var<storage, read> source_color: array<vec4<f32>>;
 
 // Tent weight of the four source rows or columns from one before a texel's own two on: the [1 3 3 1] filter keeps
 // the centre of everything it averages where it was. A 2x2 box moved anything smaller than a mip texel to the texel's
@@ -60,25 +62,32 @@ fn reduce_layers(@builtin(global_invocation_id) gid: vec3<u32>) {
     target_pixels[base + 11u] = far_valid / divisor;
 }
 
+// The four floats of `source` from `at` on.
+fn load_source(at: u32) -> vec4<f32> {
+    return vec4<f32>(source[at], source[at + 1u], source[at + 2u], source[at + 3u]);
+}
+
 @compute @workgroup_size(8, 8)
 fn pack_layers(@builtin(global_invocation_id) gid: vec3<u32>) {
     if gid.x >= settings.frame.x || gid.y >= settings.frame.y { return; }
     let index = gid.y * settings.frame.x + gid.x;
     let base = index * 12u;
-    let packed = (gid.y * settings.frame.z + gid.x) * 4u;
-    for (var channel = 0u; channel < 4u; channel++) {
-        target_pixels[packed + channel] = source[base + channel];
-        far_color[packed + channel] = source[base + 4u + channel];
-    }
-    let nv = source[base + 10u];
-    let fv = source[base + 11u];
+    let coc = load_source(base + 8u);
     let edge = edge_distances[index];
-    near_metadata[packed] = source[base + 8u] * nv;
-    near_metadata[packed + 1u] = nv;
-    near_metadata[packed + 2u] = max(edge, 0.0);
-    near_metadata[packed + 3u] = select(0.0, 1.0, edge >= 0.0);
-    far_metadata[packed] = source[base + 9u] * fv;
-    far_metadata[packed + 1u] = fv;
-    far_metadata[packed + 2u] = 0.0;
-    far_metadata[packed + 3u] = 0.0;
+    textureStore(near_color, gid.xy, load_source(base));
+    textureStore(far_color, gid.xy, load_source(base + 4u));
+    textureStore(near_metadata, gid.xy, vec4<f32>(coc.x * coc.z, coc.z, max(edge, 0.0), select(0.0, 1.0, edge >= 0.0)));
+    textureStore(far_metadata, gid.xy, vec4<f32>(coc.y * coc.w, coc.w, 0.0, 0.0));
+}
+
+// Writes the source colour that the gather reads. A near pixel takes its prepared colour, which the preparation cleaned
+// of the surface behind it; the layer holds that colour times its coverage.
+@compute @workgroup_size(8, 8)
+fn pack_source(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if gid.x >= settings.frame.x || gid.y >= settings.frame.y { return; }
+    let index = gid.y * settings.frame.x + gid.x;
+    let valid = source[index * 12u + 10u];
+    var color = source_color[index];
+    if valid > 0.0 { color = load_source(index * 12u) / valid; }
+    textureStore(near_color, gid.xy, color);
 }

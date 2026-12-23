@@ -266,6 +266,11 @@ impl WgpuRunner {
         Self::create_native_layer_pipeline(device, "pack_layers")
     }
 
+    /// Creates the source colour pipeline (entry point `pack_source`).
+    pub(super) fn create_adaptive_pack_source(device: &wgpu::Device) -> wgpu::ComputePipeline {
+        Self::create_native_layer_pipeline(device, "pack_source")
+    }
+
     /// Creates the integral tree pipeline (entry point `build_tree_level`).
     pub(super) fn create_adaptive_integral_tree(device: &wgpu::Device) -> wgpu::ComputePipeline {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {

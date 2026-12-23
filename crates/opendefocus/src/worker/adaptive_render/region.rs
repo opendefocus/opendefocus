@@ -3,7 +3,7 @@ use crate::{
     datamodel::IVector4,
     error::{Error, Result},
 };
-use ndarray::{ArrayView3, ArrayViewMut3, s};
+use ndarray::{ArrayView3, ArrayViewMut3, Axis, s};
 use std::ops::Range;
 
 /// Returns the width and height of `region`.
@@ -79,9 +79,17 @@ pub(super) fn copy_region(
 ) {
     let (destination_rows, destination_columns) = window(region, destination_origin);
     let (source_rows, source_columns) = window(region, source_origin);
-    destination
-        .slice_mut(s![destination_rows, destination_columns, ..channels])
-        .assign(&source.slice(s![source_rows, source_columns, ..channels]));
+    let mut destination =
+        destination.slice_mut(s![destination_rows, destination_columns, ..channels]);
+    let source = source.slice(s![source_rows, source_columns, ..channels]);
+    let rows = crate::parallel::band_rows(destination.dim());
+    crate::parallel::run_all(
+        destination
+            .axis_chunks_iter_mut(Axis(0), rows)
+            .zip(source.axis_chunks_iter(Axis(0), rows))
+            .map(|(mut destination, source)| move || destination.assign(&source))
+            .collect(),
+    );
 }
 
 #[cfg(test)]

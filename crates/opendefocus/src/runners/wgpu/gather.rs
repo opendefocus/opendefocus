@@ -12,7 +12,9 @@ mod validation;
 
 use super::adaptive_gpu;
 use super::disc_shift;
-use super::{GatherParams, LensSpecialization, TileFeatures, WgpuRunner, eclipses_bokeh};
+use super::{
+    GatherParams, LensSpecialization, ResidentLayers, TileFeatures, WgpuRunner, eclipses_bokeh,
+};
 use crate::AdaptiveSampleBudget;
 use crate::convolve_settings::{ConvolveSettings, GlobalFlags};
 use crate::error::{Error, Result};
@@ -154,7 +156,7 @@ impl WgpuRunner {
         sample_budget: AdaptiveSampleBudget,
         lens: &ConvolveSettings,
         aperture: Option<&MipmapBuffer>,
-        layers: Option<&wgpu::Buffer>,
+        layers: Option<&ResidentLayers>,
         skipped_quadrants: Option<&[u32]>,
     ) -> Result<Array3<f32>> {
         let request = GatherRequest {
@@ -226,7 +228,7 @@ impl WgpuRunner {
             lens,
             aperture,
             fused_capped_circle,
-            layers,
+            layers: resident,
             skipped_quadrants,
         } = request;
         if skipped_quadrants.is_some_and(|skipped| skipped.len() != features.len()) {
@@ -244,26 +246,8 @@ impl WgpuRunner {
             use_integrals && aperture.is_some_and(|aperture| aperture_is_grouped(aperture, lens));
         let topology =
             self.integral_topology(width, height, use_integrals, geometry.max_storage)?;
-        let plain_circle = is_plain_circle(lens, aperture.is_some());
-        let use_fused_capped_circle = use_integrals
-            && plain_circle
-            && fused_capped_circle
-            && capped_pixels_dominate(prepared, max_radius_px);
-
-        let corrected_source = prepared.decontaminated_source(source);
-        let gather_source = corrected_source.as_ref().unwrap_or(source);
-        let source_data = gather_source.as_slice().ok_or(Error::NonContiguousArray)?;
-        let layers = self.upload_prepared_layers(prepared, layers)?;
-        let adaptive_gpu::GatherTextures {
-            textures:
-                [
-                    near_color_texture,
-                    far_color_texture,
-                    near_metadata_texture,
-                    far_metadata_texture,
-                ],
-            max_mip,
-        } = self.resident_layer_textures(prepared, &layers, use_integrals)?;
+        let layers =
+            self.upload_prepared_layers(prepared, resident.map(|resident| &resident.layers))?;
         let [near_nodes_buffer, far_nodes_buffer] = if use_integrals {
             self.build_gpu_integral_trees(
                 &layers,
@@ -279,8 +263,24 @@ impl WgpuRunner {
             ]
             .map(|label| self.storage_buffer(label, bytemuck::cast_slice(&[[0u32; 8]])))
         };
-        let source_texture =
-            self.upload_source_texture(width, height, bytemuck::cast_slice(source_data));
+        let plain_circle = is_plain_circle(lens, aperture.is_some());
+        let use_fused_capped_circle = use_integrals
+            && plain_circle
+            && fused_capped_circle
+            && capped_pixels_dominate(prepared, max_radius_px);
+
+        let adaptive_gpu::GatherTextures {
+            textures:
+                [
+                    near_color_texture,
+                    far_color_texture,
+                    near_metadata_texture,
+                    far_metadata_texture,
+                ],
+            max_mip,
+        } = self.resident_layer_textures(prepared, &layers, use_integrals)?;
+        let color = self.source_color(source, resident)?;
+        let source_texture = self.resident_source_texture(&color, &layers, (width, height))?;
         let aperture_texture = aperture
             .map(|aperture| self.upload_aperture_texture(aperture, lens, groups_aperture))
             .transpose()?;
@@ -377,6 +377,22 @@ impl WgpuRunner {
 }
 
 impl WgpuRunner {
+    /// Returns the buffer with the RGBA colour of `source`: that of the preparation when it is `resident`, else an upload.
+    ///
+    /// # Errors
+    /// Returns `NonContiguousArray` when `source` cannot be uploaded as it is.
+    fn source_color(
+        &self,
+        source: &Array3<f32>,
+        resident: Option<&ResidentLayers>,
+    ) -> Result<wgpu::Buffer> {
+        if let Some(resident) = resident {
+            return Ok(resident.color.clone());
+        }
+        let data = source.as_slice().ok_or(Error::NonContiguousArray)?;
+        Ok(self.storage_buffer("Adaptive gather source color", bytemuck::cast_slice(data)))
+    }
+
     /// Returns the search radii per tile of the prepared frame. When `lens` enables eclipsed bokeh, they are followed by
     /// the reach of the near map, which is uploaded and returned too.
     ///
@@ -500,8 +516,8 @@ struct GatherRequest<'a> {
     aperture: Option<&'a MipmapBuffer>,
     /// Whether the fused plain-circle Accurate specialization may be used.
     fused_capped_circle: bool,
-    /// GPU buffer that already holds the prepared layer pixels, from [`WgpuRunner::prepare_resident_layers`].
-    layers: Option<&'a wgpu::Buffer>,
+    /// GPU buffers of the preparation, from [`WgpuRunner::classify_and_prepare`]; without them the inputs are uploaded.
+    layers: Option<&'a ResidentLayers>,
     /// Quadrants per tile that the gather leaves unwritten; see
     /// [`WgpuRunner::gather_adaptive_frame_with_transmittance`].
     skipped_quadrants: Option<&'a [u32]>,

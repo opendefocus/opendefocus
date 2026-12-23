@@ -1,11 +1,10 @@
 //! Keep the reduced layers on the GPU between pyramid construction and gather.
 use super::{Error, PreparedLayers, PyramidParams, Result, WgpuRunner, get_aborted};
-use crate::runners::wgpu::dispatch_pass;
+use crate::runners::wgpu::{buffer_entry, dispatch_pass, view_entry};
+use std::borrow::Cow;
 
 /// Bytes of one prepared layer pixel in the reduction buffers: twelve floats.
 const LAYER_PIXEL_BYTES: u64 = 48;
-/// Bytes of one packed RGBA32F texel.
-const PACKED_TEXEL_BYTES: u64 = 16;
 
 /// The four reduced layer textures of a resident pyramid, with its highest mip index.
 pub(super) struct GatherTextures {
@@ -132,18 +131,21 @@ impl WgpuRunner {
                 level = reduced;
             }
             let edge_distances = if mip == 0 {
-                prepared.near_edge_distance.clone()
+                Cow::Borrowed(&prepared.near_edge_distance)
             } else {
-                vec![-1.0; (level.0 * level.1) as usize]
+                Cow::Owned(vec![-1.0; (level.0 * level.1) as usize])
             };
-            self.encode_level_packing(
+            let edge_distances = self.storage_buffer(
+                "Adaptive resident edge distances",
+                bytemuck::cast_slice(edge_distances.as_slice()),
+            );
+            self.encode_packing(
                 &mut encoder,
                 pack,
-                &source,
-                &edge_distances,
+                &[(1, &source), (6, &edge_distances)],
+                &textures.each_ref().map(|texture| mip_view(texture, mip)),
                 level,
-                (&textures, mip),
-            )?;
+            );
         }
         // Subsequent gather submissions on this queue consume these textures in order.
         self.queue.submit([encoder.finish()]);
@@ -161,23 +163,31 @@ impl WgpuRunner {
             "Adaptive near metadata",
             "Adaptive far metadata",
         ]
-        .map(|label| {
-            self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: mip_count,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba32Float,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_DST
-                    | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
-            })
+        .map(|label| self.create_packed_texture(label, (width, height), mip_count))
+    }
+
+    /// Creates an RGBA32F texture of `width` by `height` texels with `mip_count` levels that a packing pass can write.
+    fn create_packed_texture(
+        &self,
+        label: &'static str,
+        (width, height): (u32, u32),
+        mip_count: u32,
+    ) -> wgpu::Texture {
+        self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: mip_count,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
         })
     }
 
@@ -219,88 +229,86 @@ impl WgpuRunner {
         (target, (target_width, target_height))
     }
 
-    /// Records packing of one pyramid level into texture-ready buffers and their copy into mip `mip` of `textures`.
-    ///
-    /// # Errors
-    /// Returns `SizeLimitExceeded` when a packed level exceeds one storage binding.
-    fn encode_level_packing(
+    /// Records a pass of `pipeline`, which writes a `width` by `height` level from the storage `buffers` into the
+    /// storage textures `targets`, bound from binding 2 on.
+    fn encode_packing(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        pack: &wgpu::ComputePipeline,
-        source: &wgpu::Buffer,
-        edge_distances: &[f32],
-        (level_width, level_height): (u32, u32),
-        (textures, mip): (&[wgpu::Texture; 4], u32),
-    ) -> Result<()> {
-        // Buffer-to-texture copies require 256-byte rows, including odd widths.
-        let row_width = level_width.div_ceil(16) * 16;
-        let packed_size = u64::from(row_width) * u64::from(level_height) * PACKED_TEXEL_BYTES;
-        if packed_size > self.device.limits().max_storage_buffer_binding_size {
-            return Err(Error::SizeLimitExceeded);
-        }
-        let packed: [wgpu::Buffer; 4] = std::array::from_fn(|_| {
-            self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("Adaptive resident packed texture level"),
-                size: packed_size,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-                mapped_at_creation: false,
-            })
-        });
-        let edge_distance_buffer = self.storage_buffer(
-            "Adaptive resident edge distances",
-            bytemuck::cast_slice(edge_distances),
-        );
+        pipeline: &wgpu::ComputePipeline,
+        buffers: &[(u32, &wgpu::Buffer)],
+        targets: &[wgpu::TextureView],
+        (width, height): (u32, u32),
+    ) {
         let params = self.uniform_buffer(
             "Adaptive resident packing dimensions",
             bytemuck::bytes_of(&PyramidParams {
-                frame: [level_width, level_height, row_width, 0],
+                frame: [width, height, 0, 0],
             }),
         );
-        let group = self.buffer_bind_group(
-            "Adaptive resident packing bindings",
-            pack,
-            &[
-                (0, &params),
-                (1, source),
-                (2, &packed[0]),
-                (3, &packed[1]),
-                (4, &packed[2]),
-                (5, &packed[3]),
-                (6, &edge_distance_buffer),
-            ],
-        );
+        let entries: Vec<_> = [(0, &params)]
+            .iter()
+            .chain(buffers)
+            .map(|(binding, buffer)| buffer_entry(*binding, buffer))
+            .chain(
+                (2..)
+                    .zip(targets)
+                    .map(|(binding, view)| view_entry(binding, view)),
+            )
+            .collect();
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Adaptive resident packing bindings"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &entries,
+        });
         dispatch_pass(
             encoder,
             "Adaptive resident texture packing",
-            pack,
+            pipeline,
             &group,
-            [level_width.div_ceil(8), level_height.div_ceil(8)],
+            [width.div_ceil(8), height.div_ceil(8)],
         );
-        for (buffer, texture) in packed.iter().zip(textures) {
-            encoder.copy_buffer_to_texture(
-                wgpu::TexelCopyBufferInfo {
-                    buffer,
-                    layout: wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(row_width * PACKED_TEXEL_BYTES as u32),
-                        rows_per_image: Some(level_height),
-                    },
-                },
-                wgpu::TexelCopyTextureInfo {
-                    texture,
-                    mip_level: mip,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                wgpu::Extent3d {
-                    width: level_width,
-                    height: level_height,
-                    depth_or_array_layers: 1,
-                },
-            );
-        }
-        Ok(())
     }
+
+    /// Writes the source texture of the gather on the queue: the RGBA `color` of the `size` frame, with the prepared
+    /// colour of `layers` where a near surface covers the pixel.
+    ///
+    /// # Errors
+    /// Returns `AdaptiveClassifierUnavailable` without the pipeline.
+    pub(super) fn resident_source_texture(
+        &self,
+        color: &wgpu::Buffer,
+        layers: &wgpu::Buffer,
+        size: (u32, u32),
+    ) -> Result<wgpu::Texture> {
+        let pipeline = self
+            .adaptive_pack_source
+            .as_ref()
+            .ok_or(Error::AdaptiveClassifierUnavailable)?;
+        let texture = self.create_packed_texture("Adaptive gather source texture", size, 1);
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Adaptive source packing encoder"),
+            });
+        self.encode_packing(
+            &mut encoder,
+            pipeline,
+            &[(1, layers), (6, color)],
+            &[mip_view(&texture, 0)],
+            size,
+        );
+        self.queue.submit([encoder.finish()]);
+        Ok(texture)
+    }
+}
+
+/// Returns a view of mip `mip` of `texture` alone, which a pass can write.
+fn mip_view(texture: &wgpu::Texture, mip: u32) -> wgpu::TextureView {
+    texture.create_view(&wgpu::TextureViewDescriptor {
+        base_mip_level: mip,
+        mip_level_count: Some(1),
+        ..Default::default()
+    })
 }
 
 #[cfg(test)]
@@ -442,6 +450,85 @@ mod tests {
                 drop(bytes);
                 staging.unmap();
             }
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a hardware GPU; run with adaptive Metal checks"]
+    /// The source texture holds the prepared colour of every near pixel and the source elsewhere, as the host reference
+    /// computes it.
+    async fn hardware_source_texture_takes_the_cleaned_near_colour() {
+        /// Frame size, whose rows fill the 256 bytes that a texture readback is aligned to.
+        const SIZE: (u32, u32) = (32, 9);
+        let (width, height) = (SIZE.0 as usize, SIZE.1 as usize);
+        let runner = WgpuRunner::new_adaptive().await.expect("hardware GPU");
+        let source = ndarray::Array3::from_shape_fn((height, width, 4), |(y, x, channel)| {
+            (y * 40 + x * 3 + channel) as f32 * 0.37
+        });
+        let prepared = PreparedLayers {
+            width,
+            height,
+            near_edge_distance: vec![-1.0; width * height],
+            pixels: (0..width * height)
+                .map(|i| {
+                    let near_valid = [0.0, 0.3, 1.0][i % 3];
+                    AdaptiveLayerPixel {
+                        near_rgba: [i as f32, 2.0, 900.0, 1.0].map(|value| value * near_valid),
+                        far_rgba: [0.4; 4],
+                        near_coc: 3.0,
+                        far_coc: -2.0,
+                        near_valid,
+                        far_valid: 1.0,
+                    }
+                })
+                .collect(),
+        };
+        let color = runner.storage_buffer(
+            "Test source",
+            bytemuck::cast_slice(source.as_slice().unwrap()),
+        );
+        let layers = runner.upload_prepared_layers(&prepared, None).unwrap();
+        let texture = runner
+            .resident_source_texture(&color, &layers, SIZE)
+            .unwrap();
+        let staging = runner.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Source texture test readback"),
+            size: u64::from(SIZE.0 * SIZE.1) * 16,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = runner
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(SIZE.0 * 16),
+                    rows_per_image: Some(SIZE.1),
+                },
+            },
+            texture.size(),
+        );
+        let (sender, receiver) = futures_channel::oneshot::channel();
+        encoder.map_buffer_on_submit(&staging, wgpu::MapMode::Read, .., move |result| {
+            crate::runners::wgpu::complete_readback(sender, result);
+        });
+        runner.queue.submit([encoder.finish()]);
+        runner.wait_for_gpu().unwrap();
+        receiver.await.unwrap().unwrap();
+        let bytes = staging.slice(..).get_mapped_range().unwrap();
+        let expected = prepared.decontaminated_source(&source).unwrap();
+        for (actual, expected) in bytemuck::cast_slice::<u8, f32>(&bytes)
+            .iter()
+            .zip(&expected)
+        {
+            assert!(
+                (actual - expected).abs() <= 1e-6 * expected.abs(),
+                "{actual} != {expected}"
+            );
         }
     }
 }
