@@ -50,6 +50,28 @@ fn the_extension_mirrors_all_but_lights() {
     }
 }
 
+#[test]
+/// Every side is extended for the largest disc near it, however large the discs elsewhere are.
+fn the_extension_fits_the_discs_near_each_side() {
+    let mut coc = Array2::from_elem((200, 300), 2.0);
+    coc[[100, 70]] = -40.0;
+    coc[[190, 150]] = 25.0;
+    let mut settings = Settings::default();
+    let small = 2 + REACH_MARGIN;
+    assert_eq!(
+        edge_reach(&coc, &settings, 64.0),
+        [40 + REACH_MARGIN, small, small, 25 + REACH_MARGIN]
+    );
+    assert_eq!(
+        edge_reach(&coc, &settings, 16.0),
+        [small, small, small, 16 + REACH_MARGIN]
+    );
+    settings.non_uniform.axial_aberration.enable = true;
+    settings.non_uniform.axial_aberration.amount = 12.0;
+    // Discs twice as large: the one in the middle now counts for the bottom edge too.
+    assert_eq!(edge_reach(&coc, &settings, 64.0)[3], 80 + REACH_MARGIN);
+}
+
 /// Renders rows `rows` of `image` at the uniform CoC `coc` in `quality`; the other rows keep the source.
 async fn render(image: &Array3<f32>, coc: f32, quality: Quality, rows: [i32; 2]) -> Array3<f32> {
     let mut settings = Settings::default();

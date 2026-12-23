@@ -7,7 +7,7 @@ use super::{
     scatter::{self, astigmatic_stretch},
 };
 use crate::datamodel::{IVector4, Settings};
-use ndarray::{Array2, Array3};
+use ndarray::{Array2, Array3, s};
 use std::ops::Range;
 
 /// Index of the alpha channel.
@@ -21,10 +21,56 @@ const LIGHT_AREA: f32 = 0.25;
 /// Smallest half width in pixels of the window a pixel's brightness is compared with.
 const MIN_WINDOW: usize = 2;
 
-/// Returns how far in pixels a disc of `coc` can reach, at most that of `max_radius`: axial aberration enlarges
-/// channels and astigmatism stretches discs.
-fn disc_reach(coc: &Array2<f32>, settings: &Settings, max_radius: f32) -> i32 {
-    let largest = coc.iter().fold(0.0_f32, |max, value| max.max(value.abs()));
+/// Discs that touch an edge count for it, and so do those that reach a pixel whose own window crosses it: the front
+/// coverage is weighed over a disc as large as the largest that arrives.
+const REACHES_TO_EDGE: f32 = 2.0;
+
+/// Returns the largest absolute value of `coc` in every row and in every column.
+fn largest_per_line(coc: &Array2<f32>) -> [Vec<f32>; 2] {
+    /// Values compared at a time, so that the compiler uses vector instructions.
+    const LANES: usize = 8;
+    let (height, width) = coc.dim();
+    let scan = |rows: Range<usize>| {
+        let mut columns = vec![0.0_f32; width];
+        let largest: Vec<f32> = coc
+            .slice(s![rows, ..])
+            .rows()
+            .into_iter()
+            .map(|row| {
+                let mut lanes = [0.0_f32; LANES];
+                for (start, columns) in (0..width).step_by(LANES).zip(columns.chunks_mut(LANES)) {
+                    let values = row.slice(s![start..start + columns.len()]);
+                    for ((column, lane), value) in columns.iter_mut().zip(&mut lanes).zip(values) {
+                        *column = column.max(value.abs());
+                        *lane = lane.max(value.abs());
+                    }
+                }
+                lanes.into_iter().fold(0.0, f32::max)
+            })
+            .collect();
+        (largest, columns)
+    };
+    let mut rows = Vec::with_capacity(height);
+    let mut columns = vec![0.0_f32; width];
+    let band = height.div_ceil(crate::parallel::thread_count()).max(1);
+    let scan = &scan;
+    let bands = (0..height)
+        .step_by(band)
+        .map(|start| move || scan(start..(start + band).min(height)))
+        .collect();
+    for (band_rows, band_columns) in crate::parallel::run_all(bands) {
+        rows.extend(band_rows);
+        for (column, value) in columns.iter_mut().zip(band_columns) {
+            *column = column.max(value);
+        }
+    }
+    [rows, columns]
+}
+
+/// Returns how many pixels beside the left, top, right and bottom edge of the frame its discs need: the reach of the
+/// largest disc near that edge, at most that of `max_radius`. Axial aberration enlarges channels and astigmatism
+/// stretches discs.
+fn edge_reach(coc: &Array2<f32>, settings: &Settings, max_radius: f32) -> [i32; 4] {
     let (axial, astigmatism) = (
         &settings.non_uniform.axial_aberration,
         &settings.non_uniform.astigmatism,
@@ -36,7 +82,23 @@ fn disc_reach(coc: &Array2<f32>, settings: &Settings, max_radius: f32) -> i32 {
     if astigmatism.enable {
         scale *= astigmatic_stretch(astigmatism.amount, 1.0);
     }
-    (largest.min(max_radius) * scale).ceil() as i32 + REACH_MARGIN
+    let side = |lines: &mut dyn Iterator<Item = &f32>| {
+        lines.enumerate().fold(0, |reach, (distance, largest)| {
+            let disc = (largest.min(max_radius) * scale).ceil() + REACH_MARGIN as f32;
+            if (distance as f32) < REACHES_TO_EDGE * disc {
+                reach.max(disc as i32)
+            } else {
+                reach
+            }
+        })
+    };
+    let [rows, columns] = largest_per_line(coc);
+    [
+        side(&mut columns.iter()),
+        side(&mut rows.iter()),
+        side(&mut columns.iter().rev()),
+        side(&mut rows.iter().rev()),
+    ]
 }
 
 /// Sums over windows of the brightness and the alpha of a part of the source.
@@ -139,41 +201,50 @@ fn pad(source: &SourceFrame, rows: [usize; 2], columns: [usize; 2]) -> SourceFra
             .map(|(rows, columns)| move || Strip::new(source, rows, columns))
             .into(),
     );
-    let position = |index: usize| {
-        let (y, x) = (index / padded_width, index % padded_width);
-        (y as i64 - rows[0] as i64, x as i64 - columns[0] as i64)
-    };
-    let inside = |(y, x): (i64, i64)| (mirrored(y, height), mirrored(x, width));
     let mut rgba = Array3::zeros((padded_height, padded_width, 4));
     let mut coc = Array2::zeros((padded_height, padded_width));
-    if let (Some(colours), Some(cocs)) = (rgba.as_slice_mut(), coc.as_slice_mut()) {
-        crate::parallel::fill_bands(colours, 4 * padded_width, |first, band| {
-            for (offset, colour) in band.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                let (y, x) = position(first / 4 + offset);
-                let at = inside((y, x));
-                let strip = if y < 0 {
-                    0
-                } else if y >= height as i64 {
-                    1
-                } else if x < 0 {
-                    2
-                } else if x >= width as i64 {
-                    3
-                } else {
-                    for (channel, value) in colour.iter_mut().enumerate() {
-                        *value = source.rgba[[at.0, at.1, channel]];
-                    }
-                    continue;
+    let (Some(colours), Some(cocs)) = (rgba.as_slice_mut(), coc.as_slice_mut()) else {
+        return SourceFrame { rgba, coc };
+    };
+    let line = |first: usize| first as i64 - rows[0] as i64;
+    crate::parallel::fill_bands(colours, 4 * padded_width, |first, band| {
+        for (offset, row) in band.chunks_exact_mut(4 * padded_width).enumerate() {
+            let y = line(first / (4 * padded_width) + offset);
+            let inside = mirrored(y, height);
+            let whole_row = match y {
+                ..0 => Some(&strips[0]),
+                y if y >= height as i64 => Some(&strips[1]),
+                _ => None,
+            };
+            for (x, colour) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let x = x as i64 - columns[0] as i64;
+                let strip = match (whole_row, x) {
+                    (Some(strip), _) => strip,
+                    (None, ..0) => &strips[2],
+                    (None, x) if x >= width as i64 => &strips[3],
+                    _ => continue,
                 };
-                colour.copy_from_slice(&strips[strip].without_light(source, at));
+                *colour = strip.without_light(source, (inside, mirrored(x, width)));
             }
-        });
-        crate::parallel::fill_bands(cocs, padded_width, |first, band| {
-            for (offset, coc) in band.iter_mut().enumerate() {
-                *coc = source.coc[inside(position(first + offset))];
+            if whole_row.is_none() {
+                let frame = &mut row[4 * columns[0]..4 * (columns[0] + width)];
+                let line = source.rgba.slice(s![inside, .., ..]);
+                for (value, source) in frame.iter_mut().zip(line) {
+                    *value = *source;
+                }
             }
-        });
-    }
+        }
+    });
+    crate::parallel::fill_bands(cocs, padded_width, |first, band| {
+        for (offset, row) in band.chunks_exact_mut(padded_width).enumerate() {
+            let line = source
+                .coc
+                .row(mirrored(line(first / padded_width + offset), height));
+            for (x, coc) in row.iter_mut().enumerate() {
+                *coc = line[mirrored(x as i64 - columns[0] as i64, width)];
+            }
+        }
+    });
     SourceFrame { rgba, coc }
 }
 
@@ -185,11 +256,11 @@ pub(super) fn extend(
     settings: &Settings,
     max_radius: f32,
 ) -> (FrameGeometry, SourceFrame) {
-    let reach = disc_reach(&source.coc, settings, max_radius);
+    let reach = edge_reach(&source.coc, settings, max_radius);
     let (full, requested) = (frame.full, frame.requested);
     // Astigmatism warps sources from anywhere in the frame, so every region of it sees the same extension.
     let whole = astigmatism_active(settings);
-    let missing = |distance: i32| {
+    let missing = |reach: i32, distance: i32| {
         if whole {
             reach
         } else {
@@ -197,10 +268,10 @@ pub(super) fn extend(
         }
     };
     let extended = IVector4 {
-        x: full.x - missing(requested.x - full.x),
-        y: full.y - missing(requested.y - full.y),
-        z: full.z + missing(full.z - requested.z),
-        w: full.w + missing(full.w - requested.w),
+        x: full.x - missing(reach[0], requested.x - full.x),
+        y: full.y - missing(reach[1], requested.y - full.y),
+        z: full.z + missing(reach[2], full.z - requested.z),
+        w: full.w + missing(reach[3], full.w - requested.w),
     };
     if extended == full {
         return (frame, source);
