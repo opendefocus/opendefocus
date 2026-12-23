@@ -29,6 +29,23 @@ bd.setValue(7)
 print("BITDEPTH", bd.getOptions() if bd else None)
 w.connectInput(0, node)
 app1.render(w, 1, 1)
+
+# A project saved by v0.4.0 holds a Gamma value, which the plugin no longer has. Natron saves changed
+# values only, so changing Size Multiplier and renaming it in the file gives such a project, in which
+# Size Multiplier is back at its default. It must open and render like the project above.
+project = os.environ["OPENDEFOCUS_NATRON_PROJECT"]
+node.getParam("sizeMultiplier").setValue(2.0)
+w.getParam("filename").setValue(os.environ["OPENDEFOCUS_NATRON_PROJECT_OUT"])
+writer = w.getScriptName()
+print("SAVED", app1.saveProject(project))
+with open(project, encoding="utf-8") as saved:
+    text = saved.read()
+if "sizeMultiplier" not in text:
+    raise SystemExit("The project does not hold the changed Size Multiplier")
+with open(project, "w", encoding="utf-8") as saved:
+    saved.write(text.replace("sizeMultiplier", "gamma"))
+app2 = app1.loadProject(project)
+app2.render(app2.getNode(writer), 1, 1)
 print("DONE")
 sys.stdout.flush()
 quit()

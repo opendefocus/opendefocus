@@ -143,23 +143,23 @@ pub(super) fn reaches_edge_groups(features: &[TileFeatures]) -> bool {
 }
 
 /// Whether the integral trees carry the deviation of their colours: unless an aperture image decides, when some disc
-/// reaches the edge groups, or the spherical aberration weighs nodes by that deviation (it is on and some tile holds a
-/// disc large enough to show the profile, `SPHERICAL_FADE_FROM` of the shader).
+/// reaches the edge groups, or spherical aberration or shimmer weighs nodes by that deviation (one is on and some tile holds a
+/// disc large enough to show it, `SPHERICAL_FADE_FROM` of the shader).
 pub(super) fn needs_node_deviations(
     circular: bool,
     features: &[TileFeatures],
     lens: Option<&ConvolveSettings>,
 ) -> bool {
-    let spherical = lens.is_some_and(|lens| {
+    let patterned = lens.is_some_and(|lens| {
         NonUniformFlags::from_bits_retain(lens.non_uniform_flags)
-            .contains(NonUniformFlags::SPHERICAL_ENABLED)
+            .intersects(NonUniformFlags::SPHERICAL_ENABLED | NonUniformFlags::SHIMMER_ENABLED)
             && features.iter().any(|tile| {
                 tile.values[..2].iter().any(|coc| {
                     coc.abs() * lens.full_size_scale >= crate::spherical::SPHERICAL_FADE_FROM
                 })
             })
     });
-    (circular && reaches_edge_groups(features)) || spherical
+    (circular && reaches_edge_groups(features)) || patterned
 }
 
 /// Returns true when most valid near pixels sit at the radius cap, where the fused capped-circle

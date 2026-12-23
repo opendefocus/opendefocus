@@ -12,6 +12,7 @@ mod resources;
 /// Submission of streamed gather and compaction passes.
 mod submission;
 
+use super::shimmer::ShimmerPattern;
 use crate::{
     AdaptiveSampleBudget, convolve_settings::ConvolveSettings, datamodel::IVector4,
     renders::resize::MipmapBuffer,
@@ -102,6 +103,8 @@ struct StreamDestination<'a> {
     sample_offsets: &'a wgpu::Buffer,
     /// Near map of eclipsed bokeh, when enabled.
     near_map: Option<&'a wgpu::TextureView>,
+    /// Shimmer pattern, when enabled.
+    shimmer: Option<ShimmerPattern>,
     /// Aperture resources.
     aperture: &'a StreamAperture,
     /// Streamed convolution pipeline.
@@ -183,12 +186,12 @@ struct StreamAperture {
 }
 
 impl WgpuRunner {
-    /// Records a compute pass that compacts the accumulated output (72 floats per pixel) into 4 RGBA floats per pixel.
+    /// Records a compute pass that compacts the accumulated output (74 floats per pixel) into 4 RGBA floats per pixel.
     /// # Errors
     /// Returns `InvalidDimensions` when `pixels` is zero or a buffer has the wrong size, and `SizeLimitExceeded` when the dispatch exceeds the workgroup limit.
     fn encode_stream_compaction(
         &self,
-        encoder: &mut wgpu::CommandEncoder,
+        encoder: &mut super::recorder::PassRecorder<'_>,
         accumulator: &wgpu::Buffer,
         compact: &wgpu::Buffer,
         pixels: u64,
@@ -225,13 +228,12 @@ impl WgpuRunner {
                 },
             ],
         });
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("Compact adaptive streamed output"),
-            timestamp_writes: None,
-        });
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, &bind_group, &[]);
-        pass.dispatch_workgroups(workgroups, 1, 1);
+        encoder.dispatch(
+            "Compact adaptive streamed output",
+            pipeline,
+            &bind_group,
+            [workgroups, 1],
+        );
         Ok(())
     }
 

@@ -25,12 +25,19 @@ mod prepare;
 mod preview;
 /// Mip pyramid reduction and packing dispatch.
 mod pyramid;
+/// Command recording that notices passes the system aborted.
+mod recorder;
+/// The shimmer pattern as a texture.
+mod shimmer;
 
 pub(crate) use adaptive_streaming::{StreamGather, StreamSource};
 use aperture_cache::CachedAperture;
 pub(crate) use gather::GATHER_OUTPUT_CHANNELS;
 use gather::GatherPipelines;
-use pipelines::{LensSpecialization, NEAR_MAP_BINDING, eclipses_bokeh};
+use pipelines::{
+    LensSpecialization, NEAR_MAP_BINDING, SHIMMER_BINDING, SHIMMER_SAMPLER_BINDING, eclipses_bokeh,
+};
+use recorder::{PassRecorder, UncheckedPasses};
 #[cfg(test)]
 #[path = "adaptive_streaming_gpu_tests.rs"]
 /// Hardware tests for streamed gathers.
@@ -146,8 +153,8 @@ struct GatherParams {
     tile_origin: [u32; 2],
     /// 1 when the source alpha is opaque everywhere, which enables opaque coverage restore.
     source_opaque: u32,
-    /// Explicit padding that keeps the uniform layout aligned.
-    _tile_padding: u32,
+    /// First pixel row of the band this dispatch covers.
+    first_row: u32,
     /// Sample counts for the smooth and detail tiers, followed by their offsets in the sample table.
     samples: [u32; 4],
     /// Gather radii in pixels, in the order the gather shader reads them.
@@ -168,6 +175,8 @@ struct PreviewParams {
     ring: [f32; 4],
     /// Colour parameters of the preview.
     color: [f32; 4],
+    /// Onion ring count and intensity of the preview lens.
+    onion: [f32; 4],
 }
 
 #[derive(Debug, Clone)]
@@ -213,6 +222,8 @@ pub struct WgpuRunner {
     /// Last apertures built and their inputs, most recently used first, reused while they are unchanged. Clones of
     /// the runner share them.
     aperture_cache: std::sync::Arc<std::sync::Mutex<Vec<CachedAperture>>>,
+    /// Last shimmer pattern uploaded and its softness, reused while that is unchanged. Clones of the runner share it.
+    shimmer: std::sync::Arc<std::sync::Mutex<Option<(f32, shimmer::ShimmerPattern)>>>,
     /// Accurate gather for streamed source cores, built on first use.
     adaptive_convolution_stream_high: std::sync::Arc<
         std::sync::Mutex<std::collections::HashMap<LensSpecialization, wgpu::ComputePipeline>>,
@@ -223,6 +234,10 @@ pub struct WgpuRunner {
     adaptive_preview: std::sync::OnceLock<wgpu::ComputePipeline>,
     /// Diffusion and bloom pipelines, built on first use.
     post: std::sync::OnceLock<post::PostPipelines>,
+    /// Pipeline that counts finished passes, built on first use.
+    pass_mark: std::sync::OnceLock<wgpu::ComputePipeline>,
+    /// Submitted passes that the next wait checks. Clones of the runner share them, as they share the queue.
+    unchecked_passes: std::sync::Arc<UncheckedPasses>,
     /// Sample offset table buffer, created by `new_adaptive`.
     adaptive_sample_offsets: Option<wgpu::Buffer>,
     /// Name of the graphics backend, such as Metal.
@@ -334,23 +349,6 @@ pub(crate) fn view_entry(binding: u32, view: &wgpu::TextureView) -> wgpu::BindGr
     }
 }
 
-/// Records one compute pass that runs `pipeline` with `bind_group` over `workgroups` groups.
-pub(crate) fn dispatch_pass(
-    encoder: &mut wgpu::CommandEncoder,
-    label: &'static str,
-    pipeline: &wgpu::ComputePipeline,
-    bind_group: &wgpu::BindGroup,
-    workgroups: [u32; 2],
-) {
-    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-        label: Some(label),
-        timestamp_writes: None,
-    });
-    pass.set_pipeline(pipeline);
-    pass.set_bind_group(0, bind_group, &[]);
-    pass.dispatch_workgroups(workgroups[0], workgroups[1], 1);
-}
-
 impl WgpuRunner {
     /// Creates a read-only storage buffer holding `contents`.
     pub(crate) fn storage_buffer(&self, label: &'static str, contents: &[u8]) -> wgpu::Buffer {
@@ -406,13 +404,13 @@ impl WgpuRunner {
         })
     }
 
-    /// Blocks until all submitted GPU work has finished.
+    /// Blocks until all submitted GPU work has finished, and checks that every pass ran to its end.
     ///
     /// # Errors
-    /// Returns an error when the device cannot be polled.
+    /// Returns `GpuWorkIncomplete` when the system aborted a pass, or an error when the device cannot be polled.
     pub(crate) fn wait_for_gpu(&self) -> Result<()> {
         self.device.poll(wgpu::PollType::wait_indefinitely())?;
-        Ok(())
+        self.unchecked_passes.check()
     }
 
     /// Creates a runner on the first suitable WGPU adapter. On macOS only the Metal backend is used; elsewhere all backends are tried.
@@ -497,10 +495,13 @@ impl WgpuRunner {
             adaptive_convolution_circle_fused: Default::default(),
             integral_topology_cache: std::sync::Arc::default(),
             aperture_cache: std::sync::Arc::default(),
+            shimmer: std::sync::Arc::default(),
             adaptive_convolution_stream_high: std::sync::Arc::default(),
             adaptive_stream_compact: std::sync::OnceLock::new(),
             adaptive_preview: std::sync::OnceLock::new(),
             post: std::sync::OnceLock::new(),
+            pass_mark: std::sync::OnceLock::new(),
+            unchecked_passes: std::sync::Arc::default(),
             adaptive_sample_offsets: None,
             backend_name,
             adapter_name,

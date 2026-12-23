@@ -108,8 +108,23 @@ pub fn validate_adaptive_settings(settings: &datamodel::Settings) -> Result<()> 
     if !settings.render.center.x.is_finite() || !settings.render.center.y.is_finite() {
         return reject("lens center must be finite");
     }
+    validate_highlight_boost(&defocus.highlight_boost)?;
     validate_lens_effects(&settings.non_uniform)?;
     validate_post_effects(&settings.post)
+}
+
+/// Rejects an enabled highlight boost with a non-finite or negative parameter.
+///
+/// # Errors
+/// Returns [`Error::AdaptiveSettingsUnsupported`] when a parameter is rejected.
+fn validate_highlight_boost(boost: &datamodel::HighlightBoost) -> Result<()> {
+    let valid = |value: f32| value.is_finite() && value >= 0.0;
+    if boost.enable && !(valid(boost.amount) && valid(boost.threshold) && valid(boost.maximum)) {
+        return reject(
+            "highlight boost amount, threshold and maximum must be finite and nonnegative",
+        );
+    }
+    Ok(())
 }
 
 /// Largest magnitude of the lateral chromatic aberration amount, as a share of the frame diagonal.
@@ -225,6 +240,21 @@ fn validate_lens_effects(lens: &datamodel::non_uniform::Settings) -> Result<()> 
     }
     if lens.spherical_aberration.enable && !lens.spherical_aberration.amount.is_finite() {
         return reject("spherical aberration amount must be finite");
+    }
+    if lens.shimmer.enable
+        && ![
+            lens.shimmer.amount,
+            lens.shimmer.color,
+            lens.shimmer.softness,
+            lens.shimmer.angle,
+        ]
+        .iter()
+        .all(|value| value.is_finite())
+    {
+        return reject("shimmer amount, color, softness and angle must be finite");
+    }
+    if lens.shimmer.enable && !(lens.shimmer.scale.is_finite() && lens.shimmer.scale > 0.0) {
+        return reject("shimmer scale must be positive");
     }
     if lens.axial_aberration.enable {
         if !lens.axial_aberration.amount.is_finite() {

@@ -1,10 +1,10 @@
 //! Hardware tests of lens effects against analytic probes and point-spread checks.
 use crate::convolve_settings::ConvolveSettings;
 use bytemuck::Zeroable;
-use ndarray::Array3;
+use ndarray::{Array2, Array3};
 
 use crate::AdaptiveSampleBudget;
-use crate::runners::adaptive::AdaptiveLayerPixel;
+use crate::runners::adaptive::{AdaptiveLayerPixel, CocPolarity};
 
 use super::frozen;
 use super::references::{assert_close, assert_probes, disc_coverage, max_abs_diff, moments};
@@ -588,6 +588,52 @@ async fn hardware_negative_amounts_reverse_lens_effects() {
             render(effect, -0.7, corner).await,
         );
         assert!(max_abs_diff(&positive, &negative) > 1e-3, "effect {effect}");
+    }
+}
+
+/// Axial aberration keeps every channel of a flat field whose surface crosses the focus, for all colour pairings and
+/// amounts whose radii shrink, vanish and turn over. A centre just inside the focus once took the near surface's colour
+/// from its neighbours, whose shrunk discs did not reach it: those channels became zero (#41). Unified renders such
+/// regions with this exact gather too.
+#[tokio::test]
+#[ignore = "requires an available hardware GPU"]
+async fn hardware_axial_aberration_keeps_every_channel_across_the_focus() {
+    const GREY: f32 = 0.5;
+    let (w, h) = (96usize, 32usize);
+    let source = Array3::from_shape_fn((h, w, 4), |(_, _, c)| if c == 3 { 1.0 } else { GREY });
+    let coc = Array2::from_shape_fn((h, w), |(_, x)| (x as f32 - 47.3) * 0.13);
+    let features = vec![feature(-8.0, 8.0, 2.0); w.div_ceil(16) * h.div_ceil(16)];
+    let runner = runner().await;
+    let prepared = runner
+        .prepare_adaptive_layers(&source, &coc, 8.0, CocPolarity::PositiveForeground)
+        .await
+        .unwrap();
+    let mut settings = effect_settings(3, (w, h), (48.0, 16.0));
+    let cases = [0, 1, 2].into_iter().flat_map(|color_type| {
+        [-10.0_f32, -4.0, -1.0, 2.0, 6.0, 9.0].map(|amount| (color_type, amount))
+    });
+    for (color_type, amount) in cases {
+        settings.non_uniform.axial_aberration.color_type = color_type;
+        settings.non_uniform.axial_aberration.amount = amount;
+        let lens = lens_for(&settings, (w, h), None);
+        let output = runner
+            .gather_adaptive_frame_with_lens(
+                &source,
+                &prepared,
+                &features,
+                8.0,
+                high(),
+                Some(&lens),
+            )
+            .await
+            .unwrap();
+        for ((y, x, channel), &value) in output.indexed_iter() {
+            assert!(
+                (value - source[[y, x, channel]]).abs() < 1e-3,
+                "type {color_type} amount {amount}: channel {channel} at ({x}, {y}), CoC {}: {value}",
+                coc[[y, x]]
+            );
+        }
     }
 }
 

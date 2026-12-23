@@ -80,7 +80,7 @@ pub(super) async fn render_streamed(
     );
     copy_region(
         image,
-        origin(&full),
+        origin(&frame.image),
         &streamed.view(),
         origin(&repair),
         &requested,

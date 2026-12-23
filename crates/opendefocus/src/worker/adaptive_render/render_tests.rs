@@ -323,6 +323,8 @@ async fn hardware_large_astigmatic_roi_retains_full_frame_context() {
 #[ignore = "requires a hardware GPU"]
 /// Hardware check that a forced astigmatic stream matches the single-pass ROI.
 async fn hardware_forced_astigmatic_stream_matches_single_pass_roi() {
+    /// Source pixels per operation that force the extended frame into streamed parts.
+    const PIXEL_LIMIT: usize = 20_000;
     let (width, height) = (136usize, 100usize);
     let mut settings = Settings::default();
     settings.defocus.set_defocus_mode(DefocusMode::Depth);
@@ -344,6 +346,20 @@ async fn hardware_forced_astigmatic_stream_matches_single_pass_roi() {
     settings.render.set_farm_quality(Quality::Accurate);
     let runner = WgpuRunner::new_adaptive().await.unwrap();
 
+    // The planner splits the frame that `frame_edge` extended, by the largest CoC of the fixture.
+    let whole = RenderSpecs::from_rects(
+        glam::IVec4::new(0, 0, width as i32, height as i32),
+        glam::IVec4::new(0, 0, width as i32, height as i32),
+    );
+    let (extended, _) = super::frame_edge::extend(
+        super::FrameGeometry::new(&whole, (height, width, 4)).unwrap(),
+        super::SourceFrame {
+            rgba: Array3::zeros((height, width, 4)),
+            coc: Array2::from_elem((height, width), 8.0),
+        },
+        &settings,
+        8.0,
+    );
     let mut unwarped = settings.clone();
     unwarped.non_uniform.astigmatism.enable = false;
     let halo = i32::try_from(
@@ -351,14 +367,9 @@ async fn hardware_forced_astigmatic_stream_matches_single_pass_roi() {
     )
     .unwrap();
     let regions = plan_source_regions_with_core_limit(
-        &IVector4 {
-            x: 0,
-            y: 0,
-            z: width as i32,
-            w: height as i32,
-        },
+        &extended.full,
         halo,
-        12_000,
+        PIXEL_LIMIT,
         pixels_per_budget(
             runner.device.limits().max_storage_buffer_binding_size,
             ADAPTIVE_OUTPUT_BYTES_PER_PIXEL,
@@ -418,7 +429,7 @@ async fn hardware_forced_astigmatic_stream_matches_single_pass_roi() {
         streamed.view_mut(),
         Some(coc),
         None,
-        12_000,
+        PIXEL_LIMIT,
     )
     .await
     .unwrap();

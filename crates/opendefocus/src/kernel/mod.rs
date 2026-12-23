@@ -28,6 +28,8 @@ pub const ADAPTIVE_PYRAMID_WGSL: &str = include_str!("shaders/adaptive_pyramid.w
 pub const ADAPTIVE_CLASSIFIER_WGSL: &str = include_str!("shaders/adaptive_classifier.wgsl");
 /// WGSL source of the layer preparation kernel, embedded at compile time.
 pub const ADAPTIVE_PREPARE_WGSL: &str = include_str!("shaders/adaptive_prepare.wgsl");
+/// WGSL source of the count of finished passes, embedded at compile time.
+pub const ADAPTIVE_PASS_MARK_WGSL: &str = include_str!("shaders/adaptive_pass_mark.wgsl");
 /// WGSL source of the integral tree builder, embedded at compile time.
 pub const ADAPTIVE_INTEGRAL_TREE_WGSL: &str = include_str!("shaders/adaptive_integral_tree.wgsl");
 /// WGSL source of the focal and bokeh preview kernel, embedded at compile time.

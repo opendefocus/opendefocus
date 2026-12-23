@@ -184,7 +184,7 @@ fn to_halves(texels: &[Texel]) -> Vec<[u16; 4]> {
 
 /// Rounds a non-negative `value` to a half float. Values below the smallest normal half become zero, and values above
 /// the largest become that.
-fn to_half(value: f32) -> u16 {
+pub(crate) fn to_half(value: f32) -> u16 {
     /// Smallest normal half float.
     const SMALLEST: f32 = 6.103_515_6e-5;
     /// Largest half float.
