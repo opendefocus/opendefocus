@@ -8,6 +8,7 @@
 pub mod abort;
 /// Error type and `Result` alias returned by the public API.
 mod error;
+#[cfg(feature = "wgpu")]
 /// Embedded WGSL shader sources and the kernel constants that name them.
 mod kernel;
 /// Band-wise work on several threads.
@@ -16,10 +17,12 @@ mod parallel;
 mod post;
 /// Public renderer object and its render entry points.
 mod renderer;
+#[cfg(feature = "wgpu")]
 /// Host-side preparation of filters, image resizing and mip chains.
 mod renders;
 /// Render backends: the WGPU runner and the adaptive pipeline stages.
 mod runners;
+#[cfg(feature = "wgpu")]
 /// Radial brightness profile of defocused discs under spherical aberration.
 mod spherical;
 #[cfg(test)]
@@ -48,13 +51,16 @@ mod convolve_settings;
 /// Exported datastructure containing all settings for configuring the convolution
 pub mod datamodel;
 
+#[cfg(feature = "wgpu")]
 use crate::kernel::{
     ACCURATE_DETAIL_OFFSET, ACCURATE_DETAIL_POINTS, ACCURATE_SMOOTH_OFFSET, ACCURATE_SMOOTH_POINTS,
     FAST_DETAIL_OFFSET, FAST_DETAIL_POINTS, FAST_SMOOTH_OFFSET, FAST_SMOOTH_POINTS,
 };
 #[cfg(feature = "wgpu")]
 use crate::runners::WgpuRunner;
-use datamodel::render::{FilterMode, Quality};
+use datamodel::render::FilterMode;
+#[cfg(feature = "wgpu")]
+use datamodel::render::Quality;
 use ndarray::Array2;
 
 /// Returns whether the settings request the generated bokeh filter preview: the preview flag is set and the filter mode is `BokehCreator`.
@@ -63,6 +69,7 @@ pub(crate) fn is_bokeh_filter_preview(settings: &datamodel::Settings) -> bool {
         && FilterMode::try_from(settings.render.filter.mode).ok() == Some(FilterMode::BokehCreator)
 }
 
+#[cfg(feature = "wgpu")]
 /// Per-tile sample counts for the adaptive gather.
 ///
 /// Fast selects sampled gathers. The Accurate budget identifies exact
@@ -79,6 +86,7 @@ pub struct AdaptiveSampleBudget {
     detail_offset: u32,
 }
 
+#[cfg(feature = "wgpu")]
 impl AdaptiveSampleBudget {
     /// Select the fixed adaptive gather budget for a renderer quality.
     #[must_use]
@@ -132,6 +140,7 @@ fn adaptive_filter_resolution(settings: &datamodel::Settings) -> glam::UVec2 {
     glam::UVec2::new(bounds[2] - bounds[0], bounds[3] - bounds[1])
 }
 
+#[cfg(feature = "wgpu")]
 /// Largest accepted effective defocus radius in pixels.
 const MAX_EFFECTIVE_RADIUS: f32 = 16384.0;
 
