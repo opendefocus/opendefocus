@@ -1,6 +1,7 @@
 //! Entry point of `cargo xtask`. It parses the command line, then runs each requested
 //! build, test, packaging, release or benchmark task in a fixed order.
 mod bench;
+mod browser_shaders;
 mod compile;
 mod consts;
 mod fixtures;
@@ -18,6 +19,7 @@ mod util;
 use std::path::PathBuf;
 
 use crate::{
+    browser_shaders::validate_shaders_in_browser,
     compile::{compile_cli, compile_ui, compile_web, run_ui, validate_gpu_shaders},
     installer_test::test_installer,
     license::fetch_licenses,
@@ -66,6 +68,10 @@ struct Args {
     /// Validate the native WGSL shaders
     #[clap(short, long, action=ArgAction::SetTrue, requires = "compile")]
     gpu: bool,
+
+    /// Compile the WGSL shaders with the compiler of a Chromium browser, given its executable
+    #[clap(long, value_name = "BROWSER", num_args = 0..=1, default_missing_value = "google-chrome")]
+    browser_shaders: Option<String>,
 
     /// Build the `OpenFX` bundle `OpenDefocus.ofx.bundle` for the host platform
     #[clap(long, action=ArgAction::SetTrue)]
@@ -194,6 +200,10 @@ async fn main() -> Result<()> {
         if args.ui {
             compile_ui()?;
         }
+    }
+
+    if let Some(browser) = args.browser_shaders {
+        validate_shaders_in_browser(&browser)?;
     }
 
     if let Some(licenses_path) = args.create_licenses {
