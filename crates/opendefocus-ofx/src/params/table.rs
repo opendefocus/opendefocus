@@ -7,6 +7,7 @@ use super::{
 };
 
 mod highlight_boost;
+mod onion_rings;
 
 /// Parameters exposed by the plugin, in display order.
 ///
@@ -437,6 +438,8 @@ pub const PARAMS: &[ParamDef] = &[
         group: "bokeh",
         apply: |s, v| s.bokeh.noise.seed = int(v) as u32,
     },
+    onion_rings::COUNT,
+    onion_rings::INTENSITY,
     ParamDef {
         name: "catseyeEnable",
         label: "Enable",

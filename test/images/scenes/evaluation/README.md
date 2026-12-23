@@ -3,6 +3,8 @@
 Renderer checkpoint: `c54e2342d2d5551eb5a21e911450198020506cba` (forge `main`).
 CPU native and Apple M1/Metal, macOS arm64, High quality, direct signed CoC, maximum radius 24 px,
 gamma 1. The renderer revision, evaluation checkout, backend and settings are recorded in `cpu_metadata.json` and `gpu_metadata.json`.
+At that revision `coc.exr` was negative near, the opposite of the sign the renderer expects and of the current files,
+so the renders show the scenes with their depth order reversed.
 The renderer sources were unchanged; the fixture/evaluator files were local
 additions at the time of this snapshot. Run the example to reproduce the gallery
 and retain the full float32 output EXRs locally.

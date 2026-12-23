@@ -8,6 +8,7 @@
 pub mod abort;
 /// Error type and `Result` alias returned by the public API.
 mod error;
+#[cfg(feature = "wgpu")]
 /// Embedded WGSL shader sources and the kernel constants that name them.
 mod kernel;
 /// Band-wise work on several threads.
@@ -16,10 +17,12 @@ mod parallel;
 mod post;
 /// Public renderer object and its render entry points.
 mod renderer;
+#[cfg(feature = "wgpu")]
 /// Host-side preparation of filters, image resizing and mip chains.
 mod renders;
 /// Render backends: the WGPU runner and the adaptive pipeline stages.
 mod runners;
+#[cfg(feature = "wgpu")]
 /// Radial brightness profile of defocused discs under spherical aberration.
 mod spherical;
 #[cfg(test)]
@@ -48,6 +51,7 @@ mod convolve_settings;
 /// Exported datastructure containing all settings for configuring the convolution
 pub mod datamodel;
 
+#[cfg(feature = "wgpu")]
 use crate::kernel::{
     ACCURATE_DETAIL_OFFSET, ACCURATE_DETAIL_POINTS, ACCURATE_SMOOTH_OFFSET, ACCURATE_SMOOTH_POINTS,
     FAST_DETAIL_OFFSET, FAST_DETAIL_POINTS, FAST_SMOOTH_OFFSET, FAST_SMOOTH_POINTS,
@@ -63,6 +67,7 @@ pub(crate) fn is_bokeh_filter_preview(settings: &datamodel::Settings) -> bool {
         && FilterMode::try_from(settings.render.filter.mode).ok() == Some(FilterMode::BokehCreator)
 }
 
+#[cfg(feature = "wgpu")]
 /// Per-tile sample counts for the adaptive gather.
 ///
 /// Fast selects sampled gathers. The Accurate budget identifies exact
@@ -79,6 +84,7 @@ pub struct AdaptiveSampleBudget {
     detail_offset: u32,
 }
 
+#[cfg(feature = "wgpu")]
 impl AdaptiveSampleBudget {
     /// Select the fixed adaptive gather budget for a renderer quality.
     #[must_use]
@@ -132,6 +138,7 @@ fn adaptive_filter_resolution(settings: &datamodel::Settings) -> glam::UVec2 {
     glam::UVec2::new(bounds[2] - bounds[0], bounds[3] - bounds[1])
 }
 
+#[cfg(feature = "wgpu")]
 /// Largest accepted effective defocus radius in pixels.
 const MAX_EFFECTIVE_RADIUS: f32 = 16384.0;
 
@@ -143,9 +150,18 @@ pub struct OpenDefocusRenderer {
     runner: WgpuRunner,
 }
 
+/// Fixed source context of an Accurate render in pixels: seeds of the background continuation and the edges beside them,
+/// and the pixels focus repair reads.
+const ACCURATE_CONTEXT: u32 = 16;
+/// Fixed source context of a Unified render in pixels. The same steps run at half size and so reach twice as far, the
+/// jump flood that finds the background starts at a larger step than the radius, and hard tiles are chosen and blended
+/// from whole 16 px tiles. Measured on random scenes: with 48 px a tile could still differ from the full frame.
+const UNIFIED_CONTEXT: u32 = 56;
+
 // Astigmatism can fold remote aperture coordinates back into support. A radius
 // halo cannot conservatively bound that warp; preserve the complete frame.
-/// Returns the pristine source context in pixels needed around a render region: twice the aperture padding plus 16, widened for axial aberration.
+/// Returns the pristine source context in pixels needed around a render region: twice the aperture padding, for the gather
+/// and for the background continued behind the sources it reads, plus the fixed reach of the quality, widened for axial aberration.
 /// With astigmatism it is at least the larger resolution side, because astigmatism can fold distant aperture coordinates back into support.
 pub(crate) fn adaptive_source_padding(settings: &datamodel::Settings) -> u32 {
     let mut aperture_padding = settings.defocus.get_padding();
@@ -156,7 +172,11 @@ pub(crate) fn adaptive_source_padding(settings: &datamodel::Settings) -> u32 {
             .max(1.0);
         aperture_padding = (aperture_padding as f64 * scale as f64).ceil() as u32;
     }
-    let padding = aperture_padding.saturating_mul(2).saturating_add(16);
+    let context = match settings.render.get_quality() {
+        Quality::Unified => UNIFIED_CONTEXT,
+        Quality::Accurate => ACCURATE_CONTEXT,
+    };
+    let padding = aperture_padding.saturating_mul(2).saturating_add(context);
     if settings.non_uniform.astigmatism.enable && settings.non_uniform.astigmatism.amount != 0.0 {
         padding.max(
             settings

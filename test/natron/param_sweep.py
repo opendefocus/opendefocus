@@ -74,6 +74,8 @@ PLUGIN_PARAMS = [
     "bokehNoiseIntensity",
     "bokehNoiseOctaves",
     "bokehNoiseSeed",
+    "bokehRingsCount",
+    "bokehRingsIntensity",
     "catseyeEnable",
     "catseyeAmount",
     "catseyeGamma",
