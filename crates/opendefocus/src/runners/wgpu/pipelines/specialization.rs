@@ -5,6 +5,9 @@ use crate::convolve_settings::{ConvolveSettings, GlobalFlags, NonUniformFlags};
 const LENS_BITS: GlobalFlags = GlobalFlags::SIMPLE_DISC
     .union(GlobalFlags::USE_NON_UNIFORM)
     .union(GlobalFlags::AXIAL_ABERRATION_ENABLE)
+    // Turns the astigmatism in front of the focus; read from the uniform, it cost 6% of an Accurate frame with
+    // astigmatism, and 11% when it is off.
+    .union(GlobalFlags::INVERSE_FOREGROUND_BOKEH_SHAPE)
     .union(GlobalFlags::MONOCHROME_APERTURE);
 /// Non-uniform flags that switch a whole effect; `SPECIALIZED_NON_UNIFORM_BITS` in the gather shader.
 const NON_UNIFORM_BITS: NonUniformFlags = NonUniformFlags::CATSEYE_ENABLED
@@ -53,7 +56,7 @@ mod tests {
     #[test]
     /// Verifies the key keeps the feature switches, with the bit values the shader masks, and drops the options.
     fn key_keeps_only_feature_switches() {
-        assert_eq!(LENS_BITS.bits(), 0x12a);
+        assert_eq!(LENS_BITS.bits(), 0x13a);
         assert_eq!(NON_UNIFORM_BITS.bits(), 0x731);
         let lens = ConvolveSettings {
             flags: (GlobalFlags::SIMPLE_DISC | GlobalFlags::INVERSE_Y).bits(),
