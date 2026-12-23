@@ -1,9 +1,10 @@
-//! Bokeh shape of scattered highlights with an aperture image or lens effects (catseye, barndoors, astigmatism and
-//! axial aberration), ported from the gather's `non_uniform_parts`, `axial_radii` and `aperture_sample` so that a
+//! Bokeh shape of scattered highlights with an aperture image or lens effects (catseye, barndoors, astigmatism, axial
+//! and spherical aberration, and shimmer), ported from the gather's `non_uniform_parts`, `axial_radii` and `aperture_sample` so that a
 //! scattered disc has the shape the gather gives the pixels around it.
 use super::aperture::Aperture;
 use crate::convolve_settings::{ConvolveSettings, GlobalFlags, NonUniformFlags};
-use crate::spherical;
+use crate::{shimmer, spherical};
+use std::sync::Arc;
 
 /// Value of the barndoor edge function at which the cut lies (`BARNDOOR_EDGE`).
 const BARNDOOR_EDGE: f32 = 1.0e-5;
@@ -11,6 +12,12 @@ const BARNDOOR_EDGE: f32 = 1.0e-5;
 const ASTIGMATISM_SCALE: f32 = 0.8;
 /// Smallest share of the radius that astigmatism leaves the disc along its squeezed axis, which bounds the reach.
 const MIN_ASTIGMATIC_SQUEEZE: f32 = 0.25;
+
+/// Returns how many times its radius a disc can reach under astigmatism of `amount` at the screen position `strength`,
+/// zero at the lens centre and one at the frame edge.
+pub(in super::super) fn astigmatic_stretch(amount: f32, strength: f32) -> f32 {
+    1.0 / (1.0 - ASTIGMATISM_SCALE * amount.abs() * strength).max(MIN_ASTIGMATIC_SQUEEZE)
+}
 /// CoC in pixels from which catseye and barndoors reach their full amount (`0.2` in the gather).
 const EFFECT_FULL_COC: f32 = 5.0;
 
@@ -18,6 +25,8 @@ const EFFECT_FULL_COC: f32 = 5.0;
 pub(in crate::worker::adaptive_render) struct Lens {
     /// The gather's uniform for the full-size frame.
     settings: ConvolveSettings,
+    /// Shimmer pattern, `None` without shimmer.
+    shimmer: Option<Arc<shimmer::Pattern>>,
     /// Aperture image, `None` for a disc.
     aperture: Option<Aperture>,
 }
@@ -35,10 +44,19 @@ impl Lens {
         aperture: Option<Aperture>,
     ) -> Option<Self> {
         let flags = GlobalFlags::from_bits_truncate(settings.flags);
-        (aperture.is_some()
-            || flags
-                .intersects(GlobalFlags::USE_NON_UNIFORM | GlobalFlags::AXIAL_ABERRATION_ENABLE))
-        .then_some(Self { settings, aperture })
+        let effects = GlobalFlags::USE_NON_UNIFORM | GlobalFlags::AXIAL_ABERRATION_ENABLE;
+        if aperture.is_none() && !flags.intersects(effects) {
+            return None;
+        }
+        let mut lens = Self {
+            settings,
+            shimmer: None,
+            aperture,
+        };
+        if lens.effects().contains(NonUniformFlags::SHIMMER_ENABLED) {
+            lens.shimmer = Some(shimmer::Pattern::shared(settings.shimmer_softness));
+        }
+        Some(lens)
     }
 
     /// Returns the spherical aberration profile of a disc of signed `radius` at the share `u` of its radius, one
@@ -174,8 +192,7 @@ impl Lens {
             .abs()
             .max(screen[1].abs())
             .powf(1.0 / lens.astigmatism_gamma);
-        1.0 / (1.0 - ASTIGMATISM_SCALE * lens.astigmatism_amount.abs() * strength)
-            .max(MIN_ASTIGMATIC_SQUEEZE)
+        astigmatic_stretch(lens.astigmatism_amount, strength)
     }
 
     /// Returns whether the barndoors leave open the sample at `corrected` (aspect-corrected distance) from the
@@ -334,6 +351,9 @@ impl Lens {
         if opacity <= 0.0 {
             return [0.0; 4];
         }
+        let glass = self.shimmer.as_ref().map_or([1.0; 4], |pattern| {
+            pattern.weight(&self.settings, real, distance, coc)
+        });
         let astigmatic = effects.contains(NonUniformFlags::ASTIGMATISM_ENABLED);
         let source_position = [real[0] + corrected[0], real[1] + corrected[1]];
         let radii = self.settings.axial_radii(coc);
@@ -352,7 +372,7 @@ impl Lens {
                 }
             };
             previous = Some((radius, kernel));
-            result[channel] = kernel[channel] * opacity;
+            result[channel] = kernel[channel] * opacity * glass[channel];
         }
         result
     }

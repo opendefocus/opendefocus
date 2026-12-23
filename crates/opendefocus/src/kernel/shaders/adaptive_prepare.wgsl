@@ -410,7 +410,9 @@ fn compose_edge_mixture(pixel: vec2<i32>, output_i: u32) {
     let replaced = smoothstep(EDGE_MIN_COVERAGE, EDGE_FULL_COVERAGE, edge.coverage);
     // A blurred surface reaches this pixel with its own disc once that spans the band; until then its share stays here.
     let covered = edge.coverage * (1.0 - smoothstep(1.0, f32(EDGE_BAND), abs(edge.front_coc)));
-    let front = max(source_at(pixel) - edge.back * (1.0 - edge.coverage), vec4<f32>(0.0)) * (covered / edge.coverage);
+    var front = max(source_at(pixel) - edge.back * (1.0 - edge.coverage), vec4<f32>(0.0)) * (covered / edge.coverage);
+    // The colours match only about, and a layer more opaque than the area it covers rendered with an alpha above one.
+    front.w = min(front.w, covered);
     for (var c = 0u; c < 4u; c += 1u) {
         prepared[output_i + c] = front[c];
         prepared[output_i + 4u + c] = mix(prepared[output_i + 4u + c], edge.back[c], replaced);

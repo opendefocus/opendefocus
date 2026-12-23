@@ -1,6 +1,8 @@
 //! Public settings data model. Re-exports the generated settings types and adds conversions to
 //! render regions, filter boxes, sample counts and the GPU convolution uniform.
-use crate::convolve_settings::{ConvolveSettings, GlobalFlags, NonUniformFlags};
+use crate::convolve_settings::{
+    ConvolveSettings, GlobalFlags, NonUniformFlags, pixel_aspect_scale,
+};
 use circle_of_confusion::Math;
 use glam::{IVec4, UVec2, Vec2};
 
@@ -219,7 +221,8 @@ fn settings_to_globalflags(settings: &Settings, non_uniform_flags: NonUniformFla
         NonUniformFlags::CATSEYE_ENABLED
             | NonUniformFlags::BARNDOORS_ENABLED
             | NonUniformFlags::ASTIGMATISM_ENABLED
-            | NonUniformFlags::SPHERICAL_ENABLED,
+            | NonUniformFlags::SPHERICAL_ENABLED
+            | NonUniformFlags::SHIMMER_ENABLED,
     ) {
         flags |= GlobalFlags::USE_NON_UNIFORM;
     }
@@ -268,6 +271,10 @@ fn non_uniform_to_flags(settings: &non_uniform::Settings) -> NonUniformFlags {
         non_uniform_flags |= NonUniformFlags::SPHERICAL_ENABLED;
     }
 
+    if settings.shimmer.enable && settings.shimmer.amount > 0.0 {
+        non_uniform_flags |= NonUniformFlags::SHIMMER_ENABLED;
+    }
+
     if settings.barndoors.enable {
         non_uniform_flags |= NonUniformFlags::BARNDOORS_ENABLED;
         // A negative amount works as the inverse switch; see `barndoors_amount`.
@@ -298,6 +305,25 @@ pub fn get_samples(settings: &render::Settings, size: i32) -> u32 {
         render::Quality::Unified => (size as f32 * 0.1).clamp(8.0, 20.0) as u32,
         render::Quality::Accurate => (size as f32 * 0.5).clamp(30.0, 100.0) as u32,
     }
+}
+
+/// Side of the tile of the shimmer pattern in texels, a power of two.
+pub(crate) const SHIMMER_TILE_SIZE: usize = 1024;
+
+/// Returns the direction of the shimmer bands in the round lens space (x, y), as long as the texels of the pattern per
+/// pixel of that space, for a pattern that repeats after the shimmer scale times the frame width and bands turned
+/// counterclockwise by the shimmer angle. The frame width is the render resolution's, or the full region's when that is
+/// unset.
+fn shimmer_axis(settings: &Settings, render_specs: &render::RenderSpecs) -> Vec2 {
+    let width = match settings.render.resolution.x {
+        0 => render_specs.full_region.z - render_specs.full_region.x,
+        width => width as i32,
+    };
+    let aspect = pixel_aspect_scale(settings.defocus.circle_of_confusion.pixel_aspect);
+    let shimmer = &settings.non_uniform.shimmer;
+    let texels = SHIMMER_TILE_SIZE as f32 / (shimmer.scale * width.max(1) as f32 * aspect[0]);
+    let (sine, cosine) = shimmer.angle.to_radians().sin_cos();
+    Vec2::new(texels * cosine, -texels * sine)
 }
 
 #[must_use]
@@ -367,6 +393,12 @@ pub fn settings_to_convolve_settings(
             .spherical_aberration
             .amount
             .clamp(-1.0, 1.0),
+        shimmer_axis: shimmer_axis(settings, render_specs),
+        shimmer_amount: settings.non_uniform.shimmer.amount.clamp(0.0, 1.0),
+        shimmer_seed: settings.non_uniform.shimmer.seed,
+        shimmer_color: settings.non_uniform.shimmer.color.clamp(0.0, 1.0),
+        shimmer_softness: settings.non_uniform.shimmer.softness.clamp(0.0, 1.0),
+        padding: [0; 2],
         ..Default::default()
     }
     .with_axial_scales()
@@ -692,6 +724,37 @@ mod tests {
         let convolve = settings_to_convolve_settings(&settings, &specs, UVec2::ONE, 0);
         assert_eq!(convolve.non_uniform_flags, 0);
         assert_eq!(convolve.flags & 0x08, 0);
+    }
+
+    #[test]
+    /// Verifies shimmer sets its bit only when it is enabled with an amount, that its amount is clamped, and that its
+    /// pattern spans a share of the frame width at every proxy size, turned by its angle.
+    fn shimmer_sets_its_flag_amount_and_axis() {
+        let specs = render::RenderSpecs::from_rects(IVec4::ZERO, IVec4::ZERO);
+        let convert =
+            |settings: &Settings| settings_to_convolve_settings(settings, &specs, UVec2::ONE, 0);
+        let mut settings = Settings::default();
+        settings.render.resolution = UVector2 { x: 2000, y: 1000 };
+        settings.non_uniform.shimmer.amount = 3.0;
+        assert_eq!(convert(&settings).non_uniform_flags, 0);
+        settings.non_uniform.shimmer.enable = true;
+        settings.non_uniform.shimmer.seed = 9;
+        settings.non_uniform.shimmer.scale = 0.5;
+        settings.non_uniform.shimmer.angle = 0.0;
+        let convolve = convert(&settings);
+        assert_eq!(
+            convolve.non_uniform_flags,
+            NonUniformFlags::SHIMMER_ENABLED.bits()
+        );
+        assert_eq!((convolve.shimmer_amount, convolve.shimmer_seed), (1.0, 9));
+        assert!((convolve.shimmer_axis - Vec2::new(1.024, 0.0)).length() < 1.0e-5);
+        settings.render.resolution.x = 1000;
+        settings.defocus.circle_of_confusion.pixel_aspect = 2.0;
+        settings.non_uniform.shimmer.angle = 90.0;
+        let axis = convert(&settings).shimmer_axis;
+        assert!((axis - Vec2::new(0.0, -1.024)).length() < 1.0e-5, "{axis}");
+        settings.non_uniform.shimmer.amount = 0.0;
+        assert_eq!(convert(&settings).non_uniform_flags, 0);
     }
 
     #[test]

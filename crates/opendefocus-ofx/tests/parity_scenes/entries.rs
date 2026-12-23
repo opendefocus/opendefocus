@@ -7,7 +7,6 @@ use super::*;
 pub(super) const EXPOSED: &[(&str, &str)] = &[
     ("defocus.defocus_mode", "defocusMode"),
     ("defocus.size_multiplier", "sizeMultiplier"),
-    ("defocus.gamma_correction", "gamma"),
     ("defocus.circle_of_confusion.size", "size"),
     ("defocus.circle_of_confusion.max_size", "maxSize"),
     ("defocus.circle_of_confusion.math", "math"),

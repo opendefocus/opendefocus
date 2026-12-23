@@ -184,6 +184,16 @@ impl Viewer {
             0.0..=4.0,
             "size multiplier",
         );
+        section(ui, "Highlight boost");
+        let boost = &mut defocus.highlight_boost;
+        changed |= ui
+            .checkbox(&mut boost.enable, "Enable highlight boost")
+            .changed();
+        ui.add_enabled_ui(boost.enable, |ui| {
+            changed |= slider(ui, &mut boost.amount, 0.0..=50.0, "boost amount");
+            changed |= slider(ui, &mut boost.threshold, 0.0..=2.0, "boost threshold");
+            changed |= slider(ui, &mut boost.maximum, 0.0..=100.0, "boost maximum");
+        });
         changed
     }
 
@@ -435,6 +445,11 @@ impl Viewer {
             changed |= ui
                 .add(egui::DragValue::new(&mut bokeh.noise.seed).prefix("noise seed "))
                 .changed();
+            section(ui, "Onion rings");
+            changed |= ui
+                .add(egui::Slider::new(&mut bokeh.rings.count, 1..=50).text("rings"))
+                .changed();
+            changed |= slider(ui, &mut bokeh.rings.intensity, 0.0..=1.0, "rings intensity");
         });
         section(ui, "Aspect");
         ui.add_enabled_ui(filter.0 != FilterMode::Image, |ui| {
@@ -588,6 +603,19 @@ impl Viewer {
             .changed();
         ui.add_enabled_ui(spherical.enable, |ui| {
             changed |= slider(ui, &mut spherical.amount, -1.0..=1.0, "spherical amount");
+        });
+        section(ui, "Shimmer");
+        let shimmer = &mut non_uniform.shimmer;
+        changed |= ui.checkbox(&mut shimmer.enable, "Enable shimmer").changed();
+        ui.add_enabled_ui(shimmer.enable, |ui| {
+            changed |= slider(ui, &mut shimmer.amount, 0.0..=1.0, "shimmer amount");
+            changed |= slider(ui, &mut shimmer.color, 0.0..=1.0, "shimmer color");
+            changed |= slider(ui, &mut shimmer.softness, 0.0..=1.0, "shimmer softness");
+            changed |= slider(ui, &mut shimmer.scale, 0.1..=2.0, "shimmer scale");
+            changed |= slider(ui, &mut shimmer.angle, -90.0..=90.0, "shimmer angle");
+            changed |= ui
+                .add(egui::DragValue::new(&mut shimmer.seed).prefix("shimmer seed "))
+                .changed();
         });
         section(ui, "Bokeh");
         changed |= ui
