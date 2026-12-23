@@ -12,6 +12,7 @@ fn native_adaptive_shaders_validate() {
         ("classifier", crate::kernel::ADAPTIVE_CLASSIFIER_WGSL),
         ("prepare", crate::kernel::ADAPTIVE_PREPARE_WGSL),
         ("pyramid", crate::kernel::ADAPTIVE_PYRAMID_WGSL),
+        ("pass mark", crate::kernel::ADAPTIVE_PASS_MARK_WGSL),
         ("integral tree", crate::kernel::ADAPTIVE_INTEGRAL_TREE_WGSL),
         ("convolution", crate::kernel::ADAPTIVE_CONVOLUTION_WGSL),
         ("preview", crate::kernel::ADAPTIVE_PREVIEW_WGSL),
@@ -38,7 +39,7 @@ fn native_adaptive_shaders_validate() {
         }
     }
     assert_eq!(std::mem::size_of::<super::GatherParams>(), 64);
-    assert_eq!(std::mem::size_of::<super::PreviewParams>(), 80);
+    assert_eq!(std::mem::size_of::<super::PreviewParams>(), 96);
     assert_eq!(std::mem::size_of::<super::PostParams>(), 80);
     assert_eq!(std::mem::size_of::<super::integral_trees::TreeParams>(), 32);
     assert_eq!(
@@ -49,7 +50,7 @@ fn native_adaptive_shaders_validate() {
 
 #[tokio::test]
 #[ignore = "requires an available hardware GPU"]
-/// Hardware check that the classifier tracks offset tiles and blur reach.
+/// Hardware check that the classifier tracks offset tiles and blur reach, on both sides of the frame origin.
 async fn hardware_classifier_tracks_offset_tiles_and_blur_reach() {
     let runner = WgpuRunner::new_adaptive()
         .await
@@ -80,6 +81,13 @@ async fn hardware_classifier_tracks_offset_tiles_and_blur_reach() {
     assert_eq!(features[0].values[10], 4.0);
     assert_eq!(features[1].values[9], 2.0);
     assert_eq!(features[2].values[9], 2.0);
+    let negative = runner
+        .classify_tiles(&rgba, &coc, [15 - 32, 0], 8.0)
+        .await
+        .unwrap();
+    for (positive, negative) in features.iter().zip(&negative) {
+        assert_eq!(positive.values, negative.values);
+    }
     let overlay = classifier_overlay(&rgba, &features, [3, 1], [15, 0]);
     assert_eq!(overlay.dim(), (16, 64, 4));
     assert_eq!(overlay[[0, 32, 0]], 1.0);

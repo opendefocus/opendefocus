@@ -28,7 +28,8 @@ color composited on a checker; right: signed CoC (blue near, green focus, red fa
   surfaces, and single-layer depth cannot encode hidden background or multiple
   transparent surfaces.
 - `coc.exr`: signed **pixel radius**, R/G/B replicated, A=1.
-  `coc = 24 * (1 - 4 / depth_m)`: negative near, zero focus, positive far.
+  `coc = 24 * (4 / depth_m - 1)`: positive near, zero focus, negative far, the sign
+  the renderer expects.
   This explicit diagnostic mapping is not a claim that default camera settings
   reproduce it. Use **Depth mode and Direct math**, load R from `coc.exr`, maximum
   radius 24 px, size multiplier 1, proxy scale 1 and gamma correction 1.

@@ -4,7 +4,7 @@ use super::{PrepareParams, TileFeatures, WgpuRunner};
 use crate::abort::get_aborted;
 use crate::error::{Error, Result};
 use crate::runners::adaptive::{AdaptiveLayerPixel, CocPolarity, PreparedLayers};
-use crate::runners::wgpu::dispatch_pass;
+use crate::runners::wgpu::recorder::PassRecorder;
 use ndarray::{Array2, Array3};
 
 /// Floats per pixel of the prepared layer output: near and far `RGBA`, two `CoC` values, two coverages and the edge distance.
@@ -168,11 +168,7 @@ impl WgpuRunner {
                 bytemuck::cast_slice(canonical_coc.as_slice().ok_or(Error::NonContiguousArray)?),
             ),
         ];
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Adaptive near/far preparation encoder"),
-            });
+        let mut encoder = self.recorder("Adaptive near/far preparation encoder");
         let pending = self.encode_preparation(
             &mut encoder,
             &pipelines,
@@ -181,7 +177,7 @@ impl WgpuRunner {
             max_radius_px,
             sizes,
         );
-        self.queue.submit([encoder.finish()]);
+        encoder.submit();
         self.wait_for_gpu()?;
         pending.read(width, height).await
     }
@@ -220,11 +216,7 @@ impl WgpuRunner {
             ),
         ];
         let inputs = [&inputs[0], &inputs[1]];
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Adaptive classification and preparation encoder"),
-            });
+        let mut encoder = self.recorder("Adaptive classification and preparation encoder");
         let features = self.encode_classification(
             &mut encoder,
             inputs,
@@ -234,7 +226,7 @@ impl WgpuRunner {
         )?;
         let layers =
             self.encode_preparation(&mut encoder, &pipelines, inputs, size, max_radius_px, sizes);
-        self.queue.submit([encoder.finish()]);
+        encoder.submit();
         self.wait_for_gpu()?;
         let features = features.read().await?;
         let (prepared, resident) = layers.read(width, height).await?;
@@ -287,7 +279,7 @@ impl WgpuRunner {
     /// reading back. `sizes` are the byte sizes of the prepared output and of one seed buffer.
     fn encode_preparation(
         &self,
-        encoder: &mut wgpu::CommandEncoder,
+        encoder: &mut PassRecorder<'_>,
         pipelines: &PreparePipelines<'_>,
         [input_color, input_coc]: [&wgpu::Buffer; 2],
         size: (u32, u32),
@@ -367,24 +359,21 @@ impl WgpuRunner {
             size.0.div_ceil(WORKGROUP_EDGE),
             size.1.div_ceil(WORKGROUP_EDGE),
         ];
-        dispatch_pass(
-            encoder,
+        encoder.dispatch(
             "Adaptive far seed initialization",
             pipelines.initialize,
             &init_group,
             workgroups,
         );
         for (_, group) in &jump_groups {
-            dispatch_pass(
-                encoder,
+            encoder.dispatch(
                 "Adaptive bounded background extension",
                 pipelines.jump_flood,
                 group,
                 workgroups,
             );
         }
-        dispatch_pass(
-            encoder,
+        encoder.dispatch(
             "Adaptive near/far layer output",
             pipelines.compose,
             &compose_group,
