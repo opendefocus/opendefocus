@@ -7,10 +7,10 @@ use super::{
     OFX_IMAGE_CLIP_PROP_CONNECTED, OFX_PROP_TIME, OFX_STAT_FAILED, OFX_STAT_OK, OfxImageClipHandle,
     OfxImageEffectHandle, OfxPropertySetHandle, OfxStatus, OfxTime, Outcome, PixelMap, Props, Rect,
     RenderSpecs, Settings, check_abort, check_format, check_image, clear_window, clip_handles,
-    clip_pixel_aspect, fail, fetch_image, instance_mut, intersect, lens_frame,
-    read_effect_settings, read_window, read_window_padded, reads_remote_source, rect_text,
-    render_scale, render_window, report, run_until_aborted, s, set_frame, source_padding,
-    source_request, stored_suites, take_turn, top_down, with_context, write_window,
+    clip_pixel_aspect, fail, fetch_image, instance_mut, intersect, is_unpremultiplied, lens_frame,
+    premultiply, read_effect_settings, read_window, read_window_padded, reads_remote_source,
+    rect_text, render_scale, render_window, report, run_until_aborted, s, set_frame,
+    source_padding, source_request, stored_suites, take_turn, top_down, with_context, write_window,
 };
 
 /// The Render action. Returns `kOfxStatFailed` on any error; never unwinds.
@@ -82,6 +82,7 @@ pub(super) fn try_render(
             bokeh_clip,
             time,
             window,
+            source_props,
             par,
             scale: (scale_x, scale_y),
         },
@@ -106,6 +107,8 @@ pub(super) struct FrameInputs {
     pub(super) time: OfxTime,
     /// Output window in full-frame pixel coordinates.
     pub(super) window: Rect,
+    /// Properties of the Source clip.
+    pub(super) source_props: OfxPropertySetHandle,
     /// Pixel aspect ratio of the Source clip.
     pub(super) par: f64,
     /// Render scale in x and y, from the render-scale in-args.
@@ -132,6 +135,7 @@ pub(super) fn render_frame(
         bokeh_clip,
         time,
         window,
+        source_props,
         par,
         scale: (scale_x, scale_y),
     } = inputs;
@@ -158,6 +162,7 @@ pub(super) fn render_frame(
     let lens_frame = set_frame(settings, rod, lens_frame(suites, effect, output_props, map));
     check_image(source, "Source", window, &[COMPONENTS_RGBA])
         .map_err(|e| with_context(e, &context))?;
+    let unpremultiplied = is_unpremultiplied(source, source_props, "Source")?;
     let depth_image = if depth_mode {
         let image = fetch_image(suites, depth_clip, time, "Depth")?;
         // Depth need not cover the window: pixels outside its bounds read as zero in `draw`.
@@ -183,6 +188,7 @@ pub(super) fn render_frame(
             window,
             rod,
             origin: lens_frame,
+            unpremultiplied,
             context: &context,
         },
     )
@@ -197,6 +203,8 @@ pub(super) struct Frame<'a> {
     pub(super) rod: Rect,
     /// Origin of the renderer's frame coordinates; see `set_frame`.
     pub(super) origin: Rect,
+    /// Whether the Source still has to be multiplied by its alpha.
+    pub(super) unpremultiplied: bool,
     /// Diagnostics appended to error messages.
     pub(super) context: &'a str,
 }
@@ -222,6 +230,7 @@ pub(super) fn draw(
         window,
         rod,
         origin,
+        unpremultiplied,
         context,
     } = frame;
     check_image(output, "Output", window, &[COMPONENTS_RGBA])
@@ -253,7 +262,10 @@ pub(super) fn draw(
 
     // SAFETY: each image was fetched in this action and its bounds cover the request, which is
     // only read here.
-    let color = unsafe { read_window(source, request, source_channels) };
+    let mut color = unsafe { read_window(source, request, source_channels) };
+    if unpremultiplied {
+        premultiply(&mut color);
+    }
     let depth: Option<Array2<f32>> = match (depth_image, depth_channels) {
         // The first channel is used verbatim, like the CLI `--depth` input.
         (Some(image), Some(channels)) => {

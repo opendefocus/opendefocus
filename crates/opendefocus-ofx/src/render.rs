@@ -20,13 +20,14 @@ use crate::camera::read_connected_camera;
 use crate::ofx_sys::{
     OFX_IMAGE_CLIP_PROP_CONNECTED, OFX_IMAGE_CLIP_PROP_FORMAT, OFX_IMAGE_CLIP_PROP_ROI_PREFIX,
     OFX_IMAGE_EFFECT_PROP_COMPONENTS, OFX_IMAGE_EFFECT_PROP_PIXEL_DEPTH,
-    OFX_IMAGE_EFFECT_PROP_PROJECT_OFFSET, OFX_IMAGE_EFFECT_PROP_PROJECT_SIZE,
-    OFX_IMAGE_EFFECT_PROP_REGION_OF_DEFINITION, OFX_IMAGE_EFFECT_PROP_REGION_OF_INTEREST,
-    OFX_IMAGE_EFFECT_PROP_RENDER_SCALE, OFX_IMAGE_EFFECT_PROP_RENDER_WINDOW, OFX_IMAGE_PROP_BOUNDS,
-    OFX_IMAGE_PROP_DATA, OFX_IMAGE_PROP_PIXEL_ASPECT_RATIO, OFX_IMAGE_PROP_REGION_OF_DEFINITION,
-    OFX_IMAGE_PROP_ROW_BYTES, OFX_PROP_INSTANCE_DATA, OFX_PROP_TIME, OFX_STAT_FAILED, OFX_STAT_OK,
-    OFX_STAT_REPLY_DEFAULT, OfxImageClipHandle, OfxImageEffectHandle, OfxPropertySetHandle,
-    OfxRectD, OfxStatus, OfxTime,
+    OFX_IMAGE_EFFECT_PROP_PRE_MULTIPLICATION, OFX_IMAGE_EFFECT_PROP_PROJECT_OFFSET,
+    OFX_IMAGE_EFFECT_PROP_PROJECT_SIZE, OFX_IMAGE_EFFECT_PROP_REGION_OF_DEFINITION,
+    OFX_IMAGE_EFFECT_PROP_REGION_OF_INTEREST, OFX_IMAGE_EFFECT_PROP_RENDER_SCALE,
+    OFX_IMAGE_EFFECT_PROP_RENDER_WINDOW, OFX_IMAGE_OPAQUE, OFX_IMAGE_PRE_MULTIPLIED,
+    OFX_IMAGE_PROP_BOUNDS, OFX_IMAGE_PROP_DATA, OFX_IMAGE_PROP_PIXEL_ASPECT_RATIO,
+    OFX_IMAGE_PROP_REGION_OF_DEFINITION, OFX_IMAGE_PROP_ROW_BYTES, OFX_IMAGE_UN_PRE_MULTIPLIED,
+    OFX_PROP_INSTANCE_DATA, OFX_PROP_TIME, OFX_STAT_FAILED, OFX_STAT_OK, OFX_STAT_REPLY_DEFAULT,
+    OfxImageClipHandle, OfxImageEffectHandle, OfxPropertySetHandle, OfxRectD, OfxStatus, OfxTime,
 };
 use crate::params::read_settings_with_camera;
 use crate::plugin::effect_props;
@@ -70,8 +71,8 @@ use geometry::{
     render_scale, set_frame, source_padding, source_request, top_down,
 };
 use images::{
-    Image, check_abort, check_format, check_image, clear_window, fetch_image, read_window,
-    read_window_padded, write_window,
+    Image, check_abort, check_format, check_image, clear_window, fetch_image, is_unpremultiplied,
+    premultiply, read_window, read_window_padded, write_window,
 };
 pub use instance::*;
 pub use regions::*;

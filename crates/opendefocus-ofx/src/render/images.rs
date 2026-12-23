@@ -3,10 +3,12 @@
 
 use super::{
     Array3, Axis, BIT_DEPTH_FLOAT, COMPONENTS_ALPHA, COMPONENTS_RGBA, Failure, HostSuites,
-    OFX_IMAGE_EFFECT_PROP_COMPONENTS, OFX_IMAGE_EFFECT_PROP_PIXEL_DEPTH, OFX_IMAGE_PROP_BOUNDS,
-    OFX_IMAGE_PROP_DATA, OFX_IMAGE_PROP_REGION_OF_DEFINITION, OFX_IMAGE_PROP_ROW_BYTES,
-    OFX_STAT_OK, OfxImageClipHandle, OfxImageEffectHandle, OfxPropertySetHandle, OfxTime, Outcome,
-    Props, Rect, fail, read_ints, rect_text,
+    OFX_IMAGE_EFFECT_PROP_COMPONENTS, OFX_IMAGE_EFFECT_PROP_PIXEL_DEPTH,
+    OFX_IMAGE_EFFECT_PROP_PRE_MULTIPLICATION, OFX_IMAGE_OPAQUE, OFX_IMAGE_PRE_MULTIPLIED,
+    OFX_IMAGE_PROP_BOUNDS, OFX_IMAGE_PROP_DATA, OFX_IMAGE_PROP_REGION_OF_DEFINITION,
+    OFX_IMAGE_PROP_ROW_BYTES, OFX_IMAGE_UN_PRE_MULTIPLIED, OFX_STAT_OK, OfxImageClipHandle,
+    OfxImageEffectHandle, OfxPropertySetHandle, OfxTime, Outcome, Props, Rect, fail, read_ints,
+    rect_text,
 };
 
 /// Releases a fetched image when dropped, so every path out of a render releases it once.
@@ -31,7 +33,7 @@ impl Drop for FetchedImage<'_> {
 /// A fetched image, its layout, and the guard that releases it.
 pub(super) struct Image<'a> {
     /// Releases the image when the `Image` is dropped.
-    pub(super) _guard: FetchedImage<'a>,
+    pub(super) guard: FetchedImage<'a>,
     /// Address of the lower-left pixel of `bounds`, per kOfxImagePropData.
     pub(super) data: *mut u8,
     /// Byte distance between consecutive rows; negative when the host stores rows in reverse.
@@ -82,7 +84,7 @@ pub(super) fn fetch_image<'a>(
     let region_of_definition =
         Rect::from_ints(read_ints(&props, OFX_IMAGE_PROP_REGION_OF_DEFINITION)?);
     Ok(Image {
-        _guard: guard,
+        guard,
         data: data.cast::<u8>(),
         row_bytes: row_bytes as isize,
         bounds,
@@ -91,6 +93,51 @@ pub(super) fn fetch_image<'a>(
         components: props.get_string(OFX_IMAGE_EFFECT_PROP_COMPONENTS, 0)?,
     })
 }
+/// Returns whether the colours of the fetched `image` still have to be multiplied by its alpha, as the host reports on
+/// the image or else in `clip_props`, the properties of its clip. A host that reports neither is taken to deliver
+/// premultiplied colours, and an opaque image has nothing to multiply.
+///
+/// # Errors
+///
+/// Fails when the host reports a state that OFX does not define.
+pub(super) fn is_unpremultiplied(
+    image: &Image<'_>,
+    clip_props: OfxPropertySetHandle,
+    what: &str,
+) -> Outcome<bool> {
+    let suite = image.guard.suites.property;
+    let state = [image.guard.handle, clip_props]
+        .into_iter()
+        .filter_map(|props| {
+            // The property is optional, and hosts differ in how they say that it is missing.
+            Props::new(props, suite)
+                .get_string(OFX_IMAGE_EFFECT_PROP_PRE_MULTIPLICATION, 0)
+                .ok()
+        })
+        .find(|state| !state.is_empty());
+    let Some(state) = state else {
+        return Ok(false);
+    };
+    let is = |name: &core::ffi::CStr| state.as_bytes() == name.to_bytes();
+    if is(OFX_IMAGE_UN_PRE_MULTIPLIED) {
+        Ok(true)
+    } else if is(OFX_IMAGE_PRE_MULTIPLIED) || is(OFX_IMAGE_OPAQUE) {
+        Ok(false)
+    } else {
+        fail(format!("{what} clip has unknown premultiplication {state}"))
+    }
+}
+
+/// Multiplies the colours of the RGBA `values` by their alpha.
+pub(super) fn premultiply(values: &mut Array3<f32>) {
+    for mut pixel in values.lanes_mut(Axis(2)) {
+        let alpha = pixel[3];
+        for channel in 0..3 {
+            pixel[channel] *= alpha;
+        }
+    }
+}
+
 /// Checks pixel depth and components, without looking at the bounds.
 /// Returns the number of channels stored per pixel.
 pub(super) fn check_format(image: &Image<'_>, what: &str, allowed: &[&str]) -> Outcome<usize> {
