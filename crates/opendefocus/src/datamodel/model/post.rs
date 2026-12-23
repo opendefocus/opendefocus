@@ -1,5 +1,5 @@
-//! Settings of the post effects that act on the image the lens forms: lateral chromatic aberration, diffusion and
-//! bloom.
+//! Settings of the post effects that act on the image the lens forms: water drops, lateral chromatic aberration,
+//! diffusion and bloom.
 
 /// Fraction of the light that diffusion moves into the halo by default.
 const DEFAULT_DIFFUSION_AMOUNT: f32 = 0.2;
@@ -93,10 +93,84 @@ impl Default for Bloom {
     }
 }
 
-/// All post effects, applied to the defocused image in this order: lateral chromatic aberration, diffusion, then bloom.
+/// Share of the places on the glass that hold a drop by default.
+const DEFAULT_WATER_AMOUNT: f32 = 0.4;
+/// Share of the glass down which drops run by default.
+const DEFAULT_WATER_RUNNING: f32 = 0.3;
+/// Radius of the largest drops by default, as a share of the frame width.
+const DEFAULT_WATER_SIZE: f32 = 0.015;
+/// How far the edge of a drop looks by default, as a share of half the frame diagonal.
+const DEFAULT_WATER_REFRACTION: f32 = 0.35;
+
+/// Water drops on glass in front of the lens. Each shows a small, bent view of the defocused image, and turns into a
+/// disc in the shape of the bokeh when the glass is out of focus. Alpha does not change.
+#[derive(Clone, Debug, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
+pub struct WaterDrops {
+    /// Whether the effect runs.
+    pub enable: bool,
+    /// How many drops lie on the glass, from 0 (none) to 1 (as many as fit).
+    pub amount: f32,
+    /// Radius of the largest drops as a share of the frame width, from 0 to 0.25. Most drops are much smaller.
+    pub size: f32,
+    /// How many fine drops there are between the large ones, from 0 (none) to 1.
+    pub fine_drops: f32,
+    /// How far the outlines of the drops stray from round, from 0 to 1.
+    pub irregularity: f32,
+    /// How many drops run down the glass, from 0 (none) to 1. They leave a trail of beads and wipe the other drops.
+    pub running: f32,
+    /// How fast the drops run, dry up and land. 1 looks real at 24 frames per second, 0 stops them.
+    pub speed: f32,
+    /// Direction in degrees in which the drops run: 0 is straight down, positive to the left.
+    pub angle: f32,
+    /// Frame number, which with the speed decides where the drops are.
+    pub frame: f32,
+    /// How strongly the drops bend the view, from 0 to 1: how far from its place the edge of a drop looks, as a share
+    /// of half the frame diagonal.
+    pub refraction: f32,
+    /// How far the drops spread the colours: the share by which blue bends more than green, from 0 to 0.25. Water has 0.02.
+    pub dispersion: f32,
+    /// How dark the edges of the drops are, from 0 to 1.
+    pub edges: f32,
+    /// How far the drops are out of focus: the radius of their blur in pixels, like the size of the defocus.
+    pub blur: f32,
+    /// Gain on the light in the drops, from 0 up. 1 is real; more helps where the footage clips the lights.
+    pub brightness: f32,
+    /// Selects the random drops.
+    pub seed: u32,
+}
+
+impl Default for WaterDrops {
+    fn default() -> Self {
+        Self {
+            enable: false,
+            amount: DEFAULT_WATER_AMOUNT,
+            size: DEFAULT_WATER_SIZE,
+            fine_drops: 0.5,
+            irregularity: 0.5,
+            running: DEFAULT_WATER_RUNNING,
+            speed: 1.0,
+            angle: 0.0,
+            frame: 0.0,
+            refraction: DEFAULT_WATER_REFRACTION,
+            dispersion: 0.08,
+            edges: 0.4,
+            blur: 0.0,
+            brightness: 1.0,
+            seed: 0,
+        }
+    }
+}
+
+/// All post effects, applied to the defocused image in this order: water drops, lateral chromatic aberration, diffusion,
+/// then bloom.
 #[derive(Clone, Debug, Copy, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Settings {
+    /// Water drop settings
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub water_drops: WaterDrops,
     /// Lateral chromatic aberration settings
     pub lateral_chromatic_aberration: LateralChromaticAberration,
     /// Diffusion filter settings

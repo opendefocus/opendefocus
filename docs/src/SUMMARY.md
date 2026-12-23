@@ -24,6 +24,7 @@
     - [Focal plane](./detailed/focal_plane_setup.md)
     - [Highlight boost](./detailed/highlight_boost.md)
     - [Post effects](./detailed/post_effects.md)
+    - [Water drops](./detailed/water_drops.md)
     - [Non uniform](./detailed/non_uniform/index.md)
       - [Catseye](./detailed/non_uniform/catseye.md)
       - [Barndoors](./detailed/non_uniform/barndoors.md)

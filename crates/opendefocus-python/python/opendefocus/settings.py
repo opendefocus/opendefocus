@@ -589,15 +589,64 @@ class Bloom:
 
 
 @dataclass
-class Post:
-    """Effects on the formed image: lateral chromatic aberration, diffusion, bloom.
+class WaterDrops:
+    """Water drops on glass in front of the lens, each with a small, bent view.
+
+    Alpha does not change.
+
+    See https://opendefocus.github.io/opendefocus/detailed/water_drops.html.
 
     Attributes:
+        enable: Turn the effect on.
+        amount: How many drops lie on the glass, 0 to 1.
+        size: Radius of the largest drops as a share of the frame width, 0 to 0.25.
+        fine_drops: How many small drops there are between the large ones, 0 to 1.
+        irregularity: How far the outlines stray from round, 0 to 1.
+        running: How many drops run down the glass, 0 to 1.
+        speed: How fast the drops run, land and dry up; 1 looks real at 24 frames
+            per second, 0 stops them.
+        angle: Direction in degrees in which the drops run: 0 is straight down,
+            positive to the left.
+        frame: Frame number, which with the speed decides where the drops are. Set
+            it for every frame of a sequence.
+        refraction: How far from its place the edge of a drop looks, as a share of
+            half the frame diagonal, 0 to 1.
+        dispersion: How far the drops spread the colours, 0 to 0.25; water has 0.02.
+        edges: How dark the edges of the drops are, 0 to 1.
+        blur: Radius in pixels of the blur of the drops; 0 is in focus.
+        brightness: Gain on the light in the drops, 0 or more; 1 is real.
+        seed: Selects the random drops.
+    """
+
+    enable: bool = False
+    amount: float = 0.4
+    size: float = 0.015
+    fine_drops: float = 0.5
+    irregularity: float = 0.5
+    running: float = 0.3
+    speed: float = 1.0
+    angle: float = 0.0
+    frame: float = 0.0
+    refraction: float = 0.35
+    dispersion: float = 0.08
+    edges: float = 0.4
+    blur: float = 0.0
+    brightness: float = 1.0
+    seed: int = 0
+
+
+@dataclass
+class Post:
+    """Effects on the formed image: water drops, colour fringes, diffusion, bloom.
+
+    Attributes:
+        water_drops: Water drops.
         lateral_chromatic_aberration: Lateral chromatic aberration.
         diffusion: Diffusion filter.
         bloom: Bloom.
     """
 
+    water_drops: WaterDrops = field(default_factory=WaterDrops)
     lateral_chromatic_aberration: LateralChromaticAberration = field(
         default_factory=LateralChromaticAberration,
     )

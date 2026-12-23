@@ -3,7 +3,8 @@
 use ndarray::{Array2, Array3, s};
 
 use super::post_tests::{
-    HEIGHT, WIDTH, check_roi_matches_full_frame, render_full, scene, settings as flat_settings,
+    HEIGHT, PARITY_TOLERANCE, WIDTH, check_roi_matches_full_frame, render_full, scene,
+    settings as flat_settings,
 };
 use crate::{
     OpenDefocusRenderer,
@@ -113,7 +114,8 @@ async fn hardware_curved_regions_match_the_full_frame() {
     for quality in QUALITIES {
         let settings = settings(quality, -25.0);
         for requested in [region(0, 0, 200, 150), region(400, 300, 640, 460)] {
-            check_roi_matches_full_frame(&settings, quality, &scene(), requested).await;
+            check_roi_matches_full_frame(&settings, quality, &scene(), requested, PARITY_TOLERANCE)
+                .await;
         }
     }
 }

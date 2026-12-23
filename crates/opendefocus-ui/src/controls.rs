@@ -459,12 +459,37 @@ impl Viewer {
         changed
     }
 
-    /// Draws the post tab: lateral chromatic aberration, diffusion and bloom.
+    /// Draws the post tab: water drops, lateral chromatic aberration, diffusion and bloom.
     ///
     /// Returns true if any setting changed.
     fn post_controls(&mut self, ui: &mut egui::Ui) -> bool {
         let mut changed = false;
         let post = &mut self.settings.post;
+        section(ui, "Water drops");
+        let water = &mut post.water_drops;
+        changed |= ui
+            .checkbox(&mut water.enable, "Enable water drops")
+            .changed();
+        ui.add_enabled_ui(water.enable, |ui| {
+            changed |= slider(ui, &mut water.amount, 0.0..=1.0, "drop amount");
+            changed |= slider(ui, &mut water.size, 0.0..=0.05, "drop size");
+            changed |= slider(ui, &mut water.fine_drops, 0.0..=1.0, "fine drops");
+            changed |= slider(ui, &mut water.irregularity, 0.0..=1.0, "irregularity");
+            changed |= slider(ui, &mut water.running, 0.0..=1.0, "running drops");
+            changed |= slider(ui, &mut water.speed, 0.0..=5.0, "drop speed");
+            changed |= slider(ui, &mut water.angle, -90.0..=90.0, "drop direction");
+            changed |= ui
+                .add(egui::DragValue::new(&mut water.frame).prefix("drop frame "))
+                .changed();
+            changed |= slider(ui, &mut water.refraction, 0.0..=1.0, "refraction");
+            changed |= slider(ui, &mut water.dispersion, 0.0..=0.25, "color fringes");
+            changed |= slider(ui, &mut water.edges, 0.0..=1.0, "dark edges");
+            changed |= slider(ui, &mut water.blur, 0.0..=100.0, "drop blur");
+            changed |= slider(ui, &mut water.brightness, 0.0..=50.0, "drop brightness");
+            changed |= ui
+                .add(egui::DragValue::new(&mut water.seed).prefix("drop seed "))
+                .changed();
+        });
         section(ui, "Lateral chromatic aberration");
         changed |= ui
             .checkbox(

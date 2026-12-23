@@ -58,7 +58,9 @@ impl PostPipelines {
 
 /// Returns `image` as RGBA floats, borrowed when it already is one contiguous RGBA block; channels the image does
 /// not have are zero, and alpha is one.
-fn rgba_from_view<'a>(image: &'a ndarray::ArrayView3<'_, f32>) -> std::borrow::Cow<'a, [f32]> {
+pub(super) fn rgba_from_view<'a>(
+    image: &'a ndarray::ArrayView3<'_, f32>,
+) -> std::borrow::Cow<'a, [f32]> {
     let (height, width, channels) = image.dim();
     if channels == RGBA_CHANNELS
         && let Some(values) = image.to_slice()

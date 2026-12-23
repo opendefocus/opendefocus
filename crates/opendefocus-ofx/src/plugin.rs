@@ -13,10 +13,11 @@ use crate::ofx_sys::{
     OFX_IMAGE_EFFECT_ACTION_GET_REGION_OF_DEFINITION,
     OFX_IMAGE_EFFECT_ACTION_GET_REGIONS_OF_INTEREST, OFX_IMAGE_EFFECT_ACTION_IS_IDENTITY,
     OFX_IMAGE_EFFECT_ACTION_RENDER, OFX_IMAGE_EFFECT_CONTEXT_FILTER,
-    OFX_IMAGE_EFFECT_CONTEXT_GENERAL, OFX_IMAGE_EFFECT_PLUGIN_API,
+    OFX_IMAGE_EFFECT_CONTEXT_GENERAL, OFX_IMAGE_EFFECT_FRAME_VARYING, OFX_IMAGE_EFFECT_PLUGIN_API,
     OFX_IMAGE_EFFECT_PLUGIN_API_VERSION, OFX_IMAGE_EFFECT_PLUGIN_PROP_FIELD_RENDER_TWICE_ALWAYS,
     OFX_IMAGE_EFFECT_PLUGIN_PROP_GROUPING, OFX_IMAGE_EFFECT_PLUGIN_PROP_HOST_FRAME_THREADING,
-    OFX_IMAGE_EFFECT_PLUGIN_RENDER_THREAD_SAFETY, OFX_IMAGE_EFFECT_PROP_PRE_MULTIPLICATION,
+    OFX_IMAGE_EFFECT_PLUGIN_RENDER_THREAD_SAFETY,
+    OFX_IMAGE_EFFECT_PROP_CLIP_PREFERENCES_SLAVE_PARAM, OFX_IMAGE_EFFECT_PROP_PRE_MULTIPLICATION,
     OFX_IMAGE_EFFECT_PROP_SUPPORTED_COMPONENTS, OFX_IMAGE_EFFECT_PROP_SUPPORTED_CONTEXTS,
     OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, OFX_IMAGE_EFFECT_PROP_SUPPORTS_MULTI_RESOLUTION,
     OFX_IMAGE_EFFECT_PROP_SUPPORTS_MULTIPLE_CLIP_DEPTHS,
@@ -28,8 +29,8 @@ use crate::ofx_sys::{
     OfxParamSetHandle, OfxPlugin, OfxPropertySetHandle, OfxPropertySetStruct, OfxStatus,
 };
 use crate::params::{
-    INSTALL_BUTTON, define_notice, define_params, install_pressed, set_page_order, show_notice,
-    sync_enabled,
+    INSTALL_BUTTON, define_notice, define_params, install_pressed, read_settings, set_page_order,
+    show_notice, sync_enabled,
 };
 use crate::render;
 use crate::suites::{
@@ -202,7 +203,7 @@ fn dispatch(
         return render::region_of_definition(handle, in_args, out_args);
     }
     if action == OFX_IMAGE_EFFECT_ACTION_GET_CLIP_PREFERENCES {
-        return status(clip_preferences(out_args));
+        return status(clip_preferences(handle, out_args));
     }
     let result = if action == OFX_ACTION_DESCRIBE {
         describe(handle)
@@ -289,12 +290,12 @@ unsafe fn load() -> Result<()> {
     Ok(())
 }
 
-/// Declares the Output clip preferences: float RGBA, premultiplied.
+/// Declares the Output clip preferences: float RGBA, premultiplied, and whether a still picture gives other frames.
 ///
 /// The Source premultiplication is not declared here: the OFX headers only define
 /// `OfxImageEffectPropPreMultiplication` as an output clip preference, with no clip-level
 /// request for the input. The plugin therefore assumes a premultiplied Source, as the CLI does.
-fn clip_preferences(out_args: OfxPropertySetHandle) -> Result<()> {
+fn clip_preferences(effect: OfxImageEffectHandle, out_args: OfxPropertySetHandle) -> Result<()> {
     if out_args.is_null() {
         return Err(crate::suites::OfxError(OFX_STAT_FAILED));
     }
@@ -311,7 +312,21 @@ fn clip_preferences(out_args: OfxPropertySetHandle) -> Result<()> {
         0,
         OFX_IMAGE_PRE_MULTIPLIED,
     )?;
+    let varies = moves_by_itself(&suites, effect).unwrap_or(false);
+    // Best effort: on a host that rejects the property, drops on a still picture stay where they are.
+    props
+        .set_int(OFX_IMAGE_EFFECT_FRAME_VARYING, 0, c_int::from(varies))
+        .ok();
     Ok(())
+}
+
+/// Returns whether the effect changes from frame to frame when neither its inputs nor its parameters do: with water
+/// drops that move. The parameters do not animate, so their value at any time will do.
+fn moves_by_itself(suites: &HostSuites, effect: OfxImageEffectHandle) -> Result<bool> {
+    let param_set = instance_param_set(suites, effect)?;
+    // SAFETY: `param_set` was just returned by the host for this effect.
+    let water = unsafe { read_settings(param_set, 0.0) }?.post.water_drops;
+    Ok(water.enable && water.speed > 0.0)
 }
 
 /// Describes the plugin: label, grouping, contexts, pixel depths and render safety.
@@ -424,7 +439,21 @@ fn describe_in_context(effect: OfxImageEffectHandle) -> Result<()> {
     // Best effort: Natron rejects kOfxPluginPropParamPageOrder (kOfxStatErrUnknown), on the
     // descriptor in Describe and in DescribeInContext alike. Without the property the host uses
     // the declaration order, which is PAGES order, so the failure is ignored.
-    set_page_order(&effect_props(&suites, effect)?).ok();
+    let props = effect_props(&suites, effect)?;
+    set_page_order(&props).ok();
+    // Best effort: without it a host may ask for the clip preferences too rarely, and drops on a still picture stay put.
+    for (index, name) in [c"waterDropsEnable", c"waterDropsSpeed"]
+        .into_iter()
+        .enumerate()
+    {
+        props
+            .set_string(
+                OFX_IMAGE_EFFECT_PROP_CLIP_PREFERENCES_SLAVE_PARAM,
+                index as c_int,
+                name,
+            )
+            .ok();
+    }
     Ok(())
 }
 

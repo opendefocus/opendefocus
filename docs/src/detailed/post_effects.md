@@ -1,5 +1,5 @@
 # <i class="fa-solid fa-sun"></i> Post effects
-The Post tab holds effects of the image the lens forms. They work on the defocused image, after the blur, in this order: lateral chromatic aberration, diffusion, bloom. Each is off by default, and a disabled effect costs nothing and leaves the output bit-identical.
+The Post tab holds effects of the image the lens forms. They work on the defocused image, after the blur, in this order: water drops, lateral chromatic aberration, diffusion, bloom. [Water drops](./water_drops.md) have a page of their own. Each is off by default, and a disabled effect costs nothing and leaves the output bit-identical.
 
 ---
 

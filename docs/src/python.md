@@ -89,7 +89,7 @@ The [user guide](./user_guide.md) names the plugin parameters. These are the mat
 | Bokeh shape (radius, ring, blades, noise, onion rings, …) | fields of `bokeh` |
 | Catseye, Barndoors, Astigmatism, Axial Aberration, Spherical Aberration, Shimmer, Field Curvature | `non_uniform.catseye`, `.barndoors`, `.astigmatism`, `.axial_aberration`, `.spherical_aberration`, `.shimmer`, `.field_curvature` |
 | Inverse Foreground, Eclipsed Bokeh | `non_uniform.inverse_foreground`, `.eclipsed_bokeh` |
-| Lateral Chromatic Aberration, Diffusion, Bloom | `post.lateral_chromatic_aberration`, `post.diffusion`, `post.bloom` |
+| Water Drops, Lateral Chromatic Aberration, Diffusion, Bloom | `post.water_drops`, `post.lateral_chromatic_aberration`, `post.diffusion`, `post.bloom` |
 
 For example, a camera at f/2.8 with depth in centimetres, focused at 250 cm:
 

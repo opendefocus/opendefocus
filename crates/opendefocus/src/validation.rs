@@ -126,10 +126,14 @@ fn validate_highlight_boost(boost: &datamodel::HighlightBoost) -> Result<()> {
 
 /// Largest magnitude of the lateral chromatic aberration amount, as a share of the frame diagonal.
 const MAX_LATERAL_AMOUNT: f32 = 0.05;
+/// Largest radius of a water drop, as a share of the frame width.
+const MAX_WATER_SIZE: f32 = 0.25;
+/// Largest share by which water drops bend blue more than green.
+const MAX_WATER_DISPERSION: f32 = 0.25;
 /// Largest lateral chromatic aberration gamma.
 const MAX_LATERAL_GAMMA: f32 = 4.0;
 
-/// Rejects post effect parameters that are non-finite or outside their range: a lateral aberration amount within
+/// Rejects post effect parameters that are non-finite or outside their range: water drop shares, a lateral aberration amount within
 /// plus or minus 0.05 and a gamma above 0 up to 4, diffusion and bloom amounts from 0 to 1, sizes from 0 to 1 of the
 /// frame width, and a nonnegative threshold. Disabled effects are not checked.
 ///
@@ -137,6 +141,36 @@ const MAX_LATERAL_GAMMA: f32 = 4.0;
 /// Returns [`Error::AdaptiveSettingsUnsupported`] naming the rejected setting.
 fn validate_post_effects(post: &datamodel::post::Settings) -> Result<()> {
     let unit = |value: f32| (0.0..=1.0).contains(&value);
+    let water = &post.water_drops;
+    if water.enable
+        && !([
+            water.amount,
+            water.fine_drops,
+            water.irregularity,
+            water.running,
+            water.refraction,
+            water.edges,
+        ]
+        .into_iter()
+        .all(unit)
+            && (0.0..=MAX_WATER_SIZE).contains(&water.size)
+            && (0.0..=MAX_WATER_DISPERSION).contains(&water.dispersion))
+    {
+        return reject(
+            "water drop shares must be between 0 and 1, and size and dispersion between 0 and 0.25",
+        );
+    }
+    if water.enable
+        && !([water.blur, water.brightness, water.speed]
+            .iter()
+            .all(|value| value.is_finite() && *value >= 0.0)
+            && water.angle.is_finite()
+            && water.frame.is_finite())
+    {
+        return reject(
+            "water drop blur, brightness and speed must be finite and nonnegative, and angle and frame finite",
+        );
+    }
     let lateral = &post.lateral_chromatic_aberration;
     if lateral.enable
         && !((-MAX_LATERAL_AMOUNT..=MAX_LATERAL_AMOUNT).contains(&lateral.amount)

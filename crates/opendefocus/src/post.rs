@@ -1,9 +1,12 @@
-//! Host-side planning of the post effects: the lateral chromatic aberration, which scatter passes run, how many pyramid levels the halo needs, how far the
+//! Host-side planning of the post effects: the water drops, the lateral chromatic aberration, which scatter passes run, how many pyramid levels the halo needs, how far the
 //! halo reaches, and the soft threshold that bloom applies. The convolution itself runs on the GPU.
 use crate::{
     datamodel::{Settings, render::ResultMode},
     lens_field::LensField,
 };
+
+/// Water drops on glass in front of the lens.
+pub(crate) mod water;
 
 /// Most pyramid levels a halo uses; the coarsest texel is then 1024 pixels wide.
 pub(crate) const MAX_LEVELS: u32 = 10;
@@ -171,8 +174,8 @@ pub(crate) fn halo_margin(passes: &[ScatterPass]) -> u32 {
     passes.iter().map(ScatterPass::reach).sum::<u32>() + alignment(passes)
 }
 
-/// Extra source context in pixels that a caller must supply around a region for these settings: the resample's reach
-/// and the halo margin.
+/// Extra source context in pixels that a caller must supply around a region for these settings: the reach of the water
+/// drops and of the resample, and the halo margin.
 pub(crate) fn extra_padding(settings: &Settings) -> u32 {
     let passes = scatter_passes(settings);
     let halo = if passes.is_empty() {
@@ -180,7 +183,8 @@ pub(crate) fn extra_padding(settings: &Settings) -> u32 {
     } else {
         halo_margin(&passes)
     };
-    halo + Aberration::new(settings).map_or(0, |aberration| aberration.reach())
+    let shift = Aberration::new(settings).map_or(0, |aberration| aberration.reach());
+    halo + shift + water::reach(settings) + water::alignment(settings) - 1
 }
 
 #[cfg(test)]

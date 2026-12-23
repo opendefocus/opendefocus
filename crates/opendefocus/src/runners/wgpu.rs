@@ -37,6 +37,8 @@ mod summary;
 mod transfer;
 /// Order of two renders that share the GPU.
 mod turn;
+/// Water drop dispatch.
+mod water;
 /// Buffers that only the GPU uses, kept between renders.
 mod working;
 
@@ -251,6 +253,8 @@ pub struct WgpuRunner {
     adaptive_preview: std::sync::Arc<std::sync::OnceLock<wgpu::ComputePipeline>>,
     /// Diffusion and bloom pipelines, built on first use.
     post: std::sync::Arc<std::sync::OnceLock<post::PostPipelines>>,
+    /// Water drop pipelines, built on first use.
+    water: std::sync::Arc<std::sync::OnceLock<water::WaterPipelines>>,
     /// Pipeline that counts finished passes, built on first use.
     pass_mark: std::sync::Arc<std::sync::OnceLock<wgpu::ComputePipeline>>,
     /// Submitted passes that the next wait checks. Clones of the runner share them, except [`Self::with_own_checks`].
@@ -532,6 +536,7 @@ impl WgpuRunner {
             adaptive_stream_compact: std::sync::Arc::default(),
             adaptive_preview: std::sync::Arc::default(),
             post: std::sync::Arc::default(),
+            water: std::sync::Arc::default(),
             pass_mark: std::sync::Arc::default(),
             unchecked_passes: std::sync::Arc::default(),
             device_state,
