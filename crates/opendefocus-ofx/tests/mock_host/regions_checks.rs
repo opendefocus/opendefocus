@@ -12,10 +12,10 @@ fn padded_window_is_requested_for_source_and_connected_depth() {
     let renderer =
         pollster::block_on(opendefocus::OpenDefocusRenderer::new(&mut settings)).expect("renderer");
     let padding = renderer.padding(&settings) as c_int;
-    let frame = [0, 0, 96, 80];
-    session.set_clip_image("Source", frame, 4, &vec![0.0; 96 * 80 * 4], false);
-    session.set_clip_image("Depth", frame, 1, &vec![0.0; 96 * 80], false);
-    let window = [40, 30, 50, 40];
+    let frame = [0, 0, 192, 160];
+    session.set_clip_image("Source", frame, 4, &vec![0.0; 192 * 160 * 4], false);
+    session.set_clip_image("Depth", frame, 1, &vec![0.0; 192 * 160], false);
+    let window = [90, 75, 100, 85];
     let (status, out) = session.regions_of_interest(Some(window.map(f64::from)), 0.0);
     assert_eq!(status, OFX_STAT_OK, "message: {:?}", session.last_message());
     let expected = [

@@ -3542,7 +3542,8 @@ fn preserve_source_alpha_coverage(result: vec4<f32>, source_value: vec4<f32>) ->
     if result.w <= 1.0e-6 && source_value.w > 0.0 {
         return source_value;
     }
-    return result;
+    // The layers add up to one only up to rounding.
+    return vec4<f32>(result.xyz, min(result.w, 1.0));
 }
 
 // The block gather buffer ends with one completion mark per workgroup for the

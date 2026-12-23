@@ -332,6 +332,8 @@ fn blend_pixel(inputs: &Inputs<'_>, (gx, gy): (i32, i32), out: &mut [f32]) {
     for (channel, value) in out.iter_mut().enumerate().take(RGBA_CHANNELS) {
         *value += kept * (inputs.source.rgba[[y, x, channel]] - half_source[channel]);
     }
+    // Detail added to a render that lies elsewhere in its range overshoots beside a transparent edge.
+    out[scatter::ALPHA] = out[scatter::ALPHA].clamp(0.0, 1.0);
 }
 
 /// Blends the rows of `requested` from row `first_row` on into the RGBA channels of `chunk` and their front-layer

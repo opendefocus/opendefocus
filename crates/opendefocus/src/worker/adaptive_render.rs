@@ -34,6 +34,9 @@ mod lateral_tests;
 #[cfg(test)]
 /// Hardware tests of the onion rings of the generated bokeh.
 mod onion_ring_tests;
+#[cfg(test)]
+/// Hardware tests of the source padding and the alpha range on random scenes.
+mod padding_tests;
 /// Request validation and the choice between blocks and the astigmatic stream.
 mod plan;
 /// Lateral chromatic aberration, diffusion and bloom after the gather.

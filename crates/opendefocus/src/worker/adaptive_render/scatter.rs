@@ -13,7 +13,7 @@ pub(super) use lens::{Lens, astigmatic_stretch};
 use ndarray::{Array2, Array3, ArrayView2, ArrayViewMut3, Axis};
 
 /// Index of the alpha channel.
-const ALPHA: usize = 3;
+pub(super) const ALPHA: usize = 3;
 /// Rows per band of [`splat`].
 const SPLAT_BAND_ROWS: usize = 8;
 /// Smallest disc radius in half-size pixels that is scattered; smaller discs are gathered well.
