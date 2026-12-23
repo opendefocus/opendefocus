@@ -12,7 +12,7 @@ use std::borrow::Cow;
 const PREPARED_FLOATS_PER_PIXEL: usize = 13;
 /// Floats of one layer record, [`AdaptiveLayerPixel`]: the prepared output without the edge distance.
 const LAYER_FLOATS_PER_PIXEL: usize = 12;
-/// Words per pixel of one jump-flood seed buffer: the packed nearest far and exact-focus seeds.
+/// Words per pixel of one jump-flood seed buffer: the packed nearest far and near seeds.
 const SEED_WORDS_PER_PIXEL: u64 = 2;
 /// Threads per workgroup edge of the preparation shaders.
 const WORKGROUP_EDGE: u32 = 8;
@@ -348,7 +348,7 @@ impl WgpuRunner {
                 let group = self.buffer_bind_group(
                     "Adaptive jump flood bindings",
                     pipelines.jump_flood,
-                    &[(0, &params), (3, seeds_in), (4, seeds_out)],
+                    &[(0, &params), (2, input_coc), (3, seeds_in), (4, seeds_out)],
                 );
                 (params, group)
             })
