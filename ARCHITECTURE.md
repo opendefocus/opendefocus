@@ -421,7 +421,7 @@ all axial channels at once measured 2.2x on catseye and 2.5x on axial aberration
 Fusing the near and potential walks, which helps the plain disc, gained nothing
 there.
 
-Full-frame host loops (CoC conversion, layer readback, scans) run in bands
+Full-frame host loops (CoC conversion, readbacks, scans) run in bands
 through `src/parallel.rs`, which falls back to the calling thread on the web;
 that took 47 ms off every 1080p Accurate frame. Use it instead of spawning
 threads directly.
@@ -440,6 +440,14 @@ are submitted before the host scans the layers, which need not wait for them.
 Copying uploads on several threads, submitting the trees before the layer
 readback, and starting each tile's walks at the smallest tree node around its
 sources (1 % of the gather) gained nothing overall.
+
+The host does not read the prepared layers of a block back either.
+`adaptive_summary.wgsl` reduces them to the reach of every 16 px tile, the capped
+pixels and the narrow focus crossings, which `LayerSummary` holds; that took 7 ms
+off a 1080p Accurate frame. `LayerSummary::of` computes the same on the host for
+layers that a caller provides, and a hardware test compares the two: change the
+shader and `summary.rs`/`subpixel.rs` together. Only eclipsed bokeh, whose near
+map is built on the host, and streamed gathers still read the layers.
 
 Moving the node bounds and child references out of the 64-byte integral nodes
 measured 14% to 17% of a plain disc frame at radius 16 to 200 and 8% of a bokeh

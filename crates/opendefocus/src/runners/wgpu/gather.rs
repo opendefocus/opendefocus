@@ -12,8 +12,9 @@ mod validation;
 
 use super::adaptive_gpu;
 use super::disc_shift;
+use super::summary::tile_origin;
 use super::{
-    GatherParams, LensSpecialization, ResidentLayers, TileFeatures, WgpuRunner, eclipses_bokeh,
+    GatherLayers, GatherParams, LensSpecialization, TileFeatures, WgpuRunner, eclipses_bokeh,
 };
 use crate::AdaptiveSampleBudget;
 use crate::convolve_settings::{ConvolveSettings, GlobalFlags};
@@ -21,7 +22,7 @@ use crate::error::{Error, Result};
 use crate::renders::resize::MipmapBuffer;
 use crate::runners::adaptive::{
     EMPTY_TOPOLOGY, NearMap, NearMapPart, PreparedLayers, SKIPPED_QUADRANTS_SHIFT, SPARSE_TILE,
-    adaptive_gather_tile_class, adaptive_layer_search_radii, gather_integral_topology,
+    adaptive_gather_tile_class, gather_integral_topology,
 };
 pub(super) use aperture::APERTURE_VIEW;
 use aperture::aperture_is_grouped;
@@ -150,25 +151,23 @@ impl WgpuRunner {
     pub(crate) async fn gather_adaptive_frame_with_transmittance(
         &self,
         source: &Array3<f32>,
-        prepared: &PreparedLayers,
+        layers: &GatherLayers<'_>,
         features: &[TileFeatures],
         max_radius_px: f32,
         sample_budget: AdaptiveSampleBudget,
         lens: &ConvolveSettings,
         aperture: Option<&MipmapBuffer>,
-        layers: Option<&ResidentLayers>,
         skipped_quadrants: Option<&[u32]>,
     ) -> Result<Array3<f32>> {
         let request = GatherRequest {
             lens: Some(lens),
             aperture,
             fused_capped_circle: true,
-            layers,
             skipped_quadrants,
         };
         self.gather_all_channels(
             source,
-            prepared,
+            layers,
             features,
             max_radius_px,
             sample_budget,
@@ -195,13 +194,16 @@ impl WgpuRunner {
             lens,
             aperture,
             fused_capped_circle,
-            layers: None,
             skipped_quadrants: None,
         };
+        let tile_origin = lens.map_or(glam::UVec2::ZERO, |lens| {
+            tile_origin([lens.full_region.x, lens.full_region.y])
+        });
+        let layers = self.host_layers(source, prepared, tile_origin, max_radius_px)?;
         let gathered = self
             .gather_all_channels(
                 source,
-                prepared,
+                &layers,
                 features,
                 max_radius_px,
                 sample_budget,
@@ -218,7 +220,7 @@ impl WgpuRunner {
     async fn gather_all_channels(
         &self,
         source: &Array3<f32>,
-        prepared: &PreparedLayers,
+        layers: &GatherLayers<'_>,
         features: &[TileFeatures],
         max_radius_px: f32,
         sample_budget: AdaptiveSampleBudget,
@@ -228,7 +230,6 @@ impl WgpuRunner {
             lens,
             aperture,
             fused_capped_circle,
-            layers: resident,
             skipped_quadrants,
         } = request;
         if skipped_quadrants.is_some_and(|skipped| skipped.len() != features.len()) {
@@ -240,17 +241,15 @@ impl WgpuRunner {
             .adaptive_sample_offsets
             .as_ref()
             .ok_or(Error::AdaptiveClassifierUnavailable)?;
-        let geometry = self.gather_geometry(source, prepared, features, max_radius_px, lens)?;
+        let geometry = self.gather_geometry(source, layers, features, max_radius_px, lens)?;
         let (width, height) = (geometry.width, geometry.height);
         let groups_aperture =
             use_integrals && aperture.is_some_and(|aperture| aperture_is_grouped(aperture, lens));
         let topology =
             self.integral_topology(width, height, use_integrals, geometry.max_storage)?;
-        let layers =
-            self.upload_prepared_layers(prepared, resident.map(|resident| &resident.layers))?;
         let [near_nodes_buffer, far_nodes_buffer] = if use_integrals {
             self.build_gpu_integral_trees(
-                &layers,
+                &layers.pixels,
                 &topology,
                 (width, height),
                 groups_aperture || needs_node_deviations(aperture.is_none(), features, lens),
@@ -267,7 +266,7 @@ impl WgpuRunner {
         let use_fused_capped_circle = use_integrals
             && plain_circle
             && fused_capped_circle
-            && capped_pixels_dominate(prepared, max_radius_px);
+            && capped_pixels_dominate(&layers.summary, max_radius_px);
 
         let adaptive_gpu::GatherTextures {
             textures:
@@ -278,9 +277,14 @@ impl WgpuRunner {
                     far_metadata_texture,
                 ],
             max_mip,
-        } = self.resident_layer_textures(prepared, &layers, use_integrals)?;
-        let color = self.source_color(source, resident)?;
-        let source_texture = self.resident_source_texture(&color, &layers, (width, height))?;
+        } = self.resident_layer_textures(
+            layers.size,
+            &layers.pixels,
+            &layers.edge_distances,
+            use_integrals,
+        )?;
+        let source_texture =
+            self.resident_source_texture(&layers.color, &layers.pixels, layers.size)?;
         let aperture_texture = aperture
             .map(|aperture| self.upload_aperture_texture(aperture, lens, groups_aperture))
             .transpose()?;
@@ -310,7 +314,7 @@ impl WgpuRunner {
             bytemuck::cast_slice(&classes),
         );
         let (search_radii, near_map_view) =
-            self.search_radii_and_near_map(prepared, lens, geometry.tile_origin, max_radius_px)?;
+            self.search_radii_and_near_map(layers, lens, max_radius_px)?;
         let search_radii_buffer = self.storage_buffer(
             "Adaptive gather packed near/far search radii",
             bytemuck::cast_slice(&search_radii),
@@ -365,9 +369,11 @@ impl WgpuRunner {
         let work = gather_work(&classes, max_radius_px, use_integrals, aperture.is_some());
         let size = (width, height, geometry.output_size);
         let mut gathered = self.run_gather(&pipelines, &bindings, size, work).await?;
-        prepared.resolve_written_subpixel_focus(&mut gathered, |x, y| {
-            gathered_pixel(&classes, &geometry, x, y)
-        });
+        layers
+            .summary
+            .resolve_subpixel_focus(&mut gathered, |x, y| {
+                gathered_pixel(&classes, &geometry, x, y)
+            });
         Ok(gathered)
     }
 }
@@ -391,39 +397,23 @@ impl WgpuRunner {
         }
     }
 
-    /// Returns the buffer with the RGBA colour of `source`: that of the preparation when it is `resident`, else an upload.
-    ///
-    /// # Errors
-    /// Returns `NonContiguousArray` when `source` cannot be uploaded as it is.
-    fn source_color(
-        &self,
-        source: &Array3<f32>,
-        resident: Option<&ResidentLayers>,
-    ) -> Result<wgpu::Buffer> {
-        if let Some(resident) = resident {
-            return Ok(resident.color.clone());
-        }
-        let data = source.as_slice().ok_or(Error::NonContiguousArray)?;
-        Ok(self.storage_buffer("Adaptive gather source color", bytemuck::cast_slice(data)))
-    }
-
     /// Returns the search radii per tile of the prepared frame. When `lens` enables eclipsed bokeh, they are followed by
     /// the reach of the near map, which is uploaded and returned too.
     ///
     /// # Errors
-    /// Returns `SizeLimitExceeded` when the map does not fit a texture.
+    /// Returns `InvalidDimensions` when eclipsed bokeh lacks the layers on the host, and `SizeLimitExceeded` when the
+    /// map does not fit a texture.
     fn search_radii_and_near_map(
         &self,
-        prepared: &PreparedLayers,
+        layers: &GatherLayers<'_>,
         lens: Option<&ConvolveSettings>,
-        tile_origin: glam::UVec2,
         max_radius_px: f32,
     ) -> Result<(Vec<f32>, Option<wgpu::TextureView>)> {
-        let mut search_radii =
-            adaptive_layer_search_radii(prepared, max_radius_px, tile_origin, lens);
+        let mut search_radii = layers.summary.search_radii(max_radius_px, lens);
         if !lens.is_some_and(eclipses_bokeh) {
             return Ok((search_radii, None));
         }
+        let prepared = layers.host.as_deref().ok_or(Error::InvalidDimensions)?;
         let part = NearMapPart {
             origin: [0, 0],
             layers: prepared,
@@ -431,7 +421,11 @@ impl WgpuRunner {
         let map = NearMap::new(
             [prepared.width, prepared.height],
             &[part],
-            tile_origin.to_array().map(|value| value as usize),
+            layers
+                .summary
+                .tile_origin
+                .to_array()
+                .map(|value| value as usize),
             max_radius_px,
         );
         search_radii.extend(&map.smallest_reach);
@@ -530,8 +524,6 @@ struct GatherRequest<'a> {
     aperture: Option<&'a MipmapBuffer>,
     /// Whether the fused plain-circle Accurate specialization may be used.
     fused_capped_circle: bool,
-    /// GPU buffers of the preparation, from [`WgpuRunner::classify_and_prepare`]; without them the inputs are uploaded.
-    layers: Option<&'a ResidentLayers>,
     /// Quadrants per tile that the gather leaves unwritten; see
     /// [`WgpuRunner::gather_adaptive_frame_with_transmittance`].
     skipped_quadrants: Option<&'a [u32]>,

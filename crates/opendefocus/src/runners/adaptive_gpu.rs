@@ -1,7 +1,6 @@
 //! Keep the reduced layers on the GPU between pyramid construction and gather.
 use super::{Error, PreparedLayers, PyramidParams, Result, WgpuRunner, get_aborted};
 use crate::runners::wgpu::{buffer_entry, recorder::PassRecorder, view_entry};
-use std::borrow::Cow;
 
 /// Bytes of one prepared layer pixel in the reduction buffers: twelve floats.
 const LAYER_PIXEL_BYTES: u64 = 48;
@@ -46,22 +45,22 @@ impl WgpuRunner {
         prepared: &PreparedLayers,
         base_only: bool,
     ) -> Result<GatherTextures> {
-        let layers = self.upload_prepared_layers(prepared, None)?;
-        self.resident_layer_textures(prepared, &layers, base_only)
+        let layers = self.upload_prepared_layers(prepared)?;
+        let edge_distances = self.storage_buffer(
+            "Adaptive resident edge distances",
+            bytemuck::cast_slice(&prepared.near_edge_distance),
+        );
+        let size = (prepared.width as u32, prepared.height as u32);
+        self.resident_layer_textures(size, &layers, &edge_distances, base_only)
     }
 
-    /// Returns the GPU input of the layer textures and the integral trees: the pixels of `prepared`,
-    /// [`LAYER_PIXEL_BYTES`] each. `resident` is the preparation buffer that already starts with them; without it
-    /// they are uploaded.
+    /// Uploads the GPU input of the layer textures and the integral trees: the pixels of `prepared`,
+    /// [`LAYER_PIXEL_BYTES`] each.
     ///
     /// # Errors
     /// Returns `InvalidDimensions` when the layers do not match their size, and `SizeLimitExceeded` when they do not
     /// fit a texture or one storage binding.
-    pub(super) fn upload_prepared_layers(
-        &self,
-        prepared: &PreparedLayers,
-        resident: Option<&wgpu::Buffer>,
-    ) -> Result<wgpu::Buffer> {
+    pub(super) fn upload_prepared_layers(&self, prepared: &PreparedLayers) -> Result<wgpu::Buffer> {
         let width = u32::try_from(prepared.width).map_err(|_| Error::SizeLimitExceeded)?;
         let height = u32::try_from(prepared.height).map_err(|_| Error::SizeLimitExceeded)?;
         if width == 0
@@ -79,24 +78,23 @@ impl WgpuRunner {
         {
             return Err(Error::SizeLimitExceeded);
         }
-        Ok(resident.cloned().unwrap_or_else(|| {
-            self.storage_buffer(
-                "Adaptive resident layer input",
-                bytemuck::cast_slice(&prepared.pixels),
-            )
-        }))
+        Ok(self.storage_buffer(
+            "Adaptive resident layer input",
+            bytemuck::cast_slice(&prepared.pixels),
+        ))
     }
 
-    /// Packs `layers`, the upload of `prepared` by [`Self::upload_prepared_layers`], into the layer textures and their
-    /// reduced mips; with `base_only` into the base level only.
+    /// Packs `layers`, the prepared pixels of a `width` by `height` frame, and their silhouette distances
+    /// `edge_distances` into the layer textures and their reduced mips; with `base_only` into the base level only.
     ///
     /// # Errors
     /// Returns `AdaptiveClassifierUnavailable` without the pyramid pipelines, `AdaptiveCancelled` when an abort is
     /// requested, or a GPU error when a texture cannot be created.
     pub(super) fn resident_layer_textures(
         &self,
-        prepared: &PreparedLayers,
+        (width, height): (u32, u32),
         layers: &wgpu::Buffer,
+        edge_distances: &wgpu::Buffer,
         base_only: bool,
     ) -> Result<GatherTextures> {
         let reduce = self
@@ -107,7 +105,6 @@ impl WgpuRunner {
             .adaptive_pack
             .as_ref()
             .ok_or(Error::AdaptiveClassifierUnavailable)?;
-        let (width, height) = (prepared.width as u32, prepared.height as u32);
         let mip_count = if base_only {
             1
         } else {
@@ -127,14 +124,13 @@ impl WgpuRunner {
                 level = reduced;
             }
             let edge_distances = if mip == 0 {
-                Cow::Borrowed(&prepared.near_edge_distance)
+                edge_distances.clone()
             } else {
-                Cow::Owned(vec![-1.0; (level.0 * level.1) as usize])
+                self.storage_buffer(
+                    "Adaptive reduced edge distances",
+                    bytemuck::cast_slice(&vec![-1.0_f32; (level.0 * level.1) as usize]),
+                )
             };
-            let edge_distances = self.storage_buffer(
-                "Adaptive resident edge distances",
-                bytemuck::cast_slice(edge_distances.as_slice()),
-            );
             self.encode_packing(
                 &mut encoder,
                 pack,
@@ -478,7 +474,7 @@ mod tests {
             "Test source",
             bytemuck::cast_slice(source.as_slice().unwrap()),
         );
-        let layers = runner.upload_prepared_layers(&prepared, None).unwrap();
+        let layers = runner.upload_prepared_layers(&prepared).unwrap();
         let texture = runner
             .resident_source_texture(&color, &layers, SIZE)
             .unwrap();

@@ -1,9 +1,9 @@
 //! Input validation, device-limit checks and CPU-side decisions made before the adaptive gather allocates GPU resources.
-use super::super::{TileFeatures, WgpuRunner};
+use super::super::{GatherLayers, TileFeatures, WgpuRunner, summary::tile_origin};
 use crate::abort::get_aborted;
 use crate::convolve_settings::{ConvolveSettings, NonUniformFlags};
 use crate::error::{Error, Result};
-use crate::runners::adaptive::{AdaptiveLayerPixel, PreparedLayers};
+use crate::runners::adaptive::LayerSummary;
 use ndarray::Array3;
 
 /// Edge length in pixels of a gather tile.
@@ -37,37 +37,22 @@ pub(super) struct GatherGeometry {
     pub(super) max_storage: u64,
 }
 
-/// Returns true when every prepared pixel has finite CoC and coverage values in range.
-fn prepared_pixels_are_valid(prepared: &PreparedLayers) -> bool {
-    let is_valid = |pixel: &AdaptiveLayerPixel| {
-        pixel.near_coc.is_finite()
-            && pixel.far_coc.is_finite()
-            && (0.0..=1.0).contains(&pixel.near_valid)
-            && (0.0..=1.0).contains(&pixel.far_valid)
-    };
-    let pixels = &prepared.pixels;
-    !crate::parallel::map_bands(pixels.len(), 1, |band| pixels[band].iter().all(is_valid))
-        .contains(&false)
-}
-
-/// Returns true when `source`, `prepared` and `features` describe the same `width` by `height` frame
-/// with `tile_count` tiles and `max_radius_px` is usable.
+/// Returns true when `source`, `layers` and `features` describe the same frame, whose first pixel lies at `tile_origin` in
+/// its tile, with `tile_count` tiles, and `max_radius_px` is usable.
 fn inputs_are_consistent(
     source: &Array3<f32>,
-    prepared: &PreparedLayers,
+    layers: &GatherLayers<'_>,
     features: &[TileFeatures],
     max_radius_px: f32,
-    tile_count: usize,
+    (tile_origin, tile_count): (glam::UVec2, usize),
 ) -> bool {
     let (height, width, channels) = source.dim();
     channels == 4
         && width != 0
         && height != 0
-        && width == prepared.width
-        && height == prepared.height
-        && prepared.pixels.len() == width * height
-        && prepared.near_edge_distance.len() == width * height
-        && prepared_pixels_are_valid(prepared)
+        && layers.summary.size == [width, height]
+        && layers.summary.tile_origin == tile_origin
+        && layers.summary.is_valid()
         && max_radius_px.is_finite()
         && max_radius_px >= 0.0
         && features.len() == tile_count
@@ -82,22 +67,20 @@ impl WgpuRunner {
     pub(super) fn gather_geometry(
         &self,
         source: &Array3<f32>,
-        prepared: &PreparedLayers,
+        layers: &GatherLayers<'_>,
         features: &[TileFeatures],
         max_radius_px: f32,
         lens: Option<&ConvolveSettings>,
     ) -> Result<GatherGeometry> {
         let (height, width, _) = source.dim();
         let tile_origin = lens.map_or(glam::UVec2::ZERO, |lens| {
-            glam::UVec2::new(
-                lens.full_region.x.rem_euclid(GATHER_TILE_SIZE) as u32,
-                lens.full_region.y.rem_euclid(GATHER_TILE_SIZE) as u32,
-            )
+            tile_origin([lens.full_region.x, lens.full_region.y])
         });
         let tile_size = GATHER_TILE_SIZE as usize;
         let tiles_x = (width + tile_origin.x as usize).div_ceil(tile_size);
         let tiles_y = (height + tile_origin.y as usize).div_ceil(tile_size);
-        if !inputs_are_consistent(source, prepared, features, max_radius_px, tiles_x * tiles_y) {
+        let tiles = (tile_origin, tiles_x * tiles_y);
+        if !inputs_are_consistent(source, layers, features, max_radius_px, tiles) {
             return Err(Error::InvalidDimensions);
         }
         if get_aborted() {
@@ -164,28 +147,15 @@ pub(super) fn needs_node_deviations(
 
 /// Returns true when most valid near pixels sit at the radius cap, where the fused capped-circle
 /// specialization is cheaper than the general circle gather.
-pub(super) fn capped_pixels_dominate(prepared: &PreparedLayers, max_radius_px: f32) -> bool {
+pub(super) fn capped_pixels_dominate(summary: &LayerSummary, max_radius_px: f32) -> bool {
     if max_radius_px <= FUSED_MIN_RADIUS_PX {
         return false;
     }
-    let pixels = &prepared.pixels;
-    let (capped, valid) = crate::parallel::map_bands(pixels.len(), 1, |band| {
-        pixels[band]
-            .iter()
-            .fold((0usize, 0usize), |(capped, valid), pixel| {
-                let near_valid = pixel.near_valid > 0.0;
-                #[allow(
-                    clippy::float_cmp,
-                    reason = "exact equality against the radius limit identifies capped CoC samples"
-                )]
-                let is_capped = near_valid && pixel.near_coc == max_radius_px;
-                (
-                    capped + usize::from(is_capped),
-                    valid + usize::from(near_valid),
-                )
-            })
-    })
-    .into_iter()
-    .fold((0, 0), |sum, band| (sum.0 + band.0, sum.1 + band.1));
+    let (capped, valid) = summary.tiles.iter().fold((0u64, 0u64), |sum, tile| {
+        (
+            sum.0 + u64::from(tile.capped),
+            sum.1 + u64::from(tile.near_pixels),
+        )
+    });
     valid > 0 && capped * 2 >= valid
 }
