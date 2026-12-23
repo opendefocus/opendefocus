@@ -28,7 +28,7 @@ impl OpenDefocusRenderer {
     ///
     /// # Errors
     /// Returns an error when the hardware WGPU adapter or device cannot be initialized.
-    /// Without the `wgpu` feature, returns [`Error::AdaptiveWgpuRequired`].
+    /// Without the `wgpu` feature, returns `Error::AdaptiveWgpuRequired`.
     pub async fn new(settings: &mut datamodel::Settings) -> Result<Self> {
         #[cfg(feature = "wgpu")]
         {
@@ -173,7 +173,7 @@ impl OpenDefocusRenderer {
     /// applying the supported per-sample spatial lens settings from the legacy renderer.
     ///
     /// # Errors
-    /// Returns [`Error::AdaptiveSettingsUnsupported`] when the settings are outside the supported adaptive range.
+    /// Returns `Error::AdaptiveSettingsUnsupported` when the settings are outside the supported adaptive range.
     /// Returns an error when the GPU runner rejects the inputs or fails to create, run, or read back GPU resources.
     #[cfg(feature = "wgpu")]
     pub async fn gather_adaptive_frame_with_settings(
@@ -349,7 +349,7 @@ impl OpenDefocusRenderer {
     ///
     /// # Errors
     /// Returns an error when the settings or inputs are missing or inconsistent, or rendering fails.
-    /// Without the `wgpu` feature, returns [`Error::AdaptiveWgpuRequired`].
+    /// Without the `wgpu` feature, returns `Error::AdaptiveWgpuRequired`.
     pub async fn render_stripe(
         &self,
         render_specs: datamodel::render::RenderSpecs,
@@ -409,7 +409,7 @@ impl OpenDefocusRenderer {
     ///
     /// # Errors
     /// Returns an error when the settings or inputs are missing or inconsistent, or rendering fails.
-    /// Without the `wgpu` feature, returns [`Error::AdaptiveWgpuRequired`].
+    /// Without the `wgpu` feature, returns `Error::AdaptiveWgpuRequired`.
     pub async fn render(
         &self,
         mut settings: datamodel::Settings,

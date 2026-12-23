@@ -18,7 +18,7 @@ fn reject<T>(reason: &'static str) -> Result<T> {
 ///
 /// # Errors
 ///
-/// Returns [`Error::AdaptiveSettingsUnsupported`] when a setting is non-finite, out of range, or uses an unknown enum value.
+/// Returns `Error::AdaptiveSettingsUnsupported` when a setting is non-finite, out of range, or uses an unknown enum value.
 #[cfg(feature = "wgpu")]
 pub fn validate_adaptive_settings(settings: &datamodel::Settings) -> Result<()> {
     if is_bokeh_filter_preview(settings) {
