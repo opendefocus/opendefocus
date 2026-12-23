@@ -5,7 +5,7 @@ struct AdaptiveGatherSettings {
     frame: vec4<u32>,
     tile_origin: vec2<u32>,
     source_opaque: u32,
-    _tile_padding: u32,
+    first_row: u32,
     samples: vec4<u32>,
     radius: vec4<f32>,
 };
@@ -3473,6 +3473,11 @@ const SKIPPED_QUADRANTS_SHIFT: u32 = 26u;
 // Fast interpolates the others where it fades the exact render out. See `SPARSE_TILE` in the runner.
 const SPARSE_TILE_BIT: u32 = 30u;
 
+// Returns the pixel of invocation `gid`: a gather runs in bands of rows, each its own dispatch.
+fn band_position(gid: vec2<u32>) -> vec2<u32> {
+    return gid + vec2<u32>(0u, settings.first_row);
+}
+
 // Returns the pixel that the exact gather's invocation `gid` writes, and whether it writes one. In a sparse tile the
 // invocations of its first quadrant take the tile's even pixels and the others idle: every SIMD group that works is
 // full, where skipping the odd pixels in place left three of four lanes idle at the same cost.
@@ -3566,7 +3571,8 @@ fn mark_completed(group: vec2<u32>, local_index: u32, stage: u32) {
     workgroupBarrier();
     if local_index != 0u { return; }
     let groups = completion_groups();
-    output[output_layout_length() + stage * groups.y + group.y * groups.x + group.x] = 1.0;
+    let row = group.y + settings.first_row / COMPLETION_GROUP_SIDE;
+    output[output_layout_length() + stage * groups.y + row * groups.x + group.x] = 1.0;
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -3575,7 +3581,7 @@ fn adaptive_convolution_high(
     @builtin(workgroup_id) group: vec3<u32>,
     @builtin(local_invocation_index) local_index: u32,
 ) {
-    let pixel = exact_position(gid.xy);
+    let pixel = exact_position(band_position(gid.xy));
     if pixel.z != 0u { exact_gather_pixel(pixel.xy); }
     mark_completed(group.xy, local_index, COMPLETION_GATHER);
 }
@@ -3666,7 +3672,7 @@ fn adaptive_far_occlusion(
     @builtin(workgroup_id) group: vec3<u32>,
     @builtin(local_invocation_index) local_index: u32,
 ) {
-    let pixel = exact_position(gid.xy);
+    let pixel = exact_position(band_position(gid.xy));
     if pixel.z != 0u { far_occlusion_pixel(pixel.xy); }
     mark_completed(group.xy, local_index, COMPLETION_FAR_OCCLUSION);
 }
@@ -3970,7 +3976,7 @@ fn adaptive_convolution_sampled(
     @builtin(workgroup_id) group: vec3<u32>,
     @builtin(local_invocation_index) local_index: u32,
 ) {
-    sampled_gather_pixel(gid.xy);
+    sampled_gather_pixel(band_position(gid.xy));
     mark_completed(group.xy, local_index, COMPLETION_GATHER);
 }
 

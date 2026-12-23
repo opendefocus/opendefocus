@@ -67,11 +67,7 @@ async fn hardware_stream_compaction_preserves_odd_tail_pixels() {
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
-    let mut encoder = runner
-        .device
-        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("Synthetic compact test encoder"),
-        });
+    let mut encoder = runner.recorder("Synthetic compact test encoder");
     runner
         .encode_stream_compaction(&mut encoder, &accumulator, &compact, pixels as u64)
         .unwrap();
@@ -80,7 +76,7 @@ async fn hardware_stream_compaction_preserves_odd_tail_pixels() {
     encoder.map_buffer_on_submit(&staging, wgpu::MapMode::Read, .., |result| {
         crate::runners::wgpu::complete_readback(sender, result);
     });
-    runner.queue.submit([encoder.finish()]);
+    encoder.submit();
     runner.wait_for_gpu().unwrap();
     receiver.await.unwrap().unwrap();
     let view = staging.slice(..).get_mapped_range().unwrap();

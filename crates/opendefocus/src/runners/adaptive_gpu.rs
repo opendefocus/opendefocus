@@ -1,6 +1,6 @@
 //! Keep the reduced layers on the GPU between pyramid construction and gather.
 use super::{Error, PreparedLayers, PyramidParams, Result, WgpuRunner, get_aborted};
-use crate::runners::wgpu::dispatch_pass;
+use crate::runners::wgpu::recorder::PassRecorder;
 
 /// Bytes of one prepared layer pixel in the reduction buffers: twelve floats.
 const LAYER_PIXEL_BYTES: u64 = 48;
@@ -116,11 +116,7 @@ impl WgpuRunner {
         };
         let textures = self.create_layer_textures(width, height, mip_count);
         let mut source = layers.clone();
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Adaptive resident pyramid encoder"),
-            });
+        let mut encoder = self.recorder("Adaptive resident pyramid encoder");
         let mut level = (width, height);
         for mip in 0..mip_count {
             if get_aborted() {
@@ -146,7 +142,7 @@ impl WgpuRunner {
             )?;
         }
         // Subsequent gather submissions on this queue consume these textures in order.
-        self.queue.submit([encoder.finish()]);
+        encoder.submit();
         Ok(GatherTextures {
             textures,
             max_mip: (mip_count - 1) as f32,
@@ -185,7 +181,7 @@ impl WgpuRunner {
     /// reduced buffer with its size.
     fn encode_reduction(
         &self,
-        encoder: &mut wgpu::CommandEncoder,
+        encoder: &mut PassRecorder<'_>,
         reduce: &wgpu::ComputePipeline,
         source: &wgpu::Buffer,
         (level_width, level_height): (u32, u32),
@@ -209,8 +205,7 @@ impl WgpuRunner {
             reduce,
             &[(0, &params), (1, source), (2, &target)],
         );
-        dispatch_pass(
-            encoder,
+        encoder.dispatch(
             "Adaptive resident reduction",
             reduce,
             &group,
@@ -225,7 +220,7 @@ impl WgpuRunner {
     /// Returns `SizeLimitExceeded` when a packed level exceeds one storage binding.
     fn encode_level_packing(
         &self,
-        encoder: &mut wgpu::CommandEncoder,
+        encoder: &mut PassRecorder<'_>,
         pack: &wgpu::ComputePipeline,
         source: &wgpu::Buffer,
         edge_distances: &[f32],
@@ -269,8 +264,7 @@ impl WgpuRunner {
                 (6, &edge_distance_buffer),
             ],
         );
-        dispatch_pass(
-            encoder,
+        encoder.dispatch(
             "Adaptive resident texture packing",
             pack,
             &group,

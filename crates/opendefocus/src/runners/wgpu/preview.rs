@@ -1,7 +1,7 @@
 //! Dispatches the focal and bokeh preview pass on the WGPU runner.
 use super::{PreviewParams, WgpuRunner};
 use crate::error::{Error, Result};
-use crate::runners::wgpu::{buffer_entry, dispatch_pass};
+use crate::runners::wgpu::buffer_entry;
 use ndarray::{ArrayView2, ArrayViewMut3};
 
 /// Largest preview chunk uploaded at once: 64 MiB.
@@ -206,13 +206,8 @@ impl WgpuRunner {
                 buffer_entry(3, params_buffer),
             ],
         });
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Render adaptive preview"),
-            });
-        dispatch_pass(
-            &mut encoder,
+        let mut encoder = self.recorder("Render adaptive preview");
+        encoder.dispatch(
             "Adaptive preview compute pass",
             pipeline,
             &bind_group,
@@ -226,7 +221,7 @@ impl WgpuRunner {
         encoder.map_buffer_on_submit(&staging, wgpu::MapMode::Read, .., |result| {
             crate::runners::wgpu::complete_readback(sender, result);
         });
-        self.queue.submit([encoder.finish()]);
+        encoder.submit();
         self.wait_for_gpu()?;
         receiver.await??;
         let view = staging.slice(..).get_mapped_range()?;
