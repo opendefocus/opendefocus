@@ -2567,7 +2567,6 @@ dependencies = [
  "num-traits",
  "once_cell",
  "rustc-hash 1.1.0",
- "spirv",
  "thiserror 2.0.21",
  "unicode-ident",
 ]
@@ -6055,7 +6054,7 @@ dependencies = [
  "image",
  "libloading 0.9.1",
  "log",
- "naga 30.0.2",
+ "naga 31.0.1",
  "png",
  "reqwest",
  "serde",
