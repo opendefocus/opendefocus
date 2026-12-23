@@ -48,7 +48,7 @@ pub(crate) fn adaptive_search_radii(
     features: &[TileFeatures],
     (tiles_x, tiles_y): (usize, usize),
     max_radius_px: f32,
-    reach: &dyn Fn(usize) -> f32,
+    reach: &(dyn Fn(usize) -> f32 + Sync),
     radius_from_feature: impl Fn(&TileFeatures) -> f32,
 ) -> Vec<f32> {
     /// Tile edge length in pixels, used to turn tile gaps into pixel distances.
@@ -58,33 +58,39 @@ pub(crate) fn adaptive_search_radii(
         .iter()
         .map(|feature| radius_from_feature(feature).min(max_radius_px.max(0.0)))
         .collect();
-    let mut output = vec![0.0; tiles_x * tiles_y];
-    for tile_y in 0..tiles_y {
-        for tile_x in 0..tiles_x {
-            let start_x = tile_x.saturating_sub(max_tile_gap);
-            let end_x = (tile_x + max_tile_gap + 1).min(tiles_x);
-            let start_y = tile_y.saturating_sub(max_tile_gap);
-            let end_y = (tile_y + max_tile_gap + 1).min(tiles_y);
-            let mut radius = 0.0f32;
-            for source_y in start_y..end_y {
-                let gap_y = source_y.abs_diff(tile_y).saturating_sub(1) * TILE_SIZE;
-                for source_x in start_x..end_x {
-                    let source = source_y * tiles_x + source_x;
-                    let source_radius = source_radii[source];
-                    if source_radius <= 0.5 {
-                        continue;
-                    }
-                    let gap_x = source_x.abs_diff(tile_x).saturating_sub(1) * TILE_SIZE;
-                    let source_reach = source_radius * reach(source);
-                    if gap_x as f32 <= source_reach && gap_y as f32 <= source_reach {
-                        radius = radius.max(source_radius);
-                    }
+    let radius_at = |tile_x: usize, tile_y: usize| {
+        let start_x = tile_x.saturating_sub(max_tile_gap);
+        let end_x = (tile_x + max_tile_gap + 1).min(tiles_x);
+        let start_y = tile_y.saturating_sub(max_tile_gap);
+        let end_y = (tile_y + max_tile_gap + 1).min(tiles_y);
+        let mut radius = 0.0f32;
+        for source_y in start_y..end_y {
+            let gap_y = source_y.abs_diff(tile_y).saturating_sub(1) * TILE_SIZE;
+            for source_x in start_x..end_x {
+                let source = source_y * tiles_x + source_x;
+                let source_radius = source_radii[source];
+                if source_radius <= 0.5 {
+                    continue;
+                }
+                let gap_x = source_x.abs_diff(tile_x).saturating_sub(1) * TILE_SIZE;
+                let source_reach = source_radius * reach(source);
+                if gap_x as f32 <= source_reach && gap_y as f32 <= source_reach {
+                    radius = radius.max(source_radius);
                 }
             }
-            output[tile_y * tiles_x + tile_x] = radius;
         }
-    }
-    output
+        radius
+    };
+    let band = tiles_y.div_ceil(crate::parallel::thread_count()).max(1);
+    let rows = (0..tiles_y).step_by(band).map(|first| {
+        let radius_at = &radius_at;
+        move || {
+            (first..(first + band).min(tiles_y))
+                .flat_map(|tile_y| (0..tiles_x).map(move |tile_x| radius_at(tile_x, tile_y)))
+                .collect::<Vec<_>>()
+        }
+    });
+    crate::parallel::run_all(rows.collect()).concat()
 }
 
 /// Returns the near radii followed by the far radii, in the buffer order the kernel reads.

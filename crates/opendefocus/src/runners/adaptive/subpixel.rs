@@ -37,6 +37,7 @@ impl PreparedLayers {
     /// Return a source copy with mixed RGB removed from prepared foreground
     /// silhouette pixels. `near_rgba` is coverage-premultiplied, so dividing by
     /// `near_valid` recovers the prepared foreground color used by both gathers.
+    #[cfg(test)]
     pub(crate) fn decontaminated_source(&self, source: &Array3<f32>) -> Option<Array3<f32>> {
         let needs_correction = |index: &usize| {
             let pixel = &self.pixels[*index];

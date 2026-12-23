@@ -168,9 +168,9 @@ pub(super) fn capped_pixels_dominate(prepared: &PreparedLayers, max_radius_px: f
     if max_radius_px <= FUSED_MIN_RADIUS_PX {
         return false;
     }
-    let (capped, valid) =
-        prepared
-            .pixels
+    let pixels = &prepared.pixels;
+    let (capped, valid) = crate::parallel::map_bands(pixels.len(), 1, |band| {
+        pixels[band]
             .iter()
             .fold((0usize, 0usize), |(capped, valid), pixel| {
                 let near_valid = pixel.near_valid > 0.0;
@@ -183,6 +183,9 @@ pub(super) fn capped_pixels_dominate(prepared: &PreparedLayers, max_radius_px: f
                     capped + usize::from(is_capped),
                     valid + usize::from(near_valid),
                 )
-            });
+            })
+    })
+    .into_iter()
+    .fold((0, 0), |sum, band| (sum.0 + band.0, sum.1 + band.1));
     valid > 0 && capped * 2 >= valid
 }

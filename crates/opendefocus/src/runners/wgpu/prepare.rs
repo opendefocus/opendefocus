@@ -194,7 +194,7 @@ impl WgpuRunner {
         coc: &Array2<f32>,
         origin: [i32; 2],
         max_radius_px: f32,
-    ) -> Result<(Vec<TileFeatures>, PreparedLayers, wgpu::Buffer)> {
+    ) -> Result<(Vec<TileFeatures>, PreparedLayers, ResidentLayers)> {
         let pipelines = self.prepare_pipelines()?;
         let (height, width, channels) = rgba.dim();
         if channels != 4 || coc.dim() != (height, width) || width == 0 || height == 0 {
@@ -215,7 +215,8 @@ impl WgpuRunner {
                 bytemuck::cast_slice(coc.as_slice().ok_or(Error::NonContiguousArray)?),
             ),
         ];
-        let inputs = [&inputs[0], &inputs[1]];
+        let [color, coc] = inputs;
+        let inputs = [&color, &coc];
         let mut encoder = self.recorder("Adaptive classification and preparation encoder");
         let features = self.encode_classification(
             &mut encoder,
@@ -229,8 +230,8 @@ impl WgpuRunner {
         encoder.submit();
         self.wait_for_gpu()?;
         let features = features.read().await?;
-        let (prepared, resident) = layers.read(width, height).await?;
-        Ok((features, prepared, resident))
+        let (prepared, layers) = layers.read(width, height).await?;
+        Ok((features, prepared, ResidentLayers { layers, color }))
     }
 
     /// Returns the three preparation pipelines.
@@ -412,6 +413,14 @@ fn preparation_sizes(
         return Err(Error::SizeLimitExceeded);
     }
     Ok(((output_size, seed_size), (width, height)))
+}
+
+/// GPU buffers of a preparation that the gather binds instead of uploading their contents again.
+pub(crate) struct ResidentLayers {
+    /// The prepared layer pixels, in the layout of [`AdaptiveLayerPixel`].
+    pub(crate) layers: wgpu::Buffer,
+    /// The source colour the layers were prepared from, as RGBA.
+    pub(crate) color: wgpu::Buffer,
 }
 
 /// Prepared layers that a recorded preparation copies for reading back, available once its submission completes.

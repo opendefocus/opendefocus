@@ -431,7 +431,15 @@ one pass per block size, from the layer buffer that the layer textures are
 packed from. Building them on eight host threads and uploading them took 40 ms
 of a 1080p frame; the passes take about 1 ms. Streamed gathers still build them
 on the host. Keep frame-sized data on the GPU between stages: one upload or
-readback of a 1080p layer buffer costs about 10 ms.
+readback of a 1080p layer buffer costs about 10 ms. The source texture is
+therefore written there too (`pack_source`), from the source and the prepared
+layers that the preparation leaves on the GPU: correcting it on the host and
+uploading it again took 7 ms. The texture passes write storage textures;
+filling buffers and copying those into the textures took 6 ms more. The trees
+are submitted before the host scans the layers, which need not wait for them.
+Copying uploads on several threads, submitting the trees before the layer
+readback, and starting each tile's walks at the smallest tree node around its
+sources (1 % of the gather) gained nothing overall.
 
 Moving the node bounds and child references out of the 64-byte integral nodes
 measured 14% to 17% of a plain disc frame at radius 16 to 200 and 8% of a bokeh
