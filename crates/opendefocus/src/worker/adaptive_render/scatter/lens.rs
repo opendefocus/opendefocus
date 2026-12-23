@@ -12,6 +12,12 @@ const BARNDOOR_EDGE: f32 = 1.0e-5;
 const ASTIGMATISM_SCALE: f32 = 0.8;
 /// Smallest share of the radius that astigmatism leaves the disc along its squeezed axis, which bounds the reach.
 const MIN_ASTIGMATIC_SQUEEZE: f32 = 0.25;
+
+/// Returns how many times its radius a disc can reach under astigmatism of `amount` at the screen position `strength`,
+/// zero at the lens centre and one at the frame edge.
+pub(in super::super) fn astigmatic_stretch(amount: f32, strength: f32) -> f32 {
+    1.0 / (1.0 - ASTIGMATISM_SCALE * amount.abs() * strength).max(MIN_ASTIGMATIC_SQUEEZE)
+}
 /// CoC in pixels from which catseye and barndoors reach their full amount (`0.2` in the gather).
 const EFFECT_FULL_COC: f32 = 5.0;
 
@@ -186,8 +192,7 @@ impl Lens {
             .abs()
             .max(screen[1].abs())
             .powf(1.0 / lens.astigmatism_gamma);
-        1.0 / (1.0 - ASTIGMATISM_SCALE * lens.astigmatism_amount.abs() * strength)
-            .max(MIN_ASTIGMATIC_SQUEEZE)
+        astigmatic_stretch(lens.astigmatism_amount, strength)
     }
 
     /// Returns whether the barndoors leave open the sample at `corrected` (aspect-corrected distance) from the

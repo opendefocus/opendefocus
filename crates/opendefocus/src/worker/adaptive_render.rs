@@ -22,13 +22,23 @@ mod continuation_tests;
 mod depth_energy_tests;
 /// Exact full-resolution gather of the regions that Fast's half-size render gets wrong.
 mod exact_regions;
+/// Extension of a frame past its edges.
+mod frame_edge;
 /// Half-resolution path of the Fast quality.
 mod half;
+/// Gain on the highlights of the source before the blur.
+mod highlight_boost;
 /// Preparation of the CoC, aperture and RGBA inputs.
 mod inputs;
 #[cfg(test)]
 /// Hardware tests of lateral chromatic aberration.
 mod lateral_tests;
+#[cfg(test)]
+/// Hardware tests of the onion rings of the generated bokeh.
+mod onion_ring_tests;
+#[cfg(test)]
+/// Hardware tests of the source padding and the alpha range on random scenes.
+mod padding_tests;
 /// Request validation and the choice between blocks and the astigmatic stream.
 mod plan;
 /// Lateral chromatic aberration, diffusion and bloom after the gather.
@@ -198,7 +208,10 @@ async fn render_region(
     if render_adaptive_preview(runner, settings, image.view_mut(), Some(coc.view())).await? {
         return Ok(());
     }
-    let source = SourceFrame { rgba, coc };
+    let mut source = SourceFrame { rgba, coc };
+    highlight_boost::apply(settings, &mut source)?;
+    let (frame, source) =
+        frame_edge::extend(frame, source, settings, validated_max_radius(settings)?);
     if half::applies(settings, &frame, &source.coc) {
         return exact_regions::render_fast(
             runner,

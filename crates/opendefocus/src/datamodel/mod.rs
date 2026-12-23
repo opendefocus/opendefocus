@@ -307,8 +307,13 @@ pub fn get_samples(settings: &render::Settings, size: i32) -> u32 {
     }
 }
 
-/// Returns the direction and size of the shimmer pattern. The frame width is the render resolution's, or the full region's
-/// when that is unset.
+/// Side of the tile of the shimmer pattern in texels, a power of two.
+pub(crate) const SHIMMER_TILE_SIZE: usize = 1024;
+
+/// Returns the direction of the shimmer bands in the round lens space (x, y), as long as the texels of the pattern per
+/// pixel of that space, for a pattern that repeats after the shimmer scale times the frame width and bands turned
+/// counterclockwise by the shimmer angle. The frame width is the render resolution's, or the full region's when that is
+/// unset.
 fn shimmer_axis(settings: &Settings, render_specs: &render::RenderSpecs) -> Vec2 {
     let width = match settings.render.resolution.x {
         0 => render_specs.full_region.z - render_specs.full_region.x,
@@ -316,7 +321,9 @@ fn shimmer_axis(settings: &Settings, render_specs: &render::RenderSpecs) -> Vec2
     };
     let aspect = pixel_aspect_scale(settings.defocus.circle_of_confusion.pixel_aspect);
     let shimmer = &settings.non_uniform.shimmer;
-    crate::shimmer::axis(shimmer.scale, shimmer.angle, width.max(1) as f32, aspect).into()
+    let texels = SHIMMER_TILE_SIZE as f32 / (shimmer.scale * width.max(1) as f32 * aspect[0]);
+    let (sine, cosine) = shimmer.angle.to_radians().sin_cos();
+    Vec2::new(texels * cosine, -texels * sine)
 }
 
 #[must_use]

@@ -293,6 +293,25 @@ impl WgpuRunner {
         })
     }
 
+    /// Creates the pipeline that counts a finished pass (entry point `mark_pass`).
+    pub(super) fn create_pass_mark(device: &wgpu::Device) -> wgpu::ComputePipeline {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Finished pass mark"),
+            source: wgpu::ShaderSource::Wgsl(crate::kernel::wgsl(
+                crate::kernel::ADAPTIVE_PASS_MARK_WGSL,
+                "adaptive_pass_mark.wgsl",
+            )),
+        });
+        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("Finished pass mark"),
+            layout: None,
+            module: &shader,
+            entry_point: Some("mark_pass"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        })
+    }
+
     /// Creates a compute pipeline from the pyramid shader for the given entry point.
     fn create_native_layer_pipeline(device: &wgpu::Device, entry: &str) -> wgpu::ComputePipeline {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {

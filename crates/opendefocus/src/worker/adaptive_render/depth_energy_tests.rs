@@ -1,4 +1,4 @@
-//! Hardware test that Fast keeps the energy of small highlights in Depth mode.
+//! Hardware tests that small highlights keep their energy in Depth mode.
 use ndarray::{Array2, Array3};
 
 use crate::{
@@ -66,5 +66,47 @@ async fn hardware_fast_depth_mode_keeps_highlight_energy() {
             (ratio - 1.0).abs() <= ENERGY_TOLERANCE,
             "{side}px highlight alpha ratio {ratio}"
         );
+    }
+}
+
+/// Side of the frame of `transparent_pixel_alpha`.
+const SMALL_SIDE: usize = 64;
+
+/// Returns the alpha total of one opaque pixel on a transparent frame rendered with `quality`, every pixel at the
+/// direct circle of confusion `coc`.
+async fn transparent_pixel_alpha(quality: Quality, coc: f32) -> f32 {
+    let mut settings = Settings::default();
+    settings.defocus.set_defocus_mode(DefocusMode::Depth);
+    settings.defocus.use_direct_math = true;
+    settings.defocus.circle_of_confusion.max_size = MAX_SIZE;
+    settings.render.set_quality(quality);
+    settings.render.set_farm_quality(quality);
+    settings.render.gui = false;
+    let renderer = OpenDefocusRenderer::new(&mut settings).await.unwrap();
+    let mut image = Array3::<f32>::zeros((SMALL_SIDE, SMALL_SIDE, 4));
+    image
+        .slice_mut(ndarray::s![SMALL_SIDE / 2, SMALL_SIDE / 2, ..])
+        .fill(1.0);
+    let depth = Array2::from_elem((SMALL_SIDE, SMALL_SIDE), coc);
+    renderer
+        .render(settings, image.view_mut(), Some(depth), None)
+        .await
+        .unwrap();
+    image.index_axis(ndarray::Axis(2), 3).sum()
+}
+
+#[tokio::test]
+#[ignore = "requires a hardware GPU"]
+/// A transparent foreground pixel keeps its alpha total at every blur around the CoC of 1 to 2 px where the local and
+/// the front layer share it; Accurate once counted it almost twice there.
+async fn hardware_shared_near_pixels_keep_their_alpha() {
+    for quality in [Quality::Accurate, Quality::Unified] {
+        for coc in [0.8, 1.2, 1.5, 1.8, 1.95, 2.2] {
+            let total = transparent_pixel_alpha(quality, coc).await;
+            assert!(
+                (total - 1.0).abs() <= ENERGY_TOLERANCE,
+                "{quality:?}, CoC {coc}: alpha total {total}"
+            );
+        }
     }
 }

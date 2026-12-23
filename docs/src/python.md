@@ -79,14 +79,14 @@ The [user guide](./user_guide.md) names the plugin parameters. These are the mat
 | Math: Real, 1/Z | `defocus.circle_of_confusion.math` |
 | Math: Direct | `defocus.use_direct_math = True` |
 | Size Multiplier | `defocus.size_multiplier` |
-| Gamma | `defocus.gamma_correction` |
+| Highlight Boost | `defocus.highlight_boost` |
 | Quality | `render.farm_quality` |
 | Use Camera | `defocus.circle_of_confusion.camera_data = CameraData(...)` |
 | Focal Length, F-Stop, Filmback, World Unit | fields of `CameraData` |
 | Camera Max Size | `defocus.camera_max_size` |
 | Bokeh: Simple | `render.filter.mode = FilterMode.SIMPLE` (default) |
 | Bokeh: Disc, Blade | `render.filter.mode = FilterMode.BOKEH_CREATOR` and `bokeh.filter_type` |
-| Bokeh shape (radius, ring, blades, noise, …) | fields of `bokeh` |
+| Bokeh shape (radius, ring, blades, noise, onion rings, …) | fields of `bokeh` |
 | Catseye, Barndoors, Astigmatism, Axial Aberration, Spherical Aberration, Shimmer | `non_uniform.catseye`, `.barndoors`, `.astigmatism`, `.axial_aberration`, `.spherical_aberration`, `.shimmer` |
 | Inverse Foreground, Eclipsed Bokeh | `non_uniform.inverse_foreground`, `.eclipsed_bokeh` |
 | Lateral Chromatic Aberration, Diffusion, Bloom | `post.lateral_chromatic_aberration`, `post.diffusion`, `post.bloom` |

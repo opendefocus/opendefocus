@@ -104,6 +104,7 @@ pub async fn validate_gpu_shaders() -> Result<()> {
         "adaptive_prepare.wgsl",
         "adaptive_pyramid.wgsl",
         "adaptive_integral_tree.wgsl",
+        "adaptive_pass_mark.wgsl",
         "adaptive_convolution.wgsl",
         "adaptive_preview.wgsl",
         "adaptive_post.wgsl",

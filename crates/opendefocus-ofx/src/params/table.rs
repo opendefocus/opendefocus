@@ -6,6 +6,8 @@ use super::{
     ParamKind, Quality, WorldUnit, boolean, camera_mut, choice, float, int,
 };
 
+mod highlight_boost;
+mod onion_rings;
 mod shimmer;
 
 /// Parameters exposed by the plugin, in display order.
@@ -117,18 +119,10 @@ pub const PARAMS: &[ParamDef] = &[
         group: "defocus",
         apply: |s, v| s.defocus.size_multiplier = float(v),
     },
-    ParamDef {
-        name: "gamma",
-        label: "Gamma",
-        hint: "Gamma correction that boosts bokeh highlights",
-        kind: ParamKind::Double {
-            min: 0.01,
-            max: 10.0,
-            default: 1.0,
-        },
-        group: "defocus",
-        apply: |s, v| s.defocus.gamma_correction = float(v),
-    },
+    highlight_boost::ENABLE,
+    highlight_boost::AMOUNT,
+    highlight_boost::THRESHOLD,
+    highlight_boost::MAXIMUM,
     // Camera group. The toggle must stay the first row: camera rows only write into the
     // camera data the toggle creates, so they must be applied after it.
     ParamDef {
@@ -445,6 +439,8 @@ pub const PARAMS: &[ParamDef] = &[
         group: "bokeh",
         apply: |s, v| s.bokeh.noise.seed = int(v) as u32,
     },
+    onion_rings::COUNT,
+    onion_rings::INTENSITY,
     ParamDef {
         name: "catseyeEnable",
         label: "Enable",

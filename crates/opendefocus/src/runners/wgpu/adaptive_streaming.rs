@@ -186,12 +186,12 @@ struct StreamAperture {
 }
 
 impl WgpuRunner {
-    /// Records a compute pass that compacts the accumulated output (72 floats per pixel) into 4 RGBA floats per pixel.
+    /// Records a compute pass that compacts the accumulated output (74 floats per pixel) into 4 RGBA floats per pixel.
     /// # Errors
     /// Returns `InvalidDimensions` when `pixels` is zero or a buffer has the wrong size, and `SizeLimitExceeded` when the dispatch exceeds the workgroup limit.
     fn encode_stream_compaction(
         &self,
-        encoder: &mut wgpu::CommandEncoder,
+        encoder: &mut super::recorder::PassRecorder<'_>,
         accumulator: &wgpu::Buffer,
         compact: &wgpu::Buffer,
         pixels: u64,
@@ -228,13 +228,12 @@ impl WgpuRunner {
                 },
             ],
         });
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("Compact adaptive streamed output"),
-            timestamp_writes: None,
-        });
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, &bind_group, &[]);
-        pass.dispatch_workgroups(workgroups, 1, 1);
+        encoder.dispatch(
+            "Compact adaptive streamed output",
+            pipeline,
+            &bind_group,
+            [workgroups, 1],
+        );
         Ok(())
     }
 

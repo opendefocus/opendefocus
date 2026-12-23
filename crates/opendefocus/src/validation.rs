@@ -108,8 +108,23 @@ pub fn validate_adaptive_settings(settings: &datamodel::Settings) -> Result<()> 
     if !settings.render.center.x.is_finite() || !settings.render.center.y.is_finite() {
         return reject("lens center must be finite");
     }
+    validate_highlight_boost(&defocus.highlight_boost)?;
     validate_lens_effects(&settings.non_uniform)?;
     validate_post_effects(&settings.post)
+}
+
+/// Rejects an enabled highlight boost with a non-finite or negative parameter.
+///
+/// # Errors
+/// Returns [`Error::AdaptiveSettingsUnsupported`] when a parameter is rejected.
+fn validate_highlight_boost(boost: &datamodel::HighlightBoost) -> Result<()> {
+    let valid = |value: f32| value.is_finite() && value >= 0.0;
+    if boost.enable && !(valid(boost.amount) && valid(boost.threshold) && valid(boost.maximum)) {
+        return reject(
+            "highlight boost amount, threshold and maximum must be finite and nonnegative",
+        );
+    }
+    Ok(())
 }
 
 /// Largest magnitude of the lateral chromatic aberration amount, as a share of the frame diagonal.

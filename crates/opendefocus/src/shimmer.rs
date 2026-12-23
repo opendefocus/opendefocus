@@ -3,8 +3,8 @@
 mod glass;
 
 use crate::convolve_settings::{ConvolveSettings, pixel_aspect_scale};
+pub(crate) use crate::datamodel::SHIMMER_TILE_SIZE as TILE_SIZE;
 use crate::{parallel, spherical};
-pub(crate) use glass::TILE_SIZE;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 /// How far the pattern is read from the source per pixel of the disc: at 1 it would stand still on the screen while a
@@ -156,16 +156,6 @@ fn between(position: f32, last: usize, at: impl Fn(usize) -> Texel) -> Texel {
         return at(lower);
     }
     mixed(at(lower), at(lower + 1), part)
-}
-
-/// Returns the direction of the bands in the round lens space (x, y), as long as the texels of the pattern per pixel
-/// of that space, for a pattern that repeats after `scale` times the frame width `frame_width` in pixels and bands
-/// turned counterclockwise by `angle` degrees. `aspect` maps pixel offsets into the lens space.
-#[must_use]
-pub fn axis(scale: f32, angle: f32, frame_width: f32, aspect: [f32; 2]) -> [f32; 2] {
-    let texels = TILE_SIZE as f32 / (scale * frame_width * aspect[0]);
-    let (sine, cosine) = angle.to_radians().sin_cos();
-    [texels * cosine, -texels * sine]
 }
 
 #[cfg(test)]

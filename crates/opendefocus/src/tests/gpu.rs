@@ -61,7 +61,17 @@ fn leaf_oracle_value(
 }
 
 #[cfg(feature = "wgpu")]
-/// Computes the aperture oracle at texel (0, 0): per channel, the normalised colour and the weight sum over a 4 by 4 window of the filter.
+/// Returns the line of a 16 pixel frame that a line at most 16 pixels outside it mirrors.
+fn mirrored(line: i32) -> i32 {
+    if line < 0 {
+        -line - 1
+    } else {
+        line.min(31 - line)
+    }
+}
+
+#[cfg(feature = "wgpu")]
+/// Computes the aperture oracle at texel (0, 0) of a frame that continues as its mirror image: per channel, the normalised colour and the weight sum over the filter.
 fn aperture_oracle_weights(
     prepared_filter: &Array3<f32>,
     channels: usize,
@@ -73,8 +83,8 @@ fn aperture_oracle_weights(
     for channel in 0..channels {
         let mut weighted_color = 0.0;
         let mut weight_sum = 0.0;
-        for y in 0..4 {
-            for x in 0..4 {
+        for y in -4..4 {
+            for x in -4..4 {
                 let shifted_x = x as f32 + inverse_shift;
                 let shifted_y = y as f32 + inverse_shift;
                 if shifted_x * shifted_x + shifted_y * shifted_y >= 16.0 {
@@ -102,7 +112,7 @@ fn aperture_oracle_weights(
                 let color = if channel == 3 {
                     0.8
                 } else {
-                    ((x * 3 + y * 5 + channel) % 17) as f32 / 16.0
+                    ((mirrored(x) * 3 + mirrored(y) * 5 + channel as i32) % 17) as f32 / 16.0
                 };
                 weighted_color += color * weight;
                 weight_sum += weight;
@@ -276,7 +286,7 @@ async fn test_gpu_custom_aperture_negative_and_fractional_lod_oracle() {
         {
             let mut weighted_color = 0.0;
             let mut weight_sum = 0.0;
-            for (source_y, source_x) in (0..16).flat_map(|y| (0..16).map(move |x| (y, x))) {
+            for (source_y, source_x) in (-4..20).flat_map(|y| (-4..20).map(move |x| (y, x))) {
                 let distance = glam::Vec2::new(
                     source_x as f32 - destination_x as f32,
                     source_y as f32 - destination_y as f32,
@@ -297,7 +307,8 @@ async fn test_gpu_custom_aperture_negative_and_fractional_lod_oracle() {
                 let color = if channel == 3 {
                     0.8
                 } else {
-                    ((source_x * 3 + source_y * 5 + channel) % 17) as f32 / 16.0
+                    ((mirrored(source_x) * 3 + mirrored(source_y) * 5 + channel as i32) % 17) as f32
+                        / 16.0
                 };
                 weighted_color += color * weight;
                 weight_sum += weight;
@@ -321,6 +332,26 @@ async fn test_gpu_custom_aperture_negative_and_fractional_lod_oracle() {
 #[ignore = "requires a hardware GPU with FLOAT32_FILTERABLE"]
 /// Hardware check that a custom aperture with variable radii matches the leaf oracle.
 async fn test_gpu_custom_aperture_variable_radii_match_leaf_oracle() {
+    assert_variable_radii_match_leaf_oracle(1.0, |_| 1e-3).await;
+}
+
+#[cfg(feature = "wgpu")]
+#[tokio::test]
+#[ignore = "requires a hardware GPU with FLOAT32_FILTERABLE"]
+/// Hardware check that an HDR source through a custom aperture with variable radii matches the leaf oracle.
+///
+/// The GPU's texture unit blends the aperture's mips and texels with fractions of 8 bits, so a weight is off by up to
+/// half a step, 1/512, of the difference between them, which is smaller than the weight here. The normalised colour
+/// is then off by at most that share of itself, at any brightness. Filtered by hand in the shader the two agree to
+/// 4e-7 of the value (#44).
+async fn test_gpu_custom_aperture_variable_radii_match_leaf_oracle_in_hdr() {
+    assert_variable_radii_match_leaf_oracle(64.0, |expected| expected / 512.0).await;
+}
+
+#[cfg(feature = "wgpu")]
+/// Renders a gradient scaled by `gain` through a wide custom aperture with a radius per pixel, and compares every pixel
+/// with the leaf oracle within the `tolerance` of its expected value.
+async fn assert_variable_radii_match_leaf_oracle(gain: f32, tolerance: impl Fn(f32) -> f32) {
     let (width, height) = (16usize, 16usize);
     let max_radius = 3.5;
     let source = Array3::from_shape_fn((height, width, 4), |(y, x, channel)| {
@@ -328,7 +359,7 @@ async fn test_gpu_custom_aperture_variable_radii_match_leaf_oracle() {
         if channel == 3 {
             alpha
         } else {
-            (0.05 + (x * 3 + y * 5 + channel) as f32 / 200.0) * alpha
+            (0.05 + (x * 3 + y * 5 + channel) as f32 / 200.0) * alpha * gain
         }
     });
     let coc = Array2::from_shape_fn((height, width), |(y, x)| {
@@ -426,7 +457,8 @@ async fn test_gpu_custom_aperture_variable_radii_match_leaf_oracle() {
             }
             for channel in 0..4 {
                 assert!(
-                    (gpu_image[[y, x, channel]] - expected[channel]).abs() < 1e-3,
+                    (gpu_image[[y, x, channel]] - expected[channel]).abs()
+                        < tolerance(expected[channel]),
                     "GPU custom-aperture leaf oracle inverse_foreground={inverse_foreground} at ({x}, {y}) channel {channel}: {} != {}",
                     gpu_image[[y, x, channel]],
                     expected[channel],

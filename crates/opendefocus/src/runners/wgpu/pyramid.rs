@@ -53,11 +53,7 @@ impl WgpuRunner {
         let mut params_levels = Vec::new();
         let mut bind_groups = Vec::new();
         let mut dimensions = Vec::new();
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Adaptive near/far pyramid encoder"),
-            });
+        let mut encoder = self.recorder("Adaptive near/far pyramid encoder");
         while source_width > 1 || source_height > 1 {
             if get_aborted() {
                 return Err(Error::AdaptiveCancelled);
@@ -108,15 +104,12 @@ impl WgpuRunner {
                     },
                 ],
             });
-            {
-                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("Adaptive near/far pyramid reduction"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(pipeline);
-                pass.set_bind_group(0, &bind_group, &[]);
-                pass.dispatch_workgroups(target_width.div_ceil(8), target_height.div_ceil(8), 1);
-            }
+            encoder.dispatch(
+                "Adaptive near/far pyramid reduction",
+                pipeline,
+                &bind_group,
+                [target_width.div_ceil(8), target_height.div_ceil(8)],
+            );
             encoder.copy_buffer_to_buffer(&target, 0, &staging, 0, output_size);
             gpu_levels.push(target);
             staging_levels.push(staging);
@@ -134,7 +127,7 @@ impl WgpuRunner {
                 crate::runners::wgpu::complete_readback(sender, result);
             });
         }
-        self.queue.submit([encoder.finish()]);
+        encoder.submit();
         self.wait_for_gpu()?;
         for ((receiver, staging), (width, height)) in receivers
             .into_iter()
