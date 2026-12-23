@@ -60,12 +60,12 @@ file new ones there, not here.
 
 **Verified only on** Apple M1 / Metal with Natron 2.6 and DaVinci Resolve Free.
 
-**Unverified:** Linux and Windows hosts, installers and signing, the
-`test-natron` and release workflows (never run), Resolve Studio, Nuke
-Studio/Indie (Nuke Non-Commercial does not load OFX), the Nuke camera input
+**Unverified:** Linux and Windows hosts, installers and signing,
+Resolve Studio, Nuke Studio/Indie (Nuke Non-Commercial does not load OFX), the
+Nuke camera input
 (`NukeOfxCameraSuite`), animated parameters, save/load, abort, 1x1 and odd
 sizes, non-zero RoD origins, pixel aspect, 8K, multi-plane layers.
 
-**Releases** are Linux and Windows (OFX installers for Linux x86_64 and aarch64
-and Windows x86_64, Python wheels). The Windows installer is unsigned. macOS
-follows once it is tested in CI.
+**Releases** are Linux, macOS and Windows (OFX installers for Linux x86_64 and
+aarch64, macOS arm64 and x86_64 and Windows x86_64, Python wheels). The macOS
+and Windows installers are unsigned.
