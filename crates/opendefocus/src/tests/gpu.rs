@@ -321,6 +321,26 @@ async fn test_gpu_custom_aperture_negative_and_fractional_lod_oracle() {
 #[ignore = "requires a hardware GPU with FLOAT32_FILTERABLE"]
 /// Hardware check that a custom aperture with variable radii matches the leaf oracle.
 async fn test_gpu_custom_aperture_variable_radii_match_leaf_oracle() {
+    assert_variable_radii_match_leaf_oracle(1.0, |_| 1e-3).await;
+}
+
+#[cfg(feature = "wgpu")]
+#[tokio::test]
+#[ignore = "requires a hardware GPU with FLOAT32_FILTERABLE"]
+/// Hardware check that an HDR source through a custom aperture with variable radii matches the leaf oracle.
+///
+/// The GPU's texture unit blends the aperture's mips and texels with fractions of 8 bits, so a weight is off by up to
+/// half a step, 1/512, of the difference between them, which is smaller than the weight here. The normalised colour
+/// is then off by at most that share of itself, at any brightness. Filtered by hand in the shader the two agree to
+/// 4e-7 of the value (#44).
+async fn test_gpu_custom_aperture_variable_radii_match_leaf_oracle_in_hdr() {
+    assert_variable_radii_match_leaf_oracle(64.0, |expected| expected / 512.0).await;
+}
+
+#[cfg(feature = "wgpu")]
+/// Renders a gradient scaled by `gain` through a wide custom aperture with a radius per pixel, and compares every pixel
+/// with the leaf oracle within the `tolerance` of its expected value.
+async fn assert_variable_radii_match_leaf_oracle(gain: f32, tolerance: impl Fn(f32) -> f32) {
     let (width, height) = (16usize, 16usize);
     let max_radius = 3.5;
     let source = Array3::from_shape_fn((height, width, 4), |(y, x, channel)| {
@@ -328,7 +348,7 @@ async fn test_gpu_custom_aperture_variable_radii_match_leaf_oracle() {
         if channel == 3 {
             alpha
         } else {
-            (0.05 + (x * 3 + y * 5 + channel) as f32 / 200.0) * alpha
+            (0.05 + (x * 3 + y * 5 + channel) as f32 / 200.0) * alpha * gain
         }
     });
     let coc = Array2::from_shape_fn((height, width), |(y, x)| {
@@ -426,7 +446,8 @@ async fn test_gpu_custom_aperture_variable_radii_match_leaf_oracle() {
             }
             for channel in 0..4 {
                 assert!(
-                    (gpu_image[[y, x, channel]] - expected[channel]).abs() < 1e-3,
+                    (gpu_image[[y, x, channel]] - expected[channel]).abs()
+                        < tolerance(expected[channel]),
                     "GPU custom-aperture leaf oracle inverse_foreground={inverse_foreground} at ({x}, {y}) channel {channel}: {} != {}",
                     gpu_image[[y, x, channel]],
                     expected[channel],
