@@ -2,7 +2,7 @@
 //! full, stripe and ROI render functions. Settings are validated before any GPU work starts.
 use crate::datamodel;
 use crate::datamodel::{
-    IVector4, UVector2,
+    IVector4, UVector2, Vector2,
     defocus::DefocusMode,
     render::{FilterMode, RenderSpecs},
 };
@@ -378,7 +378,7 @@ impl OpenDefocusRenderer {
         }
     }
 
-    /// Render the provided image.
+    /// Render the provided image. The lens effects are centred on it unless the settings name another centre.
     ///
     /// # Examples
     /// ## Render provided image
@@ -432,6 +432,12 @@ impl OpenDefocusRenderer {
             x: image.dim().1 as u32,
             y: image.dim().0 as u32,
         };
+        if settings.render.center == Vector2::default() {
+            settings.render.center = Vector2 {
+                x: image.dim().1 as f32 * 0.5,
+                y: image.dim().0 as f32 * 0.5,
+            };
+        }
         #[cfg(feature = "wgpu")]
         {
             worker::adaptive_render::render(
