@@ -9,6 +9,7 @@ is not yet covered. Commands are in [AGENTS.md](AGENTS.md#commands).
 | --- | --- | --- |
 | `cargo xtask --test-crates`, unit tests | Host-side logic, settings, layouts | GPU behaviour |
 | `cargo xtask --compile --gpu` (Naga) | WGSL syntax and binding layout | Driver behaviour or image quality |
+| `cargo xtask --browser-shaders` (Tint, needs Chrome) | Browsers accept the WGSL; Naga is more lenient | That the web viewer renders |
 | Hardware tests (`#[ignore]`, run with `-- --ignored --test-threads=1`) | GPU output on this adapter | Other adapters |
 | `cargo xtask parity` | Plugin matches CLI on this machine (`test/parity/commands.tsv`, output in `target/parity/exr`) | Correctness of the CLI itself |
 | `cargo xtask --test-natron` | Plugin renders in Natron and matches the CLI at 1e-6, also from a project with a parameter that no longer exists | Other hosts |
