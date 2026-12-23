@@ -9,7 +9,8 @@
 //! that revision. The two `*-inverse-aspect` lens cases, at a pixel aspect of 1.8,
 //! were captured again when the bokeh got its pixel-aspect squeeze back (#127):
 //! the reference of 9fe44e0 lacked it. The cases with astigmatism were captured again when its warp turned with the
-//! direction of the source instead of the destination (#293). Each case lists 8-9 probe pixels (RGBA, rounded to 1e-6) at
+//! direction of the source instead of the destination (#293), and `effect2-fg` when the foreground took the
+//! perpendicular direction (#311): its values are those the negative amount gave before. Each case lists 8-9 probe pixels (RGBA, rounded to 1e-6) at
 //! the positions returned by the matching `*_probe_pixels` function.
 pub const LENS_EFFECT: &[(&str, &[[f32; 4]])] = &[
     (
@@ -119,14 +120,14 @@ pub const LENS_EFFECT: &[(&str, &[[f32; 4]])] = &[
     (
         "effect2-fg",
         &[
-            [1.075868, 0.559708, 0.301628, 1.0],
-            [1.043466, 0.543609, 0.293681, 1.0],
-            [1.094307, 0.56887, 0.306151, 1.0],
-            [0.792353, 0.418842, 0.232087, 1.0],
-            [0.579003, 0.312838, 0.179756, 1.0],
-            [0.445403, 0.246458, 0.146986, 1.0],
-            [0.418193, 0.232939, 0.140312, 1.0],
-            [0.331007, 0.18962, 0.118926, 1.0],
+            [1.091203, 0.567328, 0.30539, 1.0],
+            [1.064736, 0.554177, 0.298898, 1.0],
+            [1.09229, 0.567868, 0.305656, 1.0],
+            [1.107784, 0.575566, 0.309457, 1.0],
+            [0.960906, 0.502589, 0.27343, 1.0],
+            [0.508157, 0.277638, 0.162378, 1.0],
+            [0.105937, 0.077793, 0.06372, 1.0],
+            [0.087891, 0.068827, 0.059294, 1.0],
         ],
     ),
     (

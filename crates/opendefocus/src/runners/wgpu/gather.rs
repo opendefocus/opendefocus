@@ -284,15 +284,8 @@ impl WgpuRunner {
         let aperture_texture = aperture
             .map(|aperture| self.upload_aperture_texture(aperture, lens, groups_aperture))
             .transpose()?;
-        let aperture_bounds = match aperture {
-            Some(aperture) if use_integrals => {
-                self.upload_aperture_bounds(aperture, geometry.max_storage)?
-            }
-            _ => self.storage_buffer(
-                "Circular aperture unused bounds",
-                bytemuck::cast_slice(&[1.0_f32; 8]),
-            ),
-        };
+        let aperture_bounds =
+            self.aperture_bounds(aperture.filter(|_| use_integrals), geometry.max_storage)?;
         let aperture_max_mip = aperture.map_or(0.0, |aperture| {
             aperture.get_images_view().len().saturating_sub(1) as f32
         });
@@ -323,17 +316,6 @@ impl WgpuRunner {
             bytemuck::cast_slice(&search_radii),
         );
         let disc_shift = disc_shift(lens);
-        let params = self.uniform_buffer(
-            "Adaptive gather parameters",
-            bytemuck::bytes_of(&GatherParams {
-                frame: [width, height, geometry.tiles_x, geometry.tiles_y],
-                tile_origin: [geometry.tile_origin.x, geometry.tile_origin.y],
-                source_opaque: u32::from(super::source_is_opaque(source)),
-                _tile_padding: 0,
-                samples: sample_budget.kernel_params(),
-                radius: [max_radius_px, max_mip, disc_shift.x, disc_shift.y],
-            }),
-        );
         // Only an eclipsed gather reads the hidden far sources; others take the far
         // background that the far occlusion pass leaves in the output.
         let eclipsed = use_integrals && lens.is_some_and(eclipses_bokeh);
@@ -341,8 +323,16 @@ impl WgpuRunner {
         let native_lens = native_lens(lens, width, height, max_radius_px, aperture);
         let lens_buffer =
             self.uniform_buffer("Adaptive lens parameters", bytemuck::bytes_of(&native_lens));
+        let shimmer = self.shimmer_pattern(&native_lens)?;
         let bindings = GatherBindings {
-            params: &params,
+            params: GatherParams {
+                frame: [width, height, geometry.tiles_x, geometry.tiles_y],
+                tile_origin: [geometry.tile_origin.x, geometry.tile_origin.y],
+                source_opaque: u32::from(super::source_is_opaque(source)),
+                first_row: 0,
+                samples: sample_budget.kernel_params(),
+                radius: [max_radius_px, max_mip, disc_shift.x, disc_shift.y],
+            },
             sampler: &sampler,
             output: &output,
             source_view: &source_view,
@@ -359,6 +349,12 @@ impl WgpuRunner {
             aperture_bounds: &aperture_bounds,
             topology: &topology,
             near_map_view: near_map_view.as_ref().unwrap_or(&source_view),
+            shimmer_view: shimmer
+                .as_ref()
+                .map_or(&aperture_view, |pattern| &pattern.view),
+            shimmer_sampler: shimmer
+                .as_ref()
+                .map_or(&sampler, |pattern| &pattern.sampler),
         };
         let pipelines = self.gather_pipeline(
             use_integrals,
@@ -366,9 +362,9 @@ impl WgpuRunner {
             use_fused_capped_circle,
             LensSpecialization::of(&native_lens),
         );
-        let mut gathered = self
-            .run_gather(&pipelines, &bindings, (width, height), geometry.output_size)
-            .await?;
+        let work = gather_work(&classes, max_radius_px, use_integrals, aperture.is_some());
+        let size = (width, height, geometry.output_size);
+        let mut gathered = self.run_gather(&pipelines, &bindings, size, work).await?;
         prepared.resolve_written_subpixel_focus(&mut gathered, |x, y| {
             gathered_pixel(&classes, &geometry, x, y)
         });
@@ -377,6 +373,24 @@ impl WgpuRunner {
 }
 
 impl WgpuRunner {
+    /// Returns the packed bounds of `aperture`, or a placeholder without one, because the shader still binds it.
+    ///
+    /// # Errors
+    /// Returns the errors of `upload_aperture_bounds`.
+    fn aperture_bounds(
+        &self,
+        aperture: Option<&MipmapBuffer>,
+        max_storage: u64,
+    ) -> Result<wgpu::Buffer> {
+        match aperture {
+            Some(aperture) => self.upload_aperture_bounds(aperture, max_storage),
+            None => Ok(self.storage_buffer(
+                "Circular aperture unused bounds",
+                bytemuck::cast_slice(&[1.0_f32; 8]),
+            )),
+        }
+    }
+
     /// Returns the buffer with the RGBA colour of `source`: that of the preparation when it is `resident`, else an upload.
     ///
     /// # Errors
@@ -544,6 +558,28 @@ fn gathered_pixel(
     let mask = class >> SKIPPED_QUADRANTS_SHIFT;
     let quadrant = gy % TILE / (TILE / 2) * 2 + gx % TILE / (TILE / 2);
     mask & (1 << quadrant) == 0 && (mask & SPARSE_TILE == 0 || (gx % 2 == 0 && gy % 2 == 0))
+}
+
+/// Estimates the work of the gather of tiles with `classes`, exact or sampled, in the unit of
+/// [`dispatch::exact_gather_work`]. A sampled gather is short whatever its radius and counts as none.
+fn gather_work(classes: &[u32], max_radius_px: f32, exact: bool, image_aperture: bool) -> f32 {
+    if !exact {
+        return 0.0;
+    }
+    dispatch::exact_gather_work(gathered_pixels(classes), max_radius_px, image_aperture)
+}
+
+/// Returns the pixels in the quadrants that the gather of tiles with `classes` does not skip.
+fn gathered_pixels(classes: &[u32]) -> usize {
+    /// Bits of a tile's four quadrants.
+    const QUADRANTS: u32 = 0b1111;
+    /// Pixels of a quadrant, 8 by 8.
+    const QUADRANT_PIXELS: usize = 64;
+    classes
+        .iter()
+        .map(|class| (!(class >> SKIPPED_QUADRANTS_SHIFT) & QUADRANTS).count_ones() as usize)
+        .sum::<usize>()
+        * QUADRANT_PIXELS
 }
 
 /// Returns the gather's class of every tile of `features`, with the tile's skipped quadrants (see

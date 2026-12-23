@@ -1,5 +1,4 @@
 //! Runs independent host work on several threads, or on the calling thread where the platform has none.
-use std::ops::Range;
 
 /// Smallest number of items worth a thread of its own.
 const MIN_BAND: usize = 4096;
@@ -32,12 +31,13 @@ pub(crate) fn run_all<R: Send, F: FnOnce() -> R + Send>(tasks: Vec<F>) -> Vec<R>
     })
 }
 
+#[cfg(feature = "wgpu")]
 /// Splits `0..count` into one range per thread, each a multiple of `unit` items long except the last, runs `work` on
 /// them at the same time and returns the results in order.
 pub(crate) fn map_bands<R: Send>(
     count: usize,
     unit: usize,
-    work: impl Fn(Range<usize>) -> R + Sync,
+    work: impl Fn(std::ops::Range<usize>) -> R + Sync,
 ) -> Vec<R> {
     let band = band_length(count, unit);
     let work = &work;
@@ -66,6 +66,7 @@ pub(crate) fn fill_bands<T: Send>(
     );
 }
 
+#[cfg(feature = "wgpu")]
 /// Returns a copy of `values`, made in bands at the same time. A GPU readback is copied into fresh memory, and one
 /// thread copying a full frame spends most of its time faulting that memory in.
 pub(crate) fn copied<T: bytemuck::Pod + Send + Sync>(values: &[T]) -> Vec<T> {
@@ -76,6 +77,7 @@ pub(crate) fn copied<T: bytemuck::Pod + Send + Sync>(values: &[T]) -> Vec<T> {
     copy
 }
 
+#[cfg(feature = "wgpu")]
 /// Rows per thread of an array of `dim`, which has at least one.
 pub(crate) fn band_rows((rows, columns, channels): (usize, usize, usize)) -> usize {
     let row = (columns * channels).max(1);

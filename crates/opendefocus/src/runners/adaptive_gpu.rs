@@ -1,6 +1,6 @@
 //! Keep the reduced layers on the GPU between pyramid construction and gather.
 use super::{Error, PreparedLayers, PyramidParams, Result, WgpuRunner, get_aborted};
-use crate::runners::wgpu::{buffer_entry, dispatch_pass, view_entry};
+use crate::runners::wgpu::{buffer_entry, recorder::PassRecorder, view_entry};
 use std::borrow::Cow;
 
 /// Bytes of one prepared layer pixel in the reduction buffers: twelve floats.
@@ -115,11 +115,7 @@ impl WgpuRunner {
         };
         let textures = self.create_layer_textures(width, height, mip_count);
         let mut source = layers.clone();
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Adaptive resident pyramid encoder"),
-            });
+        let mut encoder = self.recorder("Adaptive resident pyramid encoder");
         let mut level = (width, height);
         for mip in 0..mip_count {
             if get_aborted() {
@@ -148,7 +144,7 @@ impl WgpuRunner {
             );
         }
         // Subsequent gather submissions on this queue consume these textures in order.
-        self.queue.submit([encoder.finish()]);
+        encoder.submit();
         Ok(GatherTextures {
             textures,
             max_mip: (mip_count - 1) as f32,
@@ -195,7 +191,7 @@ impl WgpuRunner {
     /// reduced buffer with its size.
     fn encode_reduction(
         &self,
-        encoder: &mut wgpu::CommandEncoder,
+        encoder: &mut PassRecorder<'_>,
         reduce: &wgpu::ComputePipeline,
         source: &wgpu::Buffer,
         (level_width, level_height): (u32, u32),
@@ -219,8 +215,7 @@ impl WgpuRunner {
             reduce,
             &[(0, &params), (1, source), (2, &target)],
         );
-        dispatch_pass(
-            encoder,
+        encoder.dispatch(
             "Adaptive resident reduction",
             reduce,
             &group,
@@ -233,7 +228,7 @@ impl WgpuRunner {
     /// storage textures `targets`, bound from binding 2 on.
     fn encode_packing(
         &self,
-        encoder: &mut wgpu::CommandEncoder,
+        encoder: &mut PassRecorder<'_>,
         pipeline: &wgpu::ComputePipeline,
         buffers: &[(u32, &wgpu::Buffer)],
         targets: &[wgpu::TextureView],
@@ -260,8 +255,7 @@ impl WgpuRunner {
             layout: &pipeline.get_bind_group_layout(0),
             entries: &entries,
         });
-        dispatch_pass(
-            encoder,
+        encoder.dispatch(
             "Adaptive resident texture packing",
             pipeline,
             &group,
@@ -285,11 +279,7 @@ impl WgpuRunner {
             .as_ref()
             .ok_or(Error::AdaptiveClassifierUnavailable)?;
         let texture = self.create_packed_texture("Adaptive gather source texture", size, 1);
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Adaptive source packing encoder"),
-            });
+        let mut encoder = self.recorder("Adaptive source packing encoder");
         self.encode_packing(
             &mut encoder,
             pipeline,
@@ -297,7 +287,7 @@ impl WgpuRunner {
             &[mip_view(&texture, 0)],
             size,
         );
-        self.queue.submit([encoder.finish()]);
+        encoder.submit();
         Ok(texture)
     }
 }

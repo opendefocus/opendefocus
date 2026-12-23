@@ -4,12 +4,21 @@ struct Params {
     shape: vec4<f32>,      // radius, aspect ratio, angle, curvature
     ring: vec4<f32>,       // ring size, outer blur, inner blur, ring color
     color: vec4<f32>,      // inner color, blades, disc flag, reserved
+    onion: vec4<f32>,      // ring count, intensity, reserved
 };
 
 @group(0) @binding(0) var<storage, read> source: array<f32>;
 @group(0) @binding(1) var<storage, read> depth: array<f32>;
 @group(0) @binding(2) var<storage, read_write> output: array<f32>;
 @group(0) @binding(3) var<uniform> params: Params;
+
+// Same as `Renderer::get_onion_rings` of bokeh-creator.
+fn onion_rings(share: f32, radius: f32, pixel_size: f32) -> f32 {
+    let count = params.onion.x;
+    let rings_per_pixel = 2.0 * count * share * pixel_size / radius;
+    let visible = clamp((0.5 - rings_per_pixel) / 0.25, 0.0, 1.0);
+    return 1.0 + clamp(params.onion.y, 0.0, 1.0) * visible * cos(fract(count * share * share) * 6.2831853);
+}
 
 fn bokeh_pixel(x: u32, y: u32) -> f32 {
     let width = params.dimensions.x;
@@ -79,8 +88,14 @@ fn bokeh_pixel(x: u32, y: u32) -> f32 {
         inner = 1.0;
     }
     inner = max(inner - ring_multiplier, 0.0);
-    return ring_multiplier * params.ring.w + inner * params.color.x -
-        ring_multiplier * params.ring.w * inner * params.color.x;
+    if inner <= 0.0 || params.onion.y <= 0.0 {
+        return ring_multiplier * params.ring.w + inner * params.color.x -
+            ring_multiplier * params.ring.w * inner * params.color.x;
+    }
+    let outer_color = ring_multiplier * params.ring.w;
+    let inner_color = inner * params.color.x *
+        onion_rings(pixel_percentage, calculated_radius, max(offset.x, offset.y));
+    return max(outer_color + inner_color - outer_color * inner_color, 0.0);
 }
 
 fn focal_value(value: f32, channel: u32, output_real: bool) -> f32 {

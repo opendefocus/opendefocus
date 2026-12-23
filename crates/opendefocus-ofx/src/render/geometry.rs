@@ -59,6 +59,11 @@ pub(super) fn reads_remote_source(settings: &Settings) -> bool {
 /// The Source rectangle a window needs: the window grown by the renderer's `padding` on every
 /// side, clamped to the region of definition `rod`. With `remote` (see [`reads_remote_source`])
 /// the whole `rod` is needed, so the support is never cropped.
+///
+/// A host may deliver less than this. Render then intersects the request with the Source bounds: the
+/// edge of what arrived is treated as the edge of the frame, while the lens centre and the frame
+/// coordinates stay those of the full frame. Padding with transparent black instead would draw a dark
+/// border inside the image. A window that the Source does not cover fails.
 pub(super) fn source_request(window: Rect, rod: Rect, padding: u32, remote: bool) -> Rect {
     if remote {
         return rod;

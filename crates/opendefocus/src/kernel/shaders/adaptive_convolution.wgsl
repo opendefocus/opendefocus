@@ -5,7 +5,7 @@ struct AdaptiveGatherSettings {
     frame: vec4<u32>,
     tile_origin: vec2<u32>,
     source_opaque: u32,
-    _tile_padding: u32,
+    first_row: u32,
     samples: vec4<u32>,
     radius: vec4<f32>,
 };
@@ -44,6 +44,11 @@ struct ConvolveSettings {
     spherical_amount: f32,
     axial_near_scale: vec4<f32>,
     axial_far_scale: vec4<f32>,
+    shimmer_axis: vec2<f32>,
+    shimmer_amount: f32,
+    shimmer_seed: u32,
+    shimmer_color: f32,
+    shimmer_softness: f32,
 };
 
 // Stored sums of a tree node. Where it lies is in `topology`, which the near
@@ -112,11 +117,13 @@ struct FarOcclusion {
     eclipse: vec2<f32>,
 };
 
+// `split_front` holds the front layer's share of the pixels that the local layer shares with it: alpha and weight.
 struct LocalIntegral {
     premul: vec4<f32>,
     local_weight: vec4<f32>,
     support_weight: vec4<f32>,
     occupied_support: vec4<f32>,
+    split_front: vec2<f32>,
 };
 
 struct ApertureRange {
@@ -160,6 +167,9 @@ struct Interval {
 @group(0) @binding(16) var<storage, read> topology: array<vec4<u32>>;
 // Foreground map of the whole frame, or a placeholder without ECLIPSED.
 @group(0) @binding(19) var near_map: texture_2d<f32>;
+// Mip chains of the shimmer pattern at the softness of the frame, a layer per size of disc, and its repeating sampler, or placeholders without shimmer.
+@group(0) @binding(20) var shimmer_pattern: texture_2d_array<f32>;
+@group(0) @binding(21) var shimmer_sampler: sampler;
 
 override PLAIN_CIRCLE: bool = false;
 override FUSED_CAPPED_CIRCLE: bool = false;
@@ -185,11 +195,12 @@ const GLOBAL_INVERSE_Y: u32 = 0x40u;
 const GLOBAL_MONOCHROME_APERTURE: u32 = 0x100u;
 const NON_UNIFORM_BARNDOORS: u32 = 0x20u;
 const NON_UNIFORM_SPHERICAL: u32 = 0x200u;
+const NON_UNIFORM_SHIMMER: u32 = 0x400u;
 
 // Simple disc, non-uniform effects, axial aberration and monochrome apertures.
 const SPECIALIZED_LENS_BITS: u32 = 0x12au;
-// Catseye, astigmatism, barndoors and spherical aberration enabled, and astigmatism turned.
-const SPECIALIZED_NON_UNIFORM_BITS: u32 = 0x331u;
+// Catseye, astigmatism, barndoors, spherical aberration and shimmer enabled, and astigmatism turned.
+const SPECIALIZED_NON_UNIFORM_BITS: u32 = 0x731u;
 const NON_UNIFORM_ASTIGMATISM_TURNED: u32 = 0x100u;
 
 fn lens_flags() -> u32 {
@@ -469,7 +480,20 @@ fn divide_by_length_box(numerator: vec2<f32>, vector: vec4<f32>, limit: f32) -> 
 // Whether the astigmatism squeezes along the radial axis instead of the tangential one. A negative amount warps as the
 // positive one conjugated by a quarter turn (`astigmatic_warp`). Negating the warp instead stretched the disc, without
 // bound towards the frame edge: past the max radius at -0.25, folded at -1.25.
-fn astigmatism_turned() -> bool { return (non_uniform_flags() & NON_UNIFORM_ASTIGMATISM_TURNED) != 0u; }
+// An astigmatic lens focuses radial and tangential detail at different distances, so with the inverted foreground a
+// source in `front` of the focus takes the other direction than one behind it.
+fn astigmatism_turned(front: bool) -> bool {
+    let turned = (non_uniform_flags() & NON_UNIFORM_ASTIGMATISM_TURNED) != 0u;
+    return turned != (front && (lens_flags() & GLOBAL_INVERSE_FOREGROUND) != 0u);
+}
+
+// Whether axial aberration puts channels of one source on different sides of the focus, whose astigmatism then takes
+// different directions. A channel scale below zero means the other side than the CoC's.
+fn astigmatism_splits_channels() -> bool {
+    if PLAIN_CIRCLE || (non_uniform_flags() & 0x10u) == 0u || (lens_flags() & GLOBAL_USE_NON_UNIFORM) == 0u { return false; }
+    let bits = GLOBAL_AXIAL_ABERRATION | GLOBAL_INVERSE_FOREGROUND;
+    return (lens_flags() & bits) == bits && any(min(lens.axial_near_scale, lens.axial_far_scale) < vec4<f32>(0.0));
+}
 
 // Share of a source's distance by which the astigmatic warp moves it per unit of amount: `0.4` times the kernel's `2`.
 const ASTIGMATIC_WARP: f32 = 0.8;
@@ -485,9 +509,9 @@ fn astigmatic_reach(low: vec2<f32>, high: vec2<f32>) -> f32 {
     return select(1.0 / squeeze, 3.402823e38, squeeze < MIN_ASTIGMATIC_SQUEEZE);
 }
 
-// Offset the astigmatism adds to the distance of a source at `distance` from `position`. It does not depend on the
-// CoC, so a caller weighing one source at several radii takes it once.
-fn astigmatic_offset(position: vec2<u32>, distance: vec2<f32>) -> vec2<f32> {
+// Offset the astigmatism adds to the distance of a source at `distance` from `position`, in `front` of the focus or
+// behind it. It does not depend on the size of the CoC, so a caller weighing one source at several radii takes it once.
+fn astigmatic_offset(position: vec2<u32>, distance: vec2<f32>, front: bool) -> vec2<f32> {
     let real_position = vec2<f32>(lens.full_region.xy) + vec2<f32>(position);
     let corrected_distance = distance * pixel_aspect_scale();
     let screen = lens_screen(position, corrected_distance);
@@ -498,16 +522,16 @@ fn astigmatic_offset(position: vec2<u32>, distance: vec2<f32>) -> vec2<f32> {
     var powered = from_centre / screen_normalizer();
     if lens.astigmatism_gamma != 1.0 { powered = sign(from_centre) * pow(abs(screen), vec2<f32>(1.0 / lens.astigmatism_gamma)); }
     let inverse_length = select(inverseSqrt(dot(from_centre, from_centre)), 0.0, all(from_centre == vec2<f32>(0.0)));
-    return astigmatic_warp(from_centre * inverse_length, warp, powered);
+    return astigmatic_warp(from_centre * inverse_length, warp, powered, astigmatism_turned(front));
 }
 
 // Offset of a sample at the warp `warp` of a source in direction `direction` from the lens centre whose screen powers,
-// signed by side, are `powered`. The warp squeezes along one axis only: the radial one for a negative amount (turned),
-// else the tangential one, the positive amount's form (`astigmatism_turned`). Legacy rotated by the direction of the
-// destination instead, which changed across a disc near the centre: discs there took a pinwheel shading, a seam along
+// signed by side, are `powered`. The warp squeezes along one axis only: the radial one when `turned`
+// (`astigmatism_turned`), else the tangential one, the positive amount's form behind the focus. Legacy rotated by the
+// direction of the destination instead, which changed across a disc near the centre: discs there took a pinwheel shading, a seam along
 // the centre row and a different bright centre pixel.
-fn astigmatic_warp(direction: vec2<f32>, warp: vec2<f32>, powered: vec2<f32>) -> vec2<f32> {
-    if astigmatism_turned() { return dot(direction, warp) * powered; }
+fn astigmatic_warp(direction: vec2<f32>, warp: vec2<f32>, powered: vec2<f32>, turned: bool) -> vec2<f32> {
+    if turned { return dot(direction, warp) * powered; }
     return dot(direction, vec2<f32>(-warp.y, warp.x)) * vec2<f32>(powered.y, -powered.x);
 }
 
@@ -528,9 +552,13 @@ const SPHERICAL_EDGE_SLOPE: f32 = 0.3;
 
 fn has_spherical() -> bool { return !PLAIN_CIRCLE && (non_uniform_flags() & NON_UNIFORM_SPHERICAL) != 0u; }
 
+// How much of its pattern a disc of `radius` shows, for spherical aberration and shimmer.
+fn pattern_fade(radius: f32) -> f32 {
+    return smoothstep(SPHERICAL_FADE_FROM, SPHERICAL_FADE_TO, abs(radius) * lens.full_size_scale);
+}
+
 fn spherical_k(radius: f32) -> f32 {
-    let fade = smoothstep(SPHERICAL_FADE_FROM, SPHERICAL_FADE_TO, abs(radius) * lens.full_size_scale);
-    return SPHERICAL_K_MAX * lens.spherical_amount * select(-1.0, 1.0, radius > 0.0) * fade;
+    return SPHERICAL_K_MAX * lens.spherical_amount * select(-1.0, 1.0, radius > 0.0) * pattern_fade(radius);
 }
 
 fn spherical_profile(u: f32, k: f32) -> f32 {
@@ -568,6 +596,59 @@ fn spherical_weights(reach: vec4<f32>, radius: vec4<f32>) -> vec4<f32> {
     );
 }
 
+// Shimmer (`shimmer.rs` repeats this maths and explains it): a repeating pattern in frame space, read for every source
+// at `SHIMMER_MAGNIFICATION` times its offset, so that each disc shows its own patch.
+const SHIMMER_MAGNIFICATION: f32 = 2.0;
+// Radius in texels of the discs that the first layer of the pattern is for; every further layer doubles it.
+const SHIMMER_FIRST_RADIUS: f32 = 16.0;
+// What the tint of the pattern adds to red, green, blue and alpha.
+const SHIMMER_TINT: vec4<f32> = vec4<f32>(1.0, 0.0, -1.0, 0.0);
+const SHIMMER_SEED_STEPS: vec2<u32> = vec2<u32>(0x9e3779b1u, 0x85ebca77u);
+// Largest error of weighing a node by its mean pattern that the node's own colour variation can cause, relative to the
+// weight, widest node in texels, as the filtered pattern is wider than a node and rounder than a band, and largest
+// difference in fade over the node's radii; ARCHITECTURE.md has the measured errors.
+const SHIMMER_NODE_TOLERANCE: f32 = 0.01;
+const SHIMMER_NODE_SIDE: f32 = 16.0;
+const SHIMMER_FADE_RANGE: f32 = 0.02;
+
+fn has_shimmer() -> bool { return !PLAIN_CIRCLE && (non_uniform_flags() & NON_UNIFORM_SHIMMER) != 0u; }
+
+// Standard deviation of a channel of the pattern inside a box of `side` texels, at most: a fit to each look of the tile.
+fn shimmer_deviation(side: f32) -> f32 {
+    return mix(min(0.045 * side, 0.5), min(0.006 * side, 0.4), lens.shimmer_softness);
+}
+
+// Shimmer weights per channel of a source at `distance` from `position` for its signed `coc`, averaged over a square of
+// `side` source pixels.
+fn shimmer_weight(position: vec2<u32>, distance: vec2<f32>, coc: f32, side: f32) -> vec4<f32> {
+    if !has_shimmer() { return vec4<f32>(1.0); }
+    let parts = shimmer_parts(position, distance, coc, side);
+    return vec4<f32>(parts.x) + parts.y * SHIMMER_TINT;
+}
+
+// The weight that all channels of `shimmer_weight` share, above zero, and what `SHIMMER_TINT` adds to it.
+fn shimmer_parts(position: vec2<u32>, distance: vec2<f32>, coc: f32, side: f32) -> vec2<f32> {
+    let strength = lens.shimmer_amount * pattern_fade(coc);
+    if strength <= 0.0 { return vec2<f32>(1.0, 0.0); }
+    let axis = lens.shimmer_axis;
+    let aspect = pixel_aspect_scale();
+    let reach = SHIMMER_MAGNIFICATION - 1.0;
+    let real = vec2<f32>(lens.full_region.xy) + vec2<f32>(position) + vec2<f32>(0.5);
+    let at = (real - reach * distance) * aspect;
+    let start = vec2<f32>((lens.shimmer_seed * SHIMMER_SEED_STEPS) >> vec2<u32>(22u));
+    let point = vec2<f32>(dot(at, axis), at.y * axis.x - at.x * axis.y) + start;
+    let side2 = (SHIMMER_MAGNIFICATION * SHIMMER_MAGNIFICATION + reach * reach * side * side)
+        * dot(axis, axis) * aspect.x * aspect.y;
+    let uv = point / f32(textureDimensions(shimmer_pattern).x);
+    let lod = 0.5 * log2(side2 / 3.0);
+    let last = f32(textureNumLayers(shimmer_pattern) - 1u);
+    let layer = clamp(log2(abs(coc) * length(axis) / SHIMMER_FIRST_RADIUS), 0.0, last);
+    let smaller = textureSampleLevel(shimmer_pattern, shimmer_sampler, uv, i32(layer), lod).xy;
+    let larger = textureSampleLevel(shimmer_pattern, shimmer_sampler, uv, i32(ceil(layer)), lod).xy;
+    let texel = mix(smaller, larger, fract(layer));
+    return vec2<f32>(1.0 + strength * (texel.x - 1.0), strength * lens.shimmer_color * texel.y);
+}
+
 fn non_uniform_parts(position: vec2<u32>, distance: vec2<f32>, coc: f32, barndoors: bool) -> NonUniformValue {
     var result = NonUniformValue(1.0, vec2<f32>(0.0));
     if PLAIN_CIRCLE || (lens_flags() & GLOBAL_USE_NON_UNIFORM) == 0u { return result; }
@@ -583,7 +664,7 @@ fn non_uniform_parts(position: vec2<u32>, distance: vec2<f32>, coc: f32, barndoo
     }
 
     if (flags & 0x10u) != 0u {
-        result.offset += astigmatic_offset(position, distance);
+        result.offset += astigmatic_offset(position, distance, coc > 0.0);
     }
 
     if (flags & 0x01u) != 0u {
@@ -698,7 +779,13 @@ fn aperture_weight_with_footprint(position: vec2<u32>, distance: vec2<f32>, coc:
     let transformed_distance = distance + non_uniform_value.offset;
     let radii = axial_radii(coc);
     var kernels = vec4<f32>(0.0);
-    if all(radii == vec4<f32>(radii.x)) {
+    if astigmatism_splits_channels() {
+        let behind = distance + astigmatic_offset(position, distance, false);
+        let front = distance + astigmatic_offset(position, distance, true);
+        for (var channel = 0u; channel < 4u; channel++) {
+            kernels[channel] = component(aperture_sample(radii[channel], select(behind, front, radii[channel] > 0.0), footprint), channel);
+        }
+    } else if all(radii == vec4<f32>(radii.x)) {
         kernels = aperture_sample(radii.x, transformed_distance, footprint);
     } else if (lens_flags() & GLOBAL_SIMPLE_DISC) != 0u {
         kernels = disc_coverages(radii, transformed_distance, footprint);
@@ -711,7 +798,8 @@ fn aperture_weight_with_footprint(position: vec2<u32>, distance: vec2<f32>, coc:
     // One vector expression: the same weights through `component` and `set_component` in a loop cost 15 % of a frame
     // with axial aberration and 12 % of an Accurate frame with catseye.
     let radius = abs(radii);
-    return kernels * search_radius * search_radius / max(radius * radius, vec4<f32>(0.25)) * non_uniform_value.opacity;
+    let opacity = non_uniform_value.opacity * shimmer_weight(position, distance, coc, footprint);
+    return kernels * search_radius * search_radius / max(radius * radius, vec4<f32>(0.25)) * opacity;
 }
 
 // One channel of `aperture_weight` with a unit search radius, for callers
@@ -720,8 +808,10 @@ fn aperture_weight_channel(position: vec2<u32>, distance: vec2<f32>, coc: f32, c
     if PLAIN_CIRCLE { return aperture_weight(position, distance, coc, 1.0).x; }
     let non_uniform_value = non_uniform(position, distance, coc);
     let radius = component(axial_radii(coc), channel);
-    let kernel = component(aperture_sample(radius, distance + non_uniform_value.offset, 1.0), channel);
-    return kernel / max(radius * radius, 0.25) * non_uniform_value.opacity;
+    var offset = non_uniform_value.offset;
+    if astigmatism_splits_channels() { offset = astigmatic_offset(position, distance, radius > 0.0); }
+    let kernel = component(aperture_sample(radius, distance + offset, 1.0), channel);
+    return kernel / max(radius * radius, 0.25) * non_uniform_value.opacity * component(shimmer_weight(position, distance, coc, 1.0), channel);
 }
 
 fn ceil_log2(value: u32) -> u32 {
@@ -842,6 +932,26 @@ fn combine_opacity(a: u32, b: u32) -> u32 {
     if a == 1u && b == 1u { return 1u; }
     return 2u;
 }
+
+// Box of the offsets of `astigmatic_warp` for the distances in the box `corrected` of a destination at `center_delta`
+// from the lens centre, whose sources lie in the box `from_centre` with the screen powers `powered`.
+// With the source at `center_delta + d`, the warp's component along the source direction is
+// `k (center_delta + d) . d / |center_delta + d|`, across it `k (center_delta x d) / |center_delta + d|`: the
+// numerators keep the correlation that bounding the direction and the distance apart lost (10 % of a frame).
+fn astigmatic_offset_box(corrected: vec4<f32>, center_delta: vec2<f32>, from_centre: vec4<f32>, powered: vec4<f32>, turned: bool) -> vec4<f32> {
+    let strength = ASTIGMATIC_WARP * abs(lens.astigmatism_amount);
+    let limit = strength * sqrt(squared_box_range(corrected).y);
+    if turned {
+        let linear = scale_box(corrected, center_delta);
+        let numerator = vec2<f32>(linear.x + linear.y, linear.z + linear.w) + squared_box_range(corrected);
+        let along = divide_by_length_box(numerator * strength, from_centre, limit);
+        return multiply_box(along.xxyy, powered);
+    }
+    let linear = scale_box(corrected, vec2<f32>(center_delta.y, -center_delta.x));
+    let numerator = vec2<f32>(linear.x + linear.y, linear.z + linear.w);
+    let along = divide_by_length_box(numerator * strength, from_centre, limit);
+    return multiply_box(along.xxyy, vec4<f32>(powered.y, -powered.z, powered.w, -powered.x));
+}
 fn lens_bounds(bounds: vec4<u32>, destination: vec2<u32>, radius_min: f32, radius_max: f32, sign_value: f32) -> LensBounds {
     let raw = widen_box(vec4<f32>(vec2<f32>(bounds.xy) - vec2<f32>(destination), vec2<f32>(bounds.zw - vec2<u32>(1u)) - vec2<f32>(destination)));
     var result = LensBounds(raw, 1u);
@@ -909,24 +1019,13 @@ fn lens_bounds(bounds: vec4<u32>, destination: vec2<u32>, radius_min: f32, radiu
         if lens.astigmatism_gamma <= 0.0 {
             result.distance = vec4<f32>(-3.402823e38, -3.402823e38, 3.402823e38, 3.402823e38);
         } else {
-            // With the source at `center_delta + d`, the warp's component along the source direction is
-            // `k (center_delta + d) . d / |center_delta + d|`, across it `k (center_delta x d) / |center_delta + d|`: the
-            // numerators keep the correlation that bounding the direction and the distance apart lost (10 % of a frame).
             let from_centre = add_box(corrected, vec4<f32>(center_delta, center_delta));
-            let strength = ASTIGMATIC_WARP * abs(lens.astigmatism_amount);
-            let limit = strength * sqrt(squared_box_range(corrected).y);
             let powered = power_box(scale_box(from_centre, 1.0 / normalizer), vec2<f32>(1.0 / lens.astigmatism_gamma));
-            var offset: vec4<f32>;
-            if astigmatism_turned() {
-                let linear = scale_box(corrected, center_delta);
-                let numerator = vec2<f32>(linear.x + linear.y, linear.z + linear.w) + squared_box_range(corrected);
-                let along = divide_by_length_box(numerator * strength, from_centre, limit);
-                offset = multiply_box(along.xxyy, powered);
-            } else {
-                let linear = scale_box(corrected, vec2<f32>(center_delta.y, -center_delta.x));
-                let numerator = vec2<f32>(linear.x + linear.y, linear.z + linear.w);
-                let along = divide_by_length_box(numerator * strength, from_centre, limit);
-                offset = multiply_box(along.xxyy, vec4<f32>(powered.y, -powered.z, powered.w, -powered.x));
+            let turned = astigmatism_turned(sign_value > 0.0);
+            var offset = astigmatic_offset_box(corrected, center_delta, from_centre, powered, turned);
+            if astigmatism_splits_channels() {
+                let other = astigmatic_offset_box(corrected, center_delta, from_centre, powered, !turned);
+                offset = vec4<f32>(min(offset.xy, other.xy), max(offset.zw, other.zw));
             }
             // The leaf drops the offset where the destination's pixel position
             // equals the screen position, which only a node whose screen box
@@ -997,9 +1096,32 @@ fn aperture_node_class_for(
     bounds: vec4<u32>, destination: vec2<u32>, coc_min: f32, coc_max: f32,
     sign_value: f32, search_radius: f32, channels: u32, spread: f32,
 ) -> NodeClass {
-    let plain = aperture_node_class_unweighted(bounds, destination, coc_min, coc_max, sign_value, search_radius, channels);
-    if !has_spherical() || plain.accept_mask == 0u { return plain; }
-    return spherical_node_class(plain, bounds, destination, coc_min, coc_max, sign_value, spread);
+    var result = aperture_node_class_unweighted(bounds, destination, coc_min, coc_max, sign_value, search_radius, channels);
+    if has_spherical() && result.accept_mask != 0u {
+        result = spherical_node_class(result, bounds, destination, coc_min, coc_max, sign_value, spread);
+    }
+    if has_shimmer() && result.accept_mask != 0u {
+        result = shimmer_node_class(result, bounds, destination, coc_min, coc_max, sign_value, spread);
+    }
+    return result;
+}
+
+// An accepted node weighed by the mean of the shimmer over it, or not accepted where that errs too much: where the
+// colour that varies across the node (`spread`, a share of its sum) meets the pattern's variation inside it, or where
+// the shimmer fades in across the node's radii.
+fn shimmer_node_class(plain: NodeClass, bounds: vec4<u32>, destination: vec2<u32>, coc_min: f32, coc_max: f32, sign_value: f32, spread: f32) -> NodeClass {
+    let fade = pattern_fade(coc_max);
+    if fade <= 0.0 { return plain; }
+    let extent = vec2<f32>(bounds.zw - bounds.xy);
+    let side = max(extent.x, extent.y);
+    let texels = side * length(lens.shimmer_axis);
+    let deviation = lens.shimmer_amount * fade * shimmer_deviation(texels);
+    if spread * deviation > SHIMMER_NODE_TOLERANCE || texels > SHIMMER_NODE_SIDE
+        || fade - pattern_fade(coc_min) > SHIMMER_FADE_RANGE {
+        return NodeClass(plain.empty_mask, 0u, vec4<f32>(0.0));
+    }
+    let middle = vec2<f32>(bounds.xy) + 0.5 * (extent - vec2<f32>(1.0)) - vec2<f32>(destination);
+    return NodeClass(plain.empty_mask, plain.accept_mask, plain.coefficient * shimmer_weight(destination, middle, coc_max * sign_value, side));
 }
 
 // The spherical profile at the share `u` of the radius for `k`, with its first and second derivatives in `u` and the
@@ -1081,15 +1203,22 @@ fn spherical_node_class(plain: NodeClass, bounds: vec4<u32>, destination: vec2<u
 }
 
 // Share of the summed colour of `node` that varies across it, for `spherical_node_class`: its deviation over its
-// sum, where the trees carry deviations and every pixel is valid; otherwise all of it.
+// sum, where the trees carry deviations and every pixel is valid; otherwise all of it. `shimmer_node_class` takes it too.
 fn node_spread(node: IntegralNode, index: u32, near_tree: bool) -> f32 {
-    if !has_spherical() || arrayLength(&near_nodes) <= tree_length() { return 1.0; }
+    if (!has_spherical() && !has_shimmer()) || arrayLength(&near_nodes) <= tree_length() { return 1.0; }
     let area = f32((node.bounds.z - node.bounds.x) * (node.bounds.w - node.bounds.y));
     if node.weighted_valid * node.coc_max * node.coc_max < 0.9999 * area { return 1.0; }
     let color = node.weighted_premul;
     let total = max(max(color.x, color.y), max(color.z, color.w));
     if total <= 0.0 { return 0.0; }
     return min(node_deviation(index, near_tree) / total, 1.0);
+}
+
+// `node_spread` of the occupancy that a potential disc sums, for shimmer: nothing varies in a node that is wholly or
+// not at all occupied.
+fn potential_spread(node: IntegralNode) -> f32 {
+    let area = f32((node.bounds.z - node.bounds.x) * (node.bounds.w - node.bounds.y));
+    return select(1.0, 0.0, has_shimmer() && (node.occupied_area <= 0.0 || node.occupied_area >= area));
 }
 
 fn aperture_node_class_unweighted(
@@ -1358,21 +1487,23 @@ fn load_quad(node: IntegralNode, destination: vec2<u32>, near_front: bool) -> Le
     );
 }
 
-// Lens effects on the block: the offsets its pixels are seen at and their
-// opacity.
+// Lens effects on the block: the offsets its pixels are seen at, their
+// opacity, and the share of it that `SHIMMER_TINT` adds.
 struct QuadLens {
     x: vec4<f32>,
     y: vec4<f32>,
     opacity: vec4<f32>,
+    tint: vec4<f32>,
 };
 
 fn quad_lens(quad: LeafQuad, coc: vec4<f32>, sign_value: f32, destination: vec2<u32>) -> QuadLens {
-    return quad_lens_parts(quad, coc, sign_value, destination, true);
+    var result = quad_lens_parts(quad, coc, sign_value, destination, true);
+    return quad_shimmer(result, quad, coc, sign_value, destination, 1.0);
 }
 
 // `quad_lens`, with the barndoors only when `barndoors`, see `non_uniform_parts`.
 fn quad_lens_parts(quad: LeafQuad, coc: vec4<f32>, sign_value: f32, destination: vec2<u32>, barndoors: bool) -> QuadLens {
-    var result = QuadLens(quad.dx, quad.dy, vec4<f32>(1.0));
+    var result = QuadLens(quad.dx, quad.dy, vec4<f32>(1.0), vec4<f32>(0.0));
     if !PLAIN_CIRCLE && (lens_flags() & GLOBAL_USE_NON_UNIFORM) != 0u {
         let v0 = non_uniform_parts(destination, vec2<f32>(quad.dx.x, quad.dy.x), sign_value * coc.x, barndoors);
         let v1 = non_uniform_parts(destination, vec2<f32>(quad.dx.y, quad.dy.y), sign_value * coc.y, barndoors);
@@ -1381,6 +1512,37 @@ fn quad_lens_parts(quad: LeafQuad, coc: vec4<f32>, sign_value: f32, destination:
         result.x += vec4<f32>(v0.offset.x, v1.offset.x, v2.offset.x, v3.offset.x);
         result.y += vec4<f32>(v0.offset.y, v1.offset.y, v2.offset.y, v3.offset.y);
         result.opacity = vec4<f32>(v0.opacity, v1.opacity, v2.opacity, v3.opacity);
+    }
+    return result;
+}
+
+// `block` with the shimmer of the four pixels, or blocks of `side` pixels, of `quad`.
+fn quad_shimmer(block: QuadLens, quad: LeafQuad, coc: vec4<f32>, sign_value: f32, destination: vec2<u32>, side: f32) -> QuadLens {
+    if !has_shimmer() { return block; }
+    let v0 = shimmer_parts(destination, vec2<f32>(quad.dx.x, quad.dy.x), sign_value * coc.x, side);
+    let v1 = shimmer_parts(destination, vec2<f32>(quad.dx.y, quad.dy.y), sign_value * coc.y, side);
+    let v2 = shimmer_parts(destination, vec2<f32>(quad.dx.z, quad.dy.z), sign_value * coc.z, side);
+    let v3 = shimmer_parts(destination, vec2<f32>(quad.dx.w, quad.dy.w), sign_value * coc.w, side);
+    let light = vec4<f32>(v0.x, v1.x, v2.x, v3.x);
+    return QuadLens(block.x, block.y, block.opacity * light, vec4<f32>(v0.y, v1.y, v2.y, v3.y) / light);
+}
+
+// What the shimmer adds to each channel of the `weights` of a disc, whose alpha has no tint.
+fn channel_tint(weights: vec4<f32>) -> vec4<f32> { return weights - vec4<f32>(weights.w); }
+
+// `weights` of the pixels of `block` for `channel`.
+fn quad_tinted(block: QuadLens, weights: vec4<f32>, channel: u32) -> vec4<f32> {
+    if !has_shimmer() { return weights; }
+    return weights * (vec4<f32>(1.0) + block.tint * SHIMMER_TINT[channel]);
+}
+
+// `block`, the lens effects on `quad`, with the astigmatism of the side in `front` of the focus or behind it.
+fn quad_on_side(quad: LeafQuad, block: QuadLens, front: bool, destination: vec2<u32>) -> QuadLens {
+    var result = QuadLens(quad.dx, quad.dy, block.opacity, block.tint);
+    for (var pixel = 0u; pixel < 4u; pixel++) {
+        let offset = astigmatic_offset(destination, vec2<f32>(quad.dx[pixel], quad.dy[pixel]), front);
+        result.x[pixel] += offset.x;
+        result.y[pixel] += offset.y;
     }
     return result;
 }
@@ -1451,20 +1613,30 @@ fn quad_reach(quad: LeafQuad, weights: vec4<f32>) -> f32 {
 fn quad_disk(quad: LeafQuad, node: IntegralNode, near_tree: bool, destination: vec2<u32>, phase: vec2<f32>) -> LensIntegral {
     var result = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
     let sign_value = select(-1.0, 1.0, near_tree);
-    let weights = quad_disk_weights(quad, quad_lens(quad, quad.coc, sign_value, destination), 1.0, phase, sign_value);
+    let block = quad_lens(quad, quad.coc, sign_value, destination);
+    let weights = quad_disk_weights(quad, block, 1.0, phase, sign_value);
     // The colours cost four gathers; most blocks at the disc edge need them.
     if any(weights > vec4<f32>(0.0)) {
         result.premul = quad_color(node, weights * quad.inverse_valid, near_tree);
         result.valid = vec4<f32>(dot(weights, vec4<f32>(1.0)));
+        if has_shimmer() {
+            let tinted = weights * block.tint;
+            result.premul += quad_color(node, tinted * quad.inverse_valid, near_tree) * SHIMMER_TINT;
+            result.valid += dot(tinted, vec4<f32>(1.0)) * SHIMMER_TINT;
+        }
         result.presence = vec4<f32>(quad_reach(quad, weights));
     }
     return result;
 }
 
-// Occupied and total weight of the block in the potential disc of `radius`.
-fn quad_potential(quad: LeafQuad, radius: f32, phase: vec2<f32>, destination: vec2<u32>) -> vec2<f32> {
-    let weights = quad_weights(quad_lens(quad, vec4<f32>(radius), 1.0, destination), vec4<f32>(radius), phase, 1.0);
-    return vec2<f32>(dot(weights, quad.valid), dot(weights, vec4<f32>(1.0)));
+// Occupied and total weight of the block in the potential disc of `radius`, and what `SHIMMER_TINT` adds to them.
+fn quad_potential(quad: LeafQuad, radius: f32, phase: vec2<f32>, destination: vec2<u32>) -> vec4<f32> {
+    let block = quad_lens(quad, vec4<f32>(radius), 1.0, destination);
+    let weights = quad_weights(block, vec4<f32>(radius), phase, 1.0);
+    let sums = vec2<f32>(dot(weights, quad.valid), dot(weights, vec4<f32>(1.0)));
+    if !has_shimmer() { return vec4<f32>(sums, 0.0, 0.0); }
+    let tinted = weights * block.tint;
+    return vec4<f32>(sums, dot(tinted, quad.valid), dot(tinted, vec4<f32>(1.0)));
 }
 
 // `quad_disk` with the axial radius of each channel of `channels`.
@@ -1472,10 +1644,19 @@ fn quad_disk_channels(quad: LeafQuad, node: IntegralNode, near_tree: bool, sign_
     var result = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
     let block = quad_lens(quad, quad.coc, sign_value, destination);
     let scales = axial_radii(sign_value) * sign_value;
-    let red = quad_disk_weights(quad, block, abs(scales.x), disc_phase(sign_value * scales.x), sign_value * scales.x);
-    let green = quad_disk_weights(quad, block, abs(scales.y), disc_phase(sign_value * scales.y), sign_value * scales.y);
-    let blue = quad_disk_weights(quad, block, abs(scales.z), disc_phase(sign_value * scales.z), sign_value * scales.z);
-    let alpha = quad_disk_weights(quad, block, abs(scales.w), disc_phase(sign_value * scales.w), sign_value * scales.w);
+    var other = block;
+    if astigmatism_splits_channels() { other = quad_on_side(quad, block, sign_value <= 0.0, destination); }
+    var weights: array<vec4<f32>, 4>;
+    for (var channel = 0u; channel < 4u; channel++) {
+        let scale = scales[channel];
+        if scale < 0.0 { weights[channel] = quad_disk_weights(quad, other, -scale, disc_phase(sign_value * scale), sign_value * scale); }
+        else { weights[channel] = quad_disk_weights(quad, block, scale, disc_phase(sign_value * scale), sign_value * scale); }
+        weights[channel] = quad_tinted(block, weights[channel], channel);
+    }
+    let red = weights[0];
+    let green = weights[1];
+    let blue = weights[2];
+    let alpha = weights[3];
     if any(red + green + blue + alpha > vec4<f32>(0.0)) {
         let mask = channel_mask_vec(channels);
         result.premul = mask * quad_color_channels(node, mat4x4<f32>(
@@ -1491,7 +1672,9 @@ fn quad_disk_channels(quad: LeafQuad, node: IntegralNode, near_tree: bool, sign_
 // `quad_potential` with the axial radius of `channel` for the CoC `coc`.
 fn quad_potential_channel(quad: LeafQuad, coc: f32, channel: u32, sign_value: f32, destination: vec2<u32>) -> vec2<f32> {
     let scale = axial_scale(sign_value, channel);
-    let weights = quad_weights(quad_lens(quad, vec4<f32>(coc), sign_value, destination), vec4<f32>(coc * abs(scale)), disc_phase(sign_value * scale), sign_value * scale);
+    var block = quad_lens(quad, vec4<f32>(coc), sign_value, destination);
+    if astigmatism_splits_channels() { block = quad_on_side(quad, block, sign_value * scale > 0.0, destination); }
+    let weights = quad_tinted(block, quad_weights(block, vec4<f32>(coc * abs(scale)), disc_phase(sign_value * scale), sign_value * scale), channel);
     return vec2<f32>(dot(weights, quad.valid), dot(weights, vec4<f32>(1.0)));
 }
 
@@ -1522,8 +1705,8 @@ fn node_side(node: IntegralNode) -> f32 { return f32(node.bounds.z - node.bounds
 // Whether `node` is a square that is small for a disc of `coc`, of a frame whose
 // trees carry deviations.
 fn is_edge_square(node: IntegralNode, coc: f32, sign_value: f32) -> bool {
-    // With axial aberration the channels' profiles differ, which one weight per block cannot hold.
-    if STREAMED || (has_spherical() && (lens_flags() & GLOBAL_AXIAL_ABERRATION) != 0u) || arrayLength(&near_nodes) <= tree_length() || any(pixel_aspect_scale() != vec2<f32>(1.0)) { return false; }
+    // With axial aberration the channels' profiles, or their astigmatism, differ, which one weight per block cannot hold.
+    if STREAMED || astigmatism_splits_channels() || (has_spherical() && (lens_flags() & GLOBAL_AXIAL_ABERRATION) != 0u) || arrayLength(&near_nodes) <= tree_length() || any(pixel_aspect_scale() != vec2<f32>(1.0)) { return false; }
     var smallest = coc;
     if !PLAIN_CIRCLE {
         if (lens_flags() & GLOBAL_SIMPLE_DISC) == 0u { return false; }
@@ -1573,7 +1756,8 @@ fn edge_blocks(node: IntegralNode, coc: f32, sign_value: f32, destination: vec2<
         result.opacity = select(result.opacity * open, open, open < vec4<f32>(0.0));
     }
     if has_spherical() { result = spherical_blocks(result, coc, sign_value, node_side(node)); }
-    return result;
+    // The shimmer is above zero, so blocks marked as not compact stay marked.
+    return quad_shimmer(result, quad, quad.coc, sign_value, destination, side);
 }
 
 // `blocks` weighed by the spherical profile at their centres, or marked as not compact (see `are_compact`) where the
@@ -1607,24 +1791,41 @@ fn are_compact(blocks: QuadLens, side: f32) -> bool {
 // Mean weight of the blocks of a node of `side` pixels in a disc, before the
 // division by its area. The edge ramps over a block instead of a pixel.
 fn edge_weight(blocks: QuadLens, radius: f32, shift: vec2<f32>, side: f32) -> f32 {
+    return 0.25 * dot(edge_kernel(blocks, radius, shift, side), blocks.opacity);
+}
+
+// What `SHIMMER_TINT` adds to `edge_weight`.
+fn edge_tint(blocks: QuadLens, radius: f32, shift: vec2<f32>, side: f32) -> f32 {
+    if !has_shimmer() { return 0.0; }
+    return 0.25 * dot(edge_kernel(blocks, radius, shift, side) * blocks.opacity, blocks.tint);
+}
+
+fn edge_kernel(blocks: QuadLens, radius: f32, shift: vec2<f32>, side: f32) -> vec4<f32> {
     let x = blocks.x + shift.x * radius;
     let y = blocks.y + shift.y * radius;
-    let kernel = clamp((radius - sqrt(x * x + y * y)) / (0.5 * side) + 0.5, vec4<f32>(0.0), vec4<f32>(1.0));
-    return 0.25 * dot(kernel, blocks.opacity);
+    return clamp((radius - sqrt(x * x + y * y)) / (0.5 * side) + 0.5, vec4<f32>(0.0), vec4<f32>(1.0));
 }
 
 // Contribution of the node, whose blocks are `blocks` at `coc`, to the disk
 // integral.
 fn edge_disk(node: IntegralNode, blocks: QuadLens, coc: f32, sign_value: f32) -> LensIntegral {
     let weight = edge_weight(blocks, coc, disc_phase(sign_value), node_side(node));
-    return LensIntegral(node.weighted_premul * weight, vec4<f32>(node.weighted_valid * weight), vec4<f32>(select(0.0, node.coc_max, weight > 0.0)));
+    var result = LensIntegral(node.weighted_premul * weight, vec4<f32>(node.weighted_valid * weight), vec4<f32>(select(0.0, node.coc_max, weight > 0.0)));
+    if has_shimmer() {
+        let tint = edge_tint(blocks, coc, disc_phase(sign_value), node_side(node)) * SHIMMER_TINT;
+        result.premul += node.weighted_premul * tint;
+        result.valid += node.weighted_valid * tint;
+    }
+    return result;
 }
 
-// Occupied and total weight of the node in the potential disc of `radius`.
-fn edge_potential(node: IntegralNode, blocks: QuadLens, radius: f32) -> vec2<f32> {
+// Occupied and total weight of the node in the potential disc of `radius`, and what `SHIMMER_TINT` adds to them.
+fn edge_potential(node: IntegralNode, blocks: QuadLens, radius: f32) -> vec4<f32> {
     let side = node_side(node);
+    let areas = vec2<f32>(node.occupied_area, side * side);
     let weight = edge_weight(blocks, radius, disc_phase(1.0), side) / (radius * radius);
-    return vec2<f32>(node.occupied_area, side * side) * weight;
+    let tint = edge_tint(blocks, radius, disc_phase(1.0), side) / (radius * radius);
+    return vec4<f32>(areas * weight, areas * tint);
 }
 
 // `edge_weight` with the axial radius of each channel of `channels` for `coc`,
@@ -1633,12 +1834,19 @@ fn edge_channel_weights(node: IntegralNode, blocks: QuadLens, coc: f32, sign_val
     let side = node_side(node);
     let scales = axial_radii(sign_value) * sign_value;
     let radii = max(abs(scales) * coc, vec4<f32>(0.5));
-    return channel_mask_vec(channels) * vec4<f32>(
+    var weights = vec4<f32>(
         edge_weight(blocks, radii.x, disc_phase(sign_value * scales.x), side),
         edge_weight(blocks, radii.y, disc_phase(sign_value * scales.y), side),
         edge_weight(blocks, radii.z, disc_phase(sign_value * scales.z), side),
         edge_weight(blocks, radii.w, disc_phase(sign_value * scales.w), side),
-    ) * (coc * coc) / (radii * radii);
+    );
+    if has_shimmer() {
+        weights += SHIMMER_TINT * vec4<f32>(
+            edge_tint(blocks, radii.x, disc_phase(sign_value * scales.x), side), 0.0,
+            edge_tint(blocks, radii.z, disc_phase(sign_value * scales.z), side), 0.0,
+        );
+    }
+    return channel_mask_vec(channels) * weights * (coc * coc) / (radii * radii);
 }
 
 fn circle_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potential_radius: f32) -> LensIntegral {
@@ -1647,11 +1855,11 @@ fn circle_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potenti
     if settings.frame.x == 1u && settings.frame.y == 1u {
         let pixel = load_integral_pixel(vec2<u32>(0u), near_tree);
         if potential {
-            let weight = aperture_weight(destination, vec2<f32>(0.0), sign_value * potential_radius, 1.0).x;
+            let weight = aperture_weight(destination, vec2<f32>(0.0), sign_value * potential_radius, 1.0).w;
             result.premul = vec4<f32>(pixel.valid * weight);
             result.valid = vec4<f32>(weight);
         } else if pixel.valid > 0.0 && pixel.coc > 0.5 {
-            let weight = aperture_weight(destination, vec2<f32>(0.0), sign_value * pixel.coc, 1.0).x;
+            let weight = aperture_weight(destination, vec2<f32>(0.0), sign_value * pixel.coc, 1.0).w;
             result.premul = pixel.premul * (pixel.valid * weight);
             result.valid = vec4<f32>(pixel.valid * weight);
             if weight > 0.0 { result.presence = vec4<f32>(pixel.coc); }
@@ -1668,19 +1876,28 @@ fn circle_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potenti
         }
         let minimum = select(node.coc_min, potential_radius, potential);
         let maximum = select(node.coc_max, potential_radius, potential);
-        let classification = aperture_node_class_for(node.bounds, destination, minimum, maximum, sign_value, 1.0, CHANNEL_MASK, select(node_spread(node, reference, near_tree), 1.0, potential));
+        let classification = aperture_node_class_for(node.bounds, destination, minimum, maximum, sign_value, 1.0, CHANNEL_MASK, select(node_spread(node, reference, near_tree), potential_spread(node), potential));
         if classification.empty_mask == CHANNEL_MASK {
             reference = node.subtree_end;
         } else if classification.accept_mask == CHANNEL_MASK {
-            let coefficient = classification.coefficient.x;
+            let coefficient = classification.coefficient.w;
+            let tint = channel_tint(classification.coefficient);
             if potential {
                 let weight = coefficient / max(potential_radius * potential_radius, 0.25);
                 let area = f32((node.bounds.z - node.bounds.x) * (node.bounds.w - node.bounds.y));
                 result.premul += vec4<f32>(node.occupied_area * weight);
                 result.valid += vec4<f32>(area * weight);
+                if has_shimmer() {
+                    result.premul += tint * (node.occupied_area / max(potential_radius * potential_radius, 0.25));
+                    result.valid += tint * (area / max(potential_radius * potential_radius, 0.25));
+                }
             } else {
                 result.premul += node.weighted_premul * coefficient;
                 result.valid += vec4<f32>(node.weighted_valid * coefficient);
+                if has_shimmer() {
+                    result.premul += node.weighted_premul * tint;
+                    result.valid += node.weighted_valid * tint;
+                }
                 result.presence = max(result.presence, vec4<f32>(node.coc_max));
             }
             reference = node.subtree_end;
@@ -1696,6 +1913,10 @@ fn circle_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potenti
                         let weights = edge_potential(node, blocks, coc);
                         result.premul += vec4<f32>(weights.x);
                         result.valid += vec4<f32>(weights.y);
+                        if has_shimmer() {
+                            result.premul += weights.z * SHIMMER_TINT;
+                            result.valid += weights.w * SHIMMER_TINT;
+                        }
                     } else {
                         let group = edge_disk(node, blocks, coc, sign_value);
                         result.premul += group.premul;
@@ -1715,6 +1936,10 @@ fn circle_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potenti
                     let weights = quad_potential(quad, potential_radius, phase, destination);
                     result.premul += vec4<f32>(weights.x);
                     result.valid += vec4<f32>(weights.y);
+                    if has_shimmer() {
+                        result.premul += weights.z * SHIMMER_TINT;
+                        result.valid += weights.w * SHIMMER_TINT;
+                    }
                 } else {
                     let block = quad_disk(quad, node, near_tree, destination, phase);
                     result.premul += block.premul;
@@ -1729,20 +1954,31 @@ fn circle_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potenti
                     let position = leaf_position(node, child);
                     let distance = vec2<f32>(position) - vec2<f32>(destination);
                     if potential {
-                        let weight = aperture_weight(destination, distance, sign_value * potential_radius, 1.0).x;
+                        let weights = aperture_weight(destination, distance, sign_value * potential_radius, 1.0);
+                        let weight = weights.w;
                         let metadata = textureLoad(near_metadata, vec2<i32>(position), 0);
                         let valid = clamp(metadata.y, 0.0, 1.0);
                         let coc = metadata.x / max(valid, 1.0e-6);
                         let occupied = valid * smoothstep(1.0, 2.0, max(coc, 0.0));
                         result.premul += vec4<f32>(occupied * weight);
                         result.valid += vec4<f32>(weight);
+                        if has_shimmer() {
+                            result.premul += occupied * channel_tint(weights);
+                            result.valid += channel_tint(weights);
+                        }
                     } else {
                         let pixel = load_leaf_meta(position, near_tree);
                         if pixel.valid > 0.0 && pixel.coc > 0.5 {
-                            let weight = aperture_weight(destination, distance, sign_value * pixel.coc, 1.0).x;
+                            let weights = aperture_weight(destination, distance, sign_value * pixel.coc, 1.0);
+                            let weight = weights.w;
                             if weight > 0.0 {
-                                result.premul += load_leaf_color(position, near_tree) * pixel.premul * (pixel.valid * weight);
+                                let color = load_leaf_color(position, near_tree) * pixel.premul;
+                                result.premul += color * (pixel.valid * weight);
                                 result.valid += vec4<f32>(pixel.valid * weight);
+                                if has_shimmer() {
+                                    result.premul += color * (pixel.valid * channel_tint(weights));
+                                    result.valid += pixel.valid * channel_tint(weights);
+                                }
                                 result.presence = max(result.presence, vec4<f32>(pixel.coc));
                             }
                         }
@@ -1852,7 +2088,7 @@ fn integrate_fused_capped_circle(destination: vec2<u32>) -> FusedCircleIntegral 
             front_active = false;
         }
         if potential_active && is_edge_potential(node, cap) {
-            potential += edge_potential(node, edge_blocks(node, cap, 1.0, destination), cap);
+            potential += edge_potential(node, edge_blocks(node, cap, 1.0, destination), cap).xy;
             potential_skip_end = subtree_end;
             potential_active = false;
         }
@@ -1869,7 +2105,7 @@ fn integrate_fused_capped_circle(destination: vec2<u32>) -> FusedCircleIntegral 
                 front.valid += block.valid;
                 front.presence = max(front.presence, block.presence);
             }
-            if potential_active { potential += quad_potential(quad, cap, phase, destination); }
+            if potential_active { potential += quad_potential(quad, cap, phase, destination).xy; }
             reference += 1u;
             continue;
         }
@@ -2431,7 +2667,7 @@ fn potential_tree(destination: vec2<u32>, radii: vec4<f32>, sign_value: f32, ori
         var descend = active_mask;
         let area = f32((node.bounds.z - node.bounds.x) * (node.bounds.w - node.bounds.y));
         if same_radius {
-            let classification = aperture_node_class(bounds, destination, radii.x, radii.x, sign_value, 1.0);
+            let classification = aperture_node_class_for(bounds, destination, radii.x, radii.x, sign_value, 1.0, CHANNEL_MASK, potential_spread(node));
             descend &= ~classification.empty_mask;
             let accepted = descend & classification.accept_mask;
             let inverse_area = 1.0 / max(radii.x * radii.x, 0.25);
@@ -2445,7 +2681,7 @@ fn potential_tree(destination: vec2<u32>, radii: vec4<f32>, sign_value: f32, ori
                 let bit = 1u << channel;
                 if (active_mask & bit) != 0u {
                     let radius = component(radii, channel);
-                    let classification = aperture_node_class_for(bounds, destination, radius, radius, sign_value, 1.0, bit, 1.0);
+                    let classification = aperture_node_class_for(bounds, destination, radius, radius, sign_value, 1.0, bit, potential_spread(node));
                     if (classification.empty_mask & bit) != 0u { descend &= ~bit; }
                     else if (classification.accept_mask & bit) != 0u {
                         let coefficient = component(classification.coefficient, channel) / max(radius * radius, 0.25);
@@ -2519,7 +2755,7 @@ fn potential_leaf(position: vec2<u32>, origin: vec2<u32>, destination: vec2<u32>
 }
 
 fn integrate_local(destination: vec2<u32>, origin: vec2<u32>, extent: vec2<u32>) -> LocalIntegral {
-    var result = LocalIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+    var result = LocalIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec2<f32>(0.0));
     let frame = extent;
     if frame.x == 0u || frame.y == 0u { return result; }
     // Effects that only clip a simple disc keep its support, which the distance
@@ -2565,6 +2801,7 @@ fn integrate_local(destination: vec2<u32>, origin: vec2<u32>, extent: vec2<u32>)
                 result.local_weight += leaf.local_weight;
                 result.support_weight += leaf.support_weight;
                 result.occupied_support += leaf.occupied_support;
+                result.split_front += leaf.split_front;
             }
         }
         reference += 1u;
@@ -2574,7 +2811,7 @@ fn integrate_local(destination: vec2<u32>, origin: vec2<u32>, extent: vec2<u32>)
 
 // Local-layer terms of the near pixel at `position` of the tree at `origin`.
 fn local_leaf(position: vec2<u32>, destination: vec2<u32>, origin: vec2<u32>) -> LocalIntegral {
-    var result = LocalIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+    var result = LocalIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec2<f32>(0.0));
     let metadata = textureLoad(near_metadata, vec2<i32>(position), 0);
     let valid = clamp(metadata.y, 0.0, 1.0);
     let distance = vec2<f32>(position + origin) - vec2<f32>(destination);
@@ -2588,9 +2825,11 @@ fn local_leaf(position: vec2<u32>, destination: vec2<u32>, origin: vec2<u32>) ->
             let local_fraction = 1.0 - t * t * (3.0 - 2.0 * t);
             if local_fraction > 0.0 {
                 let color = textureLoad(near_color, vec2<i32>(position), 0) / valid;
-                let weight = aperture_weight(destination, distance, coc, 1.0) * (valid * local_fraction);
+                let whole = aperture_weight(destination, distance, coc, 1.0) * valid;
+                let weight = whole * local_fraction;
                 result.premul += color * weight;
                 result.local_weight += weight;
+                result.split_front = vec2<f32>(color.w, 1.0) * (whole.w * (1.0 - local_fraction));
             }
         }
     }
@@ -2621,6 +2860,8 @@ fn tile_radius(x: u32, y: u32, offset: u32) -> f32 {
 // far gather only above that radius, by FAR_CENTER_BLURRED_COC.
 const GATHER_MIN_COC: f32 = 0.5;
 const FAR_CENTER_BLURRED_COC: f32 = 1.0;
+// Far CoC from which the background under a near surface shows only its gather.
+const FAR_COVERED_BLURRED_COC: f32 = 2.0;
 // A near centre is part of the opaque surface until it becomes a front pixel
 // (the smoothstep(1, 2) front occupancy). Below that its own source, not the
 // far continuation it occludes, lies under the local layer; the sampled local
@@ -2643,6 +2884,22 @@ const FRONT_INTERIOR_FROM: f32 = 0.9;
 // `occupancy`; see FRONT_INTERIOR_FROM.
 fn front_interior_blend(occupancy: vec4<f32>) -> vec4<f32> {
     return smoothstep(vec4<f32>(FRONT_INTERIOR_FROM), vec4<f32>(1.0), occupancy);
+}
+
+// Share of the local layer's cover that comes from lying inside an opaque surface, at the near occupancy `occupancy` of
+// its support. A centre below GATHER_MIN_COC is no part of that layer: filled, its neighbours' colour replaced its own
+// where a surface crosses the focus, and a channel whose axial radius reaches no neighbour turned zero.
+fn local_interior_fill(occupancy: vec4<f32>, center_near: LayerSample) -> vec4<f32> {
+    if center_near.coc <= GATHER_MIN_COC { return vec4<f32>(0.0); }
+    return smoothstep(vec4<f32>(0.99), vec4<f32>(1.0), occupancy);
+}
+
+// Background under a near surface: the far surface's own colour while that is sharp, its `gathered` colour once it is
+// blurred. Far pixels up to GATHER_MIN_COC are not gathered, so beside them the gather lacks the nearest surface and is
+// left with what shows past it, which drew a dark line where the far surface goes out of focus.
+fn far_under_near(gathered: vec4<f32>, center_near: LayerSample, center_far: LayerSample) -> vec4<f32> {
+    if center_near.valid <= 0.0 || center_far.valid <= 0.0 { return gathered; }
+    return mix(center_far.color, gathered, smoothstep(GATHER_MIN_COC, FAR_COVERED_BLURRED_COC, abs(center_far.coc)));
 }
 
 fn center_blur_weight(center_near: LayerSample, center_far: LayerSample) -> f32 {
@@ -3138,7 +3395,7 @@ fn far_hidden_step(node: IntegralNode, index: u32, bounds: vec4<u32>, destinatio
         hidden = combine_hidden(far, near_eclipse_node(node, index, bounds, destination, occlusion.eclipse));
     }
     if node.weighted_valid <= 0.0 || hidden == 0.0 { return step; }
-    let classification = far_hidden_node_class(bounds, destination, node);
+    let classification = far_hidden_node_class(bounds, destination, node, index);
     if classification.empty_mask == CHANNEL_MASK { return step; }
     if classification.accept_mask == CHANNEL_MASK && hidden > 0.0 {
         let weights = classification.coefficient * hidden;
@@ -3201,9 +3458,11 @@ fn far_hidden_integral(destination: vec2<u32>, occlusion: FarOcclusion, origin: 
 // Far node classification for the hidden integral. A plain circle needs only
 // the disc test (far sources carry no aperture phase shift), which keeps the
 // general aperture classifier out of the plain-circle pipeline.
-fn far_hidden_node_class(bounds: vec4<u32>, destination: vec2<u32>, node: IntegralNode) -> NodeClass {
+fn far_hidden_node_class(bounds: vec4<u32>, destination: vec2<u32>, node: IntegralNode, index: u32) -> NodeClass {
     if !PLAIN_CIRCLE {
-        return aperture_node_class(bounds, destination, node.coc_min, node.coc_max, -1.0, 1.0);
+        var spread = 1.0;
+        if has_shimmer() { spread = node_spread(node, index, false); }
+        return aperture_node_class_for(bounds, destination, node.coc_min, node.coc_max, -1.0, 1.0, CHANNEL_MASK, spread);
     }
     var result = NodeClass(0u, 0u, vec4<f32>(0.0));
     let distances = node_distance_range(bounds, destination);
@@ -3360,7 +3619,7 @@ fn far_background_at(position: vec2<u32>, center: FarCenter, hidden: LensIntegra
             set_component(&far_background, channel, component(center_far.color, channel));
         }
     }
-    return far_background;
+    return far_under_near(far_background, center_near, center_far);
 }
 
 fn exact_pixel(position: vec2<u32>) -> vec4<f32> {
@@ -3416,23 +3675,23 @@ fn exact_pixel(position: vec2<u32>) -> vec4<f32> {
     let denominator = potential.valid * (vec4<f32>(1.0) - blend) + front.valid * blend;
     var front_result = front.premul / max(denominator, vec4<f32>(1.0e-6));
     let front_alpha = channel_alpha(front_result.w, front.valid / max(denominator, vec4<f32>(1.0e-6)));
+    let front_alpha_sum = front_result.w;
     front_result /= max(front_alpha, vec4<f32>(1.0));
     front_result.w = clamp(front_result.w, 0.0, 1.0);
 
-    var local = LocalIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+    var local = LocalIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec2<f32>(0.0));
     if near_reach { local = integrate_local(position, vec2<u32>(0u), settings.frame.xy); }
     let local_color = local.premul / max(local.local_weight, vec4<f32>(1.0e-6));
     let local_coverage = clamp(local.local_weight / max(local.support_weight, vec4<f32>(1.0e-6)), vec4<f32>(0.0), vec4<f32>(1.0));
     let local_occupancy = clamp(local.occupied_support / max(local.support_weight, vec4<f32>(1.0e-6)), vec4<f32>(0.0), vec4<f32>(1.0));
-    let local_fill = vec4<f32>(
-        smoothstep(0.99, 1.0, local_occupancy.x), smoothstep(0.99, 1.0, local_occupancy.y),
-        smoothstep(0.99, 1.0, local_occupancy.z), smoothstep(0.99, 1.0, local_occupancy.w),
-    );
+    let local_fill = local_interior_fill(local_occupancy, center_near);
     let local_denominator = local_coverage * (vec4<f32>(1.0) - local_fill) + local_fill;
     var local_result = local_color * local_denominator;
     let local_alpha = channel_alpha(local_result.w, local_denominator);
     local_result /= max(local_alpha, vec4<f32>(1.0));
     local_result.w = clamp(local_result.w, 0.0, 1.0);
+    let local_share = local_share_beside_front(local.split_front, denominator.w, front_alpha_sum);
+    local_result *= local_share;
 
     var far_background: vec4<f32>;
     if ECLIPSED {
@@ -3444,7 +3703,7 @@ fn exact_pixel(position: vec2<u32>) -> vec4<f32> {
         far_background = vec4<f32>(output[index], output[index + 1u], output[index + 2u], output[index + 3u]);
     }
     // As in `sampled_gather`: a centre that the local layer gathers fills only that layer's geometric gap with its own source.
-    let local_hides = clamp(local_alpha, vec4<f32>(0.0), vec4<f32>(1.0));
+    let local_hides = clamp(local_alpha, vec4<f32>(0.0), vec4<f32>(1.0)) * local_share;
     var source_gap = vec4<f32>(1.0) - local_hides;
     if center_near.valid > 0.0 && abs(center_near.coc) > GATHER_MIN_COC && local.local_weight.w > 0.0 { source_gap = vec4<f32>(1.0) - clamp(local_denominator, vec4<f32>(0.0), vec4<f32>(1.0)); }
     let under = local_result + source_value * ((1.0 - center_blur) * source_gap) + far_background * (center_blur * (vec4<f32>(1.0) - local_hides));
@@ -3459,6 +3718,11 @@ const SKIPPED_QUADRANTS_SHIFT: u32 = 26u;
 // Bit 30 of a tile class has the exact gather write only the tile's pixels at even coordinates of the tile grid;
 // Fast interpolates the others where it fades the exact render out. See `SPARSE_TILE` in the runner.
 const SPARSE_TILE_BIT: u32 = 30u;
+
+// Returns the pixel of invocation `gid`: a gather runs in bands of rows, each its own dispatch.
+fn band_position(gid: vec2<u32>) -> vec2<u32> {
+    return gid + vec2<u32>(0u, settings.first_row);
+}
 
 // Returns the pixel that the exact gather's invocation `gid` writes, and whether it writes one. In a sparse tile the
 // invocations of its first quadrant take the tile's even pixels and the others idle: every SIMD group that works is
@@ -3499,6 +3763,18 @@ fn channel_alpha(alpha: f32, coverage: vec4<f32>) -> vec4<f32> {
     return alphas;
 }
 
+// Share of the local layer that remains beside the front layer's part of the same pixels. A pixel of CoC 1 to 2 is
+// split between the two layers. The local result is normalised by its own share and so carries the whole pixel; under
+// `over` the front then added its share again wherever the pixel is transparent. `split_front` holds the alpha and the
+// weight of the front's part, equal when opaque, `denominator` the front's normaliser and `front_alpha` its alpha
+// before clamping.
+fn local_share_beside_front(split_front: vec2<f32>, denominator: f32, front_alpha: f32) -> f32 {
+    let scale = 1.0 / (max(denominator, 1.0e-6) * max(front_alpha, 1.0));
+    let split_cover = clamp(split_front.y * scale, 0.0, 1.0);
+    let split_alpha = clamp(split_front.x * scale, 0.0, split_cover);
+    return (1.0 - split_cover) / max(1.0 - split_alpha, 1.0e-3);
+}
+
 fn preserve_source_alpha_coverage(result: vec4<f32>, source_value: vec4<f32>) -> vec4<f32> {
     // Convolution cannot make a fully opaque source partially transparent.
     // Non-uniform aperture masks can otherwise create coverage holes, including
@@ -3512,7 +3788,8 @@ fn preserve_source_alpha_coverage(result: vec4<f32>, source_value: vec4<f32>) ->
     if result.w <= 1.0e-6 && source_value.w > 0.0 {
         return source_value;
     }
-    return result;
+    // The layers add up to one only up to rounding.
+    return vec4<f32>(result.xyz, min(result.w, 1.0));
 }
 
 // The block gather buffer ends with one completion mark per workgroup for the
@@ -3541,7 +3818,8 @@ fn mark_completed(group: vec2<u32>, local_index: u32, stage: u32) {
     workgroupBarrier();
     if local_index != 0u { return; }
     let groups = completion_groups();
-    output[output_layout_length() + stage * groups.y + group.y * groups.x + group.x] = 1.0;
+    let row = group.y + settings.first_row / COMPLETION_GROUP_SIDE;
+    output[output_layout_length() + stage * groups.y + row * groups.x + group.x] = 1.0;
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -3550,7 +3828,7 @@ fn adaptive_convolution_high(
     @builtin(workgroup_id) group: vec3<u32>,
     @builtin(local_invocation_index) local_index: u32,
 ) {
-    let pixel = exact_position(gid.xy);
+    let pixel = exact_position(band_position(gid.xy));
     if pixel.z != 0u { exact_gather_pixel(pixel.xy); }
     mark_completed(group.xy, local_index, COMPLETION_GATHER);
 }
@@ -3641,7 +3919,7 @@ fn adaptive_far_occlusion(
     @builtin(workgroup_id) group: vec3<u32>,
     @builtin(local_invocation_index) local_index: u32,
 ) {
-    let pixel = exact_position(gid.xy);
+    let pixel = exact_position(band_position(gid.xy));
     if pixel.z != 0u { far_occlusion_pixel(pixel.xy); }
     mark_completed(group.xy, local_index, COMPLETION_FAR_OCCLUSION);
 }
@@ -3799,8 +4077,7 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
     var occupied_support = vec4<f32>(0.0);
     var front_sum = vec4<f32>(0.0);
     var front_weight = vec4<f32>(0.0);
-    var split_front_sum = vec4<f32>(0.0);
-    var split_front_weight = vec4<f32>(0.0);
+    var split_front = vec2<f32>(0.0);
     var occupied_area = vec4<f32>(0.0);
     var available_area = vec4<f32>(0.0);
     let axis_count = select(1.0, select(8.0, 16.0, count >= 256u), count >= 64u);
@@ -3831,7 +4108,7 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
             let footprint = sample_radius / axis_count;
             let sample = sample_layer(position, sample_radius, count, true);
             var warped = vec2<f32>(3.402823e38);
-            if astigmatic_disc { warped = near_offset + astigmatic_offset(destination, near_offset); }
+            if astigmatic_disc { warped = near_offset + astigmatic_offset(destination, near_offset, true); }
             let optical_radius = abs(sample.coc);
             let front_fraction = smoothstep(1.0, 2.0, optical_radius);
             if inside_frame(position) {
@@ -3852,10 +4129,7 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
                 local_weight += local;
                 front_sum += sample.color * front;
                 front_weight += front;
-                if front_fraction < 1.0 {
-                    split_front_sum += sample.color * front;
-                    split_front_weight += front;
-                }
+                if front_fraction < 1.0 { split_front += vec2<f32>(sample.color.w, 1.0) * front.w; }
             }
         }
     }
@@ -3877,8 +4151,7 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
     if local_weight.w > 0.0 && support_weight.w > 0.0 {
         let coverage = clamp(local_weight / max(support_weight, vec4<f32>(1.0e-6)), vec4<f32>(0.0), vec4<f32>(1.0));
         let occupancy = clamp(occupied_support / max(support_weight, vec4<f32>(1.0e-6)), vec4<f32>(0.0), vec4<f32>(1.0));
-        var fill: vec4<f32>;
-        for (var channel = 0u; channel < 4u; channel++) { fill[channel] = smoothstep(0.99, 1.0, occupancy[channel]); }
+        let fill = local_interior_fill(occupancy, center_near);
         local_cover = coverage * (vec4<f32>(1.0) - fill) + fill;
         local_result = local_sum / max(local_weight, vec4<f32>(1.0e-6)) * local_cover;
         let local_alpha = channel_alpha(local_result.w, local_cover);
@@ -3893,19 +4166,12 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
         let fill = front_interior_blend(occupancy);
         let denominator = available_area * (vec4<f32>(1.0) - fill) + front_weight * fill;
         front_result = front_sum / max(denominator, vec4<f32>(1.0e-6));
-        var renormal = 1.0;
-        if front_result.w > 1.0 { renormal = 1.0 / front_result.w; }
+        let front_alpha_sum = front_result.w;
         let front_alpha = channel_alpha(front_result.w, front_weight / max(denominator, vec4<f32>(1.0e-6)));
         front_result /= max(front_alpha, vec4<f32>(1.0));
         front_result.w = clamp(front_result.w, 0.0, 1.0);
         front_hides = clamp(front_alpha, vec4<f32>(0.0), vec4<f32>(1.0));
-        // A pixel of optical radius 1 to 2 is split between the local and the front layer. The local result is
-        // normalised by its own share and so carries the whole pixel; under `over` the front then added its share
-        // again wherever the pixel is transparent. Keep only the local share beside the front share of the same
-        // pixels: `split_cover` is their geometric front share and `split_alpha` its alpha, equal when opaque.
-        let split_cover = clamp(split_front_weight.w / max(denominator.w, 1.0e-6) * renormal, 0.0, 1.0);
-        let split_alpha = clamp(split_front_sum.w / max(denominator.w, 1.0e-6) * renormal, 0.0, split_cover);
-        let split = (1.0 - split_cover) / max(1.0 - split_alpha, 1.0e-3);
+        let split = local_share_beside_front(split_front, denominator.w, front_alpha_sum);
         local_result *= split;
         local_hides *= split;
     }
@@ -3916,6 +4182,7 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
         let unhidden = far.unhidden_sum / max(far.unhidden_weight, vec4<f32>(1.0e-6));
         far_background = eclipsed_far_color(far_background, unhidden, far_weight / max(far.unhidden_weight, vec4<f32>(1.0e-6)), front_result.w);
     }
+    far_background = far_under_near(far_background, center_near, center_far);
     // A centre that the local layer gathers is in it already: its own source fills only the local layer's geometric
     // gap, not the gap its transparency leaves, which counted a transparent pixel twice. Opaque content is unchanged.
     var source_gap = vec4<f32>(1.0) - local_hides;
@@ -3957,7 +4224,7 @@ fn adaptive_convolution_sampled(
     @builtin(workgroup_id) group: vec3<u32>,
     @builtin(local_invocation_index) local_index: u32,
 ) {
-    sampled_gather_pixel(gid.xy);
+    sampled_gather_pixel(band_position(gid.xy));
     mark_completed(group.xy, local_index, COMPLETION_GATHER);
 }
 
@@ -3989,7 +4256,7 @@ struct AdaptiveStreamingSettings {
 
 @group(0) @binding(17) var<uniform> stream: AdaptiveStreamingSettings;
 
-const STREAM_STRIDE: u32 = 72u;
+const STREAM_STRIDE: u32 = 74u;
 
 fn stream_output_index(position: vec2<u32>) -> u32 {
     return (position.y * stream.output_extent.x + position.x) * STREAM_STRIDE;
@@ -4039,7 +4306,7 @@ fn stream_center_phase(position: vec2<u32>, base: u32) {
 // source behind the far surface can reach the pixel. Slot 16 sums the hidden
 // far validity over the source chunks for the final `far_visible_color` and
 // slot 18 holds the far tile reach; the cover areas (blocked, total, open moment) accumulate in the result slots 68
-// to 71, which only the final phase overwrites, so the 72-float layout holds.
+// to 71, which only the final phase overwrites. Slots 72 and 73 hold `LocalIntegral.split_front`.
 fn stream_far_probe_radius(base: u32) -> f32 {
     let center_near = LayerSample(stream_read_vec4(base, 4u), output[base + 8u], output[base + 9u]);
     let center_far = LayerSample(stream_read_vec4(base, 10u), output[base + 14u], output[base + 15u]);
@@ -4099,6 +4366,8 @@ fn adaptive_convolution_stream_high(@builtin(global_invocation_id) gid: vec3<u32
         stream_add_vec4(base, 44u, local_integral.local_weight);
         stream_add_vec4(base, 48u, local_integral.support_weight);
         stream_add_vec4(base, 52u, local_integral.occupied_support);
+        output[base + 72u] += local_integral.split_front.x;
+        output[base + 73u] += local_integral.split_front.y;
         stream_add_vec4(base, 56u, far.premul);
         stream_add_vec4(base, 60u, far.valid);
         output[base + 64u] = f32(u32(output[base + 64u]) | channel_bits(far.presence > vec4<f32>(0.0)));
@@ -4117,6 +4386,7 @@ fn adaptive_convolution_stream_high(@builtin(global_invocation_id) gid: vec3<u32
         let denominator = potential_valid * (vec4<f32>(1.0) - blend) + front_valid * blend;
         var front_result = front_premul / max(denominator, vec4<f32>(1.0e-6));
         let front_alpha = channel_alpha(front_result.w, front_valid / max(denominator, vec4<f32>(1.0e-6)));
+        let front_alpha_sum = front_result.w;
         front_result /= max(front_alpha, vec4<f32>(1.0));
         front_result.w = clamp(front_result.w, 0.0, 1.0);
         let front_hides = clamp(front_alpha, vec4<f32>(0.0), vec4<f32>(1.0));
@@ -4128,12 +4398,15 @@ fn adaptive_convolution_stream_high(@builtin(global_invocation_id) gid: vec3<u32
         let local_color = local_premul / max(local_weight, vec4<f32>(1.0e-6));
         let local_coverage = clamp(local_weight / max(support_weight, vec4<f32>(1.0e-6)), vec4<f32>(0.0), vec4<f32>(1.0));
         let local_occupancy = clamp(occupied_support / max(support_weight, vec4<f32>(1.0e-6)), vec4<f32>(0.0), vec4<f32>(1.0));
-        let local_fill = vec4<f32>(smoothstep(0.99, 1.0, local_occupancy.x), smoothstep(0.99, 1.0, local_occupancy.y), smoothstep(0.99, 1.0, local_occupancy.z), smoothstep(0.99, 1.0, local_occupancy.w));
+        let local_fill = local_interior_fill(local_occupancy, center_near);
         let local_denominator = local_coverage * (vec4<f32>(1.0) - local_fill) + local_fill;
         var local_result = local_color * local_denominator;
         let local_alpha = channel_alpha(local_result.w, local_denominator);
         local_result /= max(local_alpha, vec4<f32>(1.0));
         local_result.w = clamp(local_result.w, 0.0, 1.0);
+        let split_front = vec2<f32>(output[base + 72u], output[base + 73u]);
+        let local_share = local_share_beside_front(split_front, denominator.w, front_alpha_sum);
+        local_result *= local_share;
 
         let far_premul = stream_read_vec4(base, 56u);
         let far_valid = stream_read_vec4(base, 60u);
@@ -4153,8 +4426,9 @@ fn adaptive_convolution_stream_high(@builtin(global_invocation_id) gid: vec3<u32
             if (far_presence & (1u << channel)) != 0u { set_component(&far_background, channel, component(far_color_value, channel)); }
             else if center_near.valid > 0.0 && center_far.valid > 0.0 { set_component(&far_background, channel, component(center_far.color, channel)); }
         }
+        far_background = far_under_near(far_background, center_near, center_far);
         let center_blur = center_blur_weight(center_near, center_far);
-        let local_hides = clamp(local_alpha, vec4<f32>(0.0), vec4<f32>(1.0));
+        let local_hides = clamp(local_alpha, vec4<f32>(0.0), vec4<f32>(1.0)) * local_share;
         var source_gap = vec4<f32>(1.0) - local_hides;
         if center_near.valid > 0.0 && abs(center_near.coc) > GATHER_MIN_COC && local_weight.w > 0.0 { source_gap = vec4<f32>(1.0) - clamp(local_denominator, vec4<f32>(0.0), vec4<f32>(1.0)); }
         let under = local_result + source_value * ((1.0 - center_blur) * source_gap) + far_background * (center_blur * (vec4<f32>(1.0) - local_hides));

@@ -102,9 +102,9 @@ fn adaptive_padding_retains_extended_axial_and_astigmatic_support() {
     let normal = adaptive_source_padding(&settings);
     settings.non_uniform.axial_aberration.enable = true;
     settings.non_uniform.axial_aberration.amount = 12.0;
-    assert!(adaptive_source_padding(&settings) >= normal * 2 - 16);
+    assert!(adaptive_source_padding(&settings) >= normal * 2 - UNIFIED_CONTEXT);
     settings.non_uniform.axial_aberration.amount = -12.0;
-    assert!(adaptive_source_padding(&settings) >= normal * 2 - 16);
+    assert!(adaptive_source_padding(&settings) >= normal * 2 - UNIFIED_CONTEXT);
     settings.non_uniform.astigmatism.enable = true;
     settings.non_uniform.astigmatism.amount = 2.0;
     assert!(adaptive_source_padding(&settings) >= 640);

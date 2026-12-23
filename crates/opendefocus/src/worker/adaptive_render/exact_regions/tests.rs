@@ -133,21 +133,18 @@ fn skipped_quadrants_follow_cells() {
 #[test]
 /// The blend mixes the exact output in by its weight and leaves unweighted pixels alone.
 fn blend_uses_weights() {
+    let full = IVector4 {
+        x: 0,
+        y: 0,
+        z: 4,
+        w: 1,
+    };
     let frame = FrameGeometry {
         width: 4,
         height: 1,
-        full: IVector4 {
-            x: 0,
-            y: 0,
-            z: 4,
-            w: 1,
-        },
-        requested: IVector4 {
-            x: 0,
-            y: 0,
-            z: 4,
-            w: 1,
-        },
+        image: full,
+        full,
+        requested: full,
         channels: 4,
     };
     let exact = Exact {
@@ -186,15 +183,16 @@ fn blend_interpolates_skipped_pixels() {
         w: 3,
     };
     let frame = FrameGeometry {
+        image: full,
         width: 5,
         height: 3,
         full,
         requested: full,
         channels: 4,
     };
-    let difference = |y: usize, x: usize| 0.25 * x as f32 - 0.5 * y as f32;
+    let difference = |y: usize, x: usize| 0.1 * x as f32 - 0.2 * y as f32;
     let half = Array3::from_shape_fn((3, 5, 4), |(y, x, channel)| {
-        ((x * 7 + y * 3 + channel) % 5) as f32
+        0.4 + 0.05 * ((x * 7 + y * 3 + channel) % 5) as f32
     });
     let output = Array3::from_shape_fn((3, 5, 5), |(y, x, channel)| {
         let gathered = x % 2 == 0 && y % 2 == 0;
