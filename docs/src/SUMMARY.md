@@ -30,6 +30,7 @@
       - [Astigmatism](./detailed/non_uniform/astigmatism.md)
       - [Axial aberration](./detailed/non_uniform/axial_aberration.md)
       - [Spherical aberration](./detailed/non_uniform/spherical_aberration.md)
+      - [Shimmer](./detailed/non_uniform/shimmer.md)
       - [Inverse foreground](./detailed/non_uniform/inverse_foreground.md)
       - [Eclipsed bokeh](./detailed/non_uniform/eclipsed_bokeh.md)
 

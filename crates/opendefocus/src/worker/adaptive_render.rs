@@ -56,6 +56,9 @@ mod region;
 mod render_tests;
 mod scatter;
 #[cfg(test)]
+/// Hardware tests of shimmer.
+mod shimmer_tests;
+#[cfg(test)]
 /// Hardware tests of sharp silhouettes over a blurred background.
 mod silhouette_tests;
 #[cfg(test)]

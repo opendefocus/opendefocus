@@ -7,6 +7,7 @@ mod eclipse;
 mod lens;
 
 use super::{SourceFrame, half::smoothstep};
+pub(super) use crate::convolve_settings::pixel_aspect_scale;
 pub(super) use aperture::Aperture;
 use eclipse::{Eclipse, FRONT_COC};
 pub(super) use lens::{Lens, astigmatic_stretch};
@@ -36,11 +37,6 @@ const FAR_PROBE_MIN_COC: f32 = 0.5;
 const FAR_BEHIND_SCALE: f32 = 1.25;
 /// Multiple of the probe radius up to which a far pixel blocks fully; its blocking fades out at the probe radius (`FAR_BLOCKED_SCALE`).
 const FAR_BLOCKED_SCALE: f32 = 0.8;
-
-/// Returns the factors (x, y) that map pixel offsets into the round lens space at `pixel_aspect`, as `pixel_aspect_scale` in the gather: the disc is squeezed along the wide axis of the pixels.
-pub(super) fn pixel_aspect_scale(pixel_aspect: f32) -> [f32; 2] {
-    [pixel_aspect.max(1.0), 1.0 / pixel_aspect.min(1.0)]
-}
 
 /// One scattered highlight.
 pub(super) struct Highlight {

@@ -16,6 +16,9 @@ impl core::fmt::Display for UnknownEnumValue {
 
 impl std::error::Error for UnknownEnumValue {}
 
+mod shimmer;
+/// Spherical aberration settings.
+mod spherical_aberration;
 mod vectors;
 pub use vectors::{IVector4, UVector2, Vector2};
 
@@ -305,26 +308,7 @@ pub mod non_uniform {
         }
     }
 
-    /// Artifact that gives defocused discs a radial brightness profile that differs in front of and behind the
-    /// focus plane. A positive amount is an undercorrected lens: far discs get a bright rim, near discs a bright
-    /// core; a negative amount swaps the sides.
-    #[derive(Clone, Debug, Copy, PartialEq)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    pub struct SphericalAberration {
-        /// Flag indicating whether spherical aberration is enabled
-        pub enable: bool,
-        /// Amount of the effect, from -1 to 1
-        pub amount: f32,
-    }
-
-    impl Default for SphericalAberration {
-        fn default() -> Self {
-            Self {
-                enable: false,
-                amount: 0.5,
-            }
-        }
-    }
+    pub use super::{shimmer::Shimmer, spherical_aberration::SphericalAberration};
 
     /// Combination struct of all non uniform settings.
     ///
@@ -344,6 +328,9 @@ pub mod non_uniform {
         /// Spherical aberration settings
         #[cfg_attr(feature = "serde", serde(default))]
         pub spherical_aberration: SphericalAberration,
+        /// Shimmer settings
+        #[cfg_attr(feature = "serde", serde(default))]
+        pub shimmer: Shimmer,
         /// Flag indicating whether to invert effects for foreground
         pub inverse_foreground: bool,
         /// Whether the blurred foreground cuts into the bokeh of the background, as in a real lens. Off by default, and
@@ -360,6 +347,7 @@ pub mod non_uniform {
                 astigmatism: Astigmatism::default(),
                 barndoors: Barndoors::default(),
                 spherical_aberration: SphericalAberration::default(),
+                shimmer: Shimmer::default(),
                 inverse_foreground: true,
                 eclipsed_bokeh: false,
             }

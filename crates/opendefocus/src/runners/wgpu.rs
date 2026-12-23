@@ -27,12 +27,16 @@ mod preview;
 mod pyramid;
 /// Command recording that notices passes the system aborted.
 mod recorder;
+/// The shimmer pattern as a texture.
+mod shimmer;
 
 pub(crate) use adaptive_streaming::{StreamGather, StreamSource};
 use aperture_cache::CachedAperture;
 pub(crate) use gather::GATHER_OUTPUT_CHANNELS;
 use gather::GatherPipelines;
-use pipelines::{LensSpecialization, NEAR_MAP_BINDING, eclipses_bokeh};
+use pipelines::{
+    LensSpecialization, NEAR_MAP_BINDING, SHIMMER_BINDING, SHIMMER_SAMPLER_BINDING, eclipses_bokeh,
+};
 use recorder::{PassRecorder, UncheckedPasses};
 #[cfg(test)]
 #[path = "adaptive_streaming_gpu_tests.rs"]
@@ -218,6 +222,8 @@ pub struct WgpuRunner {
     /// Last apertures built and their inputs, most recently used first, reused while they are unchanged. Clones of
     /// the runner share them.
     aperture_cache: std::sync::Arc<std::sync::Mutex<Vec<CachedAperture>>>,
+    /// Last shimmer pattern uploaded and its softness, reused while that is unchanged. Clones of the runner share it.
+    shimmer: std::sync::Arc<std::sync::Mutex<Option<(f32, shimmer::ShimmerPattern)>>>,
     /// Accurate gather for streamed source cores, built on first use.
     adaptive_convolution_stream_high: std::sync::Arc<
         std::sync::Mutex<std::collections::HashMap<LensSpecialization, wgpu::ComputePipeline>>,
@@ -489,6 +495,7 @@ impl WgpuRunner {
             adaptive_convolution_circle_fused: Default::default(),
             integral_topology_cache: std::sync::Arc::default(),
             aperture_cache: std::sync::Arc::default(),
+            shimmer: std::sync::Arc::default(),
             adaptive_convolution_stream_high: std::sync::Arc::default(),
             adaptive_stream_compact: std::sync::OnceLock::new(),
             adaptive_preview: std::sync::OnceLock::new(),

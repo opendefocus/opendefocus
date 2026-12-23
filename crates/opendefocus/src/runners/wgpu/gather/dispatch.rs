@@ -1,6 +1,7 @@
 //! Binds the adaptive gather resources, selects its pipeline and runs the pass with readback.
 use super::super::{
-    GatherParams, LensSpecialization, NEAR_MAP_BINDING, WgpuRunner, buffer_entry, view_entry,
+    GatherParams, LensSpecialization, NEAR_MAP_BINDING, SHIMMER_BINDING, SHIMMER_SAMPLER_BINDING,
+    WgpuRunner, buffer_entry, view_entry,
 };
 use super::completion;
 use crate::error::Result;
@@ -78,6 +79,10 @@ pub(super) struct GatherBindings<'a> {
     pub(super) topology: &'a wgpu::Buffer,
     /// Near map view, or the source view without eclipsed bokeh (binding 19).
     pub(super) near_map_view: &'a wgpu::TextureView,
+    /// Shimmer pattern, or the aperture view without shimmer (binding 20).
+    pub(super) shimmer_view: &'a wgpu::TextureView,
+    /// Sampler of the shimmer pattern, or the gather's without shimmer (binding 21).
+    pub(super) shimmer_sampler: &'a wgpu::Sampler,
 }
 
 impl GatherBindings<'_> {
@@ -105,6 +110,11 @@ impl GatherBindings<'_> {
             buffer_entry(15, self.aperture_bounds),
             buffer_entry(16, self.topology),
             view_entry(NEAR_MAP_BINDING, self.near_map_view),
+            view_entry(SHIMMER_BINDING, self.shimmer_view),
+            wgpu::BindGroupEntry {
+                binding: SHIMMER_SAMPLER_BINDING,
+                resource: wgpu::BindingResource::Sampler(self.shimmer_sampler),
+            },
         ]
     }
 }

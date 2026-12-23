@@ -23,6 +23,9 @@ mod renders;
 /// Render backends: the WGPU runner and the adaptive pipeline stages.
 mod runners;
 #[cfg(feature = "wgpu")]
+/// Soft, tinted bands inside defocused discs.
+mod shimmer;
+#[cfg(feature = "wgpu")]
 /// Radial brightness profile of defocused discs under spherical aberration.
 mod spherical;
 #[cfg(test)]

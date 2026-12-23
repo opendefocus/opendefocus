@@ -133,6 +133,7 @@ impl WgpuRunner {
                 .as_ref()
                 .ok_or(Error::AdaptiveClassifierUnavailable)?,
             near_map: near_map.as_ref(),
+            shimmer: self.shimmer_pattern(gather.lens)?,
             aperture: &aperture,
             pipeline: &pipeline,
             dispatch: [

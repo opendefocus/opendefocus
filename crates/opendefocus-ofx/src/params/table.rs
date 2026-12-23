@@ -8,6 +8,7 @@ use super::{
 
 mod highlight_boost;
 mod onion_rings;
+mod shimmer;
 
 /// Parameters exposed by the plugin, in display order.
 ///
@@ -544,6 +545,13 @@ pub const PARAMS: &[ParamDef] = &[
         group: "sphericalAberration",
         apply: |s, v| s.non_uniform.spherical_aberration.amount = float(v),
     },
+    shimmer::ENABLE,
+    shimmer::AMOUNT,
+    shimmer::COLOR,
+    shimmer::SOFTNESS,
+    shimmer::SCALE,
+    shimmer::ANGLE,
+    shimmer::SEED,
     ParamDef {
         name: "astigmatismEnable",
         label: "Enable",
