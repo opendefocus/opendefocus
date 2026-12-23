@@ -83,8 +83,8 @@ pub(super) struct State {
     pub(super) fault: Option<(usize, OfxStatus)>,
     /// Calls to fault-aware host functions since the last arming.
     pub(super) calls: usize,
-    /// When set, `abort` asks the effect to stop rendering.
-    pub(super) abort_requested: bool,
+    /// How many more times `abort` tells the effect to go on; `None` never stops it.
+    pub(super) abort_after: Option<usize>,
     /// When set, clip images report `OfxBitDepthByte` instead of float.
     pub(super) byte_depth: bool,
 }

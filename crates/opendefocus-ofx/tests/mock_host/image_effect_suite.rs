@@ -255,9 +255,13 @@ pub(super) unsafe extern "C" fn clip_release_image(image: OfxPropertySetHandle) 
     OFX_STAT_OK
 }
 
-/// Reports whether the host asks the effect to abort, as set by [`Session::request_abort`].
+/// Reports whether the host asks the effect to abort, as set by [`Session::abort_after`].
 pub(super) unsafe extern "C" fn abort(_effect: OfxImageEffectHandle) -> c_int {
-    c_int::from(with(|s| s.abort_requested))
+    with(|s| {
+        let stop = s.abort_after == Some(0);
+        s.abort_after = s.abort_after.map(|questions| questions.saturating_sub(1));
+        c_int::from(stop)
+    })
 }
 
 /// Returns the mock image-effect suite table, built once and shared.

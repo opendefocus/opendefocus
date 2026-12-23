@@ -1,7 +1,7 @@
 //! Per-effect render state: the instance object with its share of the process's WGPU renderer, and the create
 //! and destroy actions that allocate and free it through the instance-data property.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use super::{
     Failure, HostResult, HostSuites, OFX_PROP_INSTANCE_DATA, OfxImageEffectHandle,
@@ -64,17 +64,6 @@ fn process_renderer(settings: &Settings) -> Outcome<Arc<OpenDefocusRenderer>> {
         })?;
     *shared = Arc::downgrade(&renderer);
     Ok(renderer)
-}
-
-/// Held by the instance that renders.
-static TURN: Mutex<()> = Mutex::new(());
-
-/// Waits until no other instance renders, and keeps the next one waiting while the guard lives. Every render at the same
-/// time needs its own graphics memory: four 1080p nodes took two to three times as much as one after the other, for at
-/// most 10% less time.
-pub(super) fn take_turn() -> MutexGuard<'static, ()> {
-    // The lock guards no data that a panic could leave half written.
-    TURN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Returns the instance pointer stored on the effect, or fails if none was created.

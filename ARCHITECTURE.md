@@ -56,9 +56,14 @@ The size is a share of `settings.render.resolution.x`, so proxies and ROIs match
   through `PassRecorder`, whose last dispatch in each pass raises a count, and
   `wait_for_gpu` returns `GpuWorkIncomplete` when a pass is missing. Never submit
   render work past it. The block gather also marks each workgroup. An exact gather
-  runs in bands of rows, each sized to about 0.4 s from the time of the one
+  runs in bands of rows, each sized to about 0.1 s from the time of the one
   before; short gathers stay one submission, since every wait between bands costs
-  up to 2 ms.
+  up to 2 ms. Bands of 0.4 s were no faster.
+- `wait_for_gpu` also returns `AdaptiveCancelled` once `abort::set_aborted` was
+  called, so a cancelled render stops after the submission that runs. The flag is
+  one for the process; the plugin can use it because its instances take turns
+  (`opendefocus-ofx/src/render/turn.rs`). It asks the host on the thread the host
+  called and renders on another.
 - Generated filter preview requires both `filter.preview` and `BokehCreator`
   mode. A stale flag in Image mode still requires the custom aperture. Generated
   bokeh aspect zero is valid; Image mode ignores that aspect setting. Preview

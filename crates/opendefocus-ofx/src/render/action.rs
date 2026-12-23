@@ -9,8 +9,8 @@ use super::{
     RenderSpecs, Settings, check_abort, check_format, check_image, clear_window, clip_handles,
     clip_pixel_aspect, fail, fetch_image, instance_mut, intersect, lens_frame,
     read_effect_settings, read_window, read_window_padded, reads_remote_source, rect_text,
-    render_scale, render_window, report, s, set_frame, source_padding, source_request,
-    stored_suites, take_turn, top_down, with_context, write_window,
+    render_scale, render_window, report, run_until_aborted, s, set_frame, source_padding,
+    source_request, stored_suites, take_turn, top_down, with_context, write_window,
 };
 
 /// The Render action. Returns `kOfxStatFailed` on any error; never unwinds.
@@ -264,7 +264,7 @@ pub(super) fn draw(
         }
         _ => None,
     };
-    let turn = take_turn();
+    let turn = take_turn(|| check_abort(suites, effect))?;
     check_abort(suites, effect)?;
 
     // Frame coordinates follow the CLI `--render-mode striped` split: `color` covers the padded
@@ -275,13 +275,19 @@ pub(super) fn draw(
     };
     // The renderer works in place: the colour input goes in and the rendered result comes out.
     let mut result = color;
-    pollster::block_on(renderer.render_stripe(
-        specs,
-        settings.clone(),
-        result.view_mut(),
-        depth,
-        filter,
-    ))
+    run_until_aborted(
+        &turn,
+        || check_abort(suites, effect),
+        || {
+            pollster::block_on(renderer.render_stripe(
+                specs,
+                settings.clone(),
+                result.view_mut(),
+                depth,
+                filter,
+            ))
+        },
+    )?
     .map_err(|error| Failure::Message(format!("OpenDefocus render failed: {error} {context}")))?;
     drop(turn);
     check_abort(suites, effect)?;

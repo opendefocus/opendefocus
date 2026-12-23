@@ -430,10 +430,15 @@ impl WgpuRunner {
     /// Blocks until the GPU work of this runner has finished, and checks that every pass ran to its end.
     ///
     /// # Errors
-    /// Returns `GpuWorkIncomplete` when the system aborted a pass, or an error when the device cannot be polled.
+    /// Returns `GpuWorkIncomplete` when the system aborted a pass, `AdaptiveCancelled` when the caller asked to stop, or
+    /// an error when the device cannot be polled.
     pub(crate) fn wait_for_gpu(&self) -> Result<()> {
         let completed = self.unchecked_passes.wait(&self.device)?;
-        self.unchecked_passes.check(completed)
+        self.unchecked_passes.check(completed)?;
+        if get_aborted() {
+            return Err(Error::AdaptiveCancelled);
+        }
+        Ok(())
     }
 
     /// Creates a runner on the first suitable WGPU adapter. On macOS only the Metal backend is used; elsewhere all backends are tried.
