@@ -85,6 +85,8 @@ pub(super) struct State {
     pub(super) calls: usize,
     /// How many more times `abort` tells the effect to go on; `None` never stops it.
     pub(super) abort_after: Option<usize>,
+    /// Premultiplication that clip images report, if any.
+    pub(super) premultiplication: Option<CString>,
     /// When set, clip images report `OfxBitDepthByte` instead of float.
     pub(super) byte_depth: bool,
 }

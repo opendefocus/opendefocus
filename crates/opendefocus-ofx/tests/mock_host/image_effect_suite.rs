@@ -182,6 +182,7 @@ pub(super) unsafe extern "C" fn clip_get_image(
         };
         let props = s.alloc();
         s.images_fetched += 1;
+        let premultiplication = s.premultiplication.clone();
         let mut put_prop = |name: &CStr, values: Vec<Value>| {
             s.props
                 .insert((props, name.to_string_lossy().into_owned()), values);
@@ -201,6 +202,12 @@ pub(super) unsafe extern "C" fn clip_get_image(
             OFX_IMAGE_EFFECT_PROP_COMPONENTS,
             vec![Value::Str(CString::new(components).expect("no NUL"))],
         );
+        if let Some(state) = premultiplication {
+            put_prop(
+                OFX_IMAGE_EFFECT_PROP_PRE_MULTIPLICATION,
+                vec![Value::Str(state)],
+            );
+        }
         Some(props)
     });
     match image {

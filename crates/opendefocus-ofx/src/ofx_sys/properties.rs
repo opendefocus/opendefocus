@@ -86,9 +86,13 @@ pub const OFX_IMAGE_EFFECT_PROP_COMPONENTS: &CStr = c"OfxImageEffectPropComponen
 pub const OFX_IMAGE_CLIP_PROP_CONNECTED: &CStr = c"OfxImageClipPropConnected";
 /// kOfxImageEffectPropPreMultiplication (ofxImageEffect.h:1197)
 pub const OFX_IMAGE_EFFECT_PROP_PRE_MULTIPLICATION: &CStr = c"OfxImageEffectPropPreMultiplication";
+/// kOfxImageOpaque (ofxImageEffect.h). Unlike its siblings, the string value equals the macro name.
+pub const OFX_IMAGE_OPAQUE: &CStr = c"OfxImageOpaque";
 /// kOfxImagePreMultiplied (ofxImageEffect.h:1207). The string value is
 /// "`OfxImageAlphaPremultiplied`"; the macro name differs, and the string is fixed by ABI.
 pub const OFX_IMAGE_PRE_MULTIPLIED: &CStr = c"OfxImageAlphaPremultiplied";
+/// kOfxImageUnPreMultiplied (ofxImageEffect.h). The string value differs from the macro name, as above.
+pub const OFX_IMAGE_UN_PRE_MULTIPLIED: &CStr = c"OfxImageAlphaUnPremultiplied";
 /// `OfxImageClipPropComponents_` with the clip name `Output` appended (ofxImageEffect.h:332).
 pub const OFX_IMAGE_CLIP_PROP_COMPONENTS_OUTPUT: &CStr = c"OfxImageClipPropComponents_Output";
 /// `OfxImageClipPropDepth_` with the clip name `Output` appended (ofxImageEffect.h:338).

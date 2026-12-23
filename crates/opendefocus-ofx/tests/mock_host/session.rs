@@ -523,6 +523,11 @@ impl Session {
         with(|s| s.abort_after = questions);
     }
 
+    /// Makes every clip image report `state` as its premultiplication from now on, or none.
+    pub fn report_premultiplication(&self, state: Option<&CStr>) {
+        with(|s| s.premultiplication = state.map(CStr::to_owned));
+    }
+
     /// Makes every clip image report `OfxBitDepthByte` from now on.
     pub fn use_byte_depth(&self) {
         with(|s| s.byte_depth = true);

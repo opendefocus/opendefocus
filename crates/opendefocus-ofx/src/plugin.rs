@@ -294,7 +294,7 @@ unsafe fn load() -> Result<()> {
 ///
 /// The Source premultiplication is not declared here: the OFX headers only define
 /// `OfxImageEffectPropPreMultiplication` as an output clip preference, with no clip-level
-/// request for the input. The plugin therefore assumes a premultiplied Source, as the CLI does.
+/// request for the input. The render reads from the Source whether its colours still need their alpha.
 fn clip_preferences(effect: OfxImageEffectHandle, out_args: OfxPropertySetHandle) -> Result<()> {
     if out_args.is_null() {
         return Err(crate::suites::OfxError(OFX_STAT_FAILED));
