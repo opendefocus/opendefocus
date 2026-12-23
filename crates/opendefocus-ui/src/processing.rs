@@ -317,14 +317,9 @@ impl Processor {
         let depth = sample
             .depth
             .map(|bytes| -> Result<Array2<f32>> {
-                let depth = decode(&image::load_from_memory(bytes)?)?
+                Ok(decode(&image::load_from_memory(bytes)?)?
                     .slice(s![.., .., 0])
-                    .to_owned();
-                Ok(if sample.invert_direct_coc {
-                    depth.mapv(|value| -value)
-                } else {
-                    depth
-                })
+                    .to_owned())
             })
             .transpose()?;
         if let Some(depth) = &depth {

@@ -57,24 +57,19 @@ fn adaptive_quality_and_result_modes_are_supported() {
     assert!(opendefocus::validate_adaptive_settings(&settings).is_err());
 }
 
-/// Checks that the bundled direct-CoC sample is negated on load, so its near foreground is positive.
+/// Checks that the bundled direct-CoC sample loads with the renderer's sign: the emitter at 2 m is in front of the
+/// focus distance of 4 m and positive, the background at 8 m negative.
 #[test]
-fn bundled_hdr_coc_is_converted_to_positive_foreground() -> Result<()> {
+fn bundled_hdr_coc_has_a_positive_foreground() -> Result<()> {
     tokio::runtime::Runtime::new()?.block_on(async {
-        let sample = crate::samples::SAMPLES.last().unwrap();
-        let source = decode(&image::load_from_memory(sample.depth.unwrap())?)?;
-        let source_coc = source.slice(s![.., .., 0]);
         let mut processor = Processor::default();
-        processor.process(Job::Sample(sample)).await?;
-        let loaded = processor.depth.as_ref().unwrap();
-
-        assert!(sample.invert_direct_coc);
-        assert_eq!(loaded.dim(), source_coc.dim());
-        for ((y, x), value) in source_coc.indexed_iter() {
-            assert_eq!(loaded[[y, x]], -*value);
-        }
-        assert!(loaded.iter().any(|value| *value > 0.0));
-        assert!(loaded.iter().any(|value| *value < 0.0));
+        processor
+            .process(Job::Sample(crate::samples::SAMPLES.last().unwrap()))
+            .await?;
+        let coc = processor.depth.as_ref().unwrap();
+        let largest = coc.iter().copied().fold(f32::MIN, f32::max);
+        let smallest = coc.iter().copied().fold(f32::MAX, f32::min);
+        assert_eq!([largest, smallest], [24.0, -12.0]);
         Ok(())
     })
 }

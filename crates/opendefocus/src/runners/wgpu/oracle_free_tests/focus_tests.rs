@@ -415,3 +415,37 @@ async fn hardware_focus_ramp_keeps_one_pixel_focal_line() {
         }
     }
 }
+
+/// A surface that recedes slowly through the focus keeps its detail there. A centre whose `CoC` lies just below the half
+/// pixel from which sources are gathered once took its neighbour's colour: 0.1 instead of 0.9 in this one-pixel pattern.
+#[tokio::test]
+#[ignore = "requires an available hardware GPU"]
+async fn hardware_slow_focus_crossing_keeps_single_pixel_detail() {
+    let (w, h) = (96usize, 32usize);
+    let source = Array3::from_shape_fn((h, w, 4), |(_, x, c)| match (c, x % 2) {
+        (3, _) => 1.0,
+        (_, 0) => 0.9,
+        _ => 0.1,
+    });
+    for slope in [0.04_f32, -0.04] {
+        let coc = Array2::from_shape_fn((h, w), |(_, x)| (x as f32 - 47.3) * slope);
+        let runner = runner().await;
+        let prepared = runner
+            .prepare_adaptive_layers(&source, &coc, 8.0, CocPolarity::PositiveForeground)
+            .await
+            .unwrap();
+        let features = vec![feature(-8.0, 8.0, 2.0); w.div_ceil(16) * h.div_ceil(16)];
+        let output = runner
+            .gather_adaptive_frame_with_budget(&source, &prepared, &features, 8.0, high())
+            .await
+            .unwrap();
+        for x in (0..w).filter(|&x| coc[[16, x]].abs() < 0.5) {
+            let (actual, expected) = (output[[16, x, 1]], source[[16, x, 1]]);
+            assert!(
+                (actual - expected).abs() < 0.1,
+                "column {x} at CoC {}: {actual} instead of {expected}",
+                coc[[16, x]]
+            );
+        }
+    }
+}
