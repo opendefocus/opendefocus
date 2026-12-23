@@ -476,6 +476,7 @@ impl WgpuRunner {
                     ..Default::default()
                 },
                 required_features: wgpu::Features::FLOAT32_FILTERABLE,
+                default_queue: wgpu::QueueDescriptor::default(),
                 memory_hints: wgpu::MemoryHints::default(),
                 trace: wgpu::Trace::default(),
             })
