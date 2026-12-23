@@ -26,7 +26,7 @@ wgpu = ["dep:wgpu"]
 dev-shaders = []
 
 [dependencies]
-bytemuck = { version = "1.25.2", features = ["derive"] }
+bytemuck = { version = "1.25.2", features = ["derive", "extern_crate_alloc"] }
 ndarray = "0.17.2"
 glam = { version = "0.34.1", features = ["bytemuck"] }
 thiserror = "2.0.21"

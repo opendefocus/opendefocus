@@ -30,7 +30,7 @@ pub fn artifacts() -> Result<Vec<Asset>> {
     let mut gallery = Vec::new();
     for name in SCENES {
         let scene = scene(name);
-        let coc: Vec<f64> = scene.depth.iter().map(|z| 24.0 * (1.0 - 4.0 / z)).collect();
+        let coc: Vec<f64> = scene.depth.iter().map(|z| 24.0 * (4.0 / z - 1.0)).collect();
         let preview = preview_pixels(&scene.color);
         let coc_preview = coc_pixels(&coc);
         let world_depth: Vec<Rgba> = scene.depth.iter().map(|&z| [z, z, z, 1.0]).collect();
@@ -91,15 +91,15 @@ fn preview_pixels(color: &[Rgba]) -> Vec<[u8; 3]> {
         .collect()
 }
 
-/// Maps the circle of confusion to 8-bit preview colours: red for positive (background) CoC,
-/// blue for negative (foreground) CoC, and green for values near focus.
+/// Maps the circle of confusion to 8-bit preview colours: red for negative (background) CoC,
+/// blue for positive (foreground) CoC, and green for values near focus.
 fn coc_pixels(coc: &[f64]) -> Vec<[u8; 3]> {
     coc.iter()
         .map(|&c| {
             [
-                (255.0 * py_max(0.0, c) / 24.0).round_ties_even() as u8,
-                (255.0 * (1.0 - py_min(1.0, c.abs() / 24.0))).round_ties_even() as u8,
                 (255.0 * py_max(0.0, -c) / 24.0).round_ties_even() as u8,
+                (255.0 * (1.0 - py_min(1.0, c.abs() / 24.0))).round_ties_even() as u8,
+                (255.0 * py_max(0.0, c) / 24.0).round_ties_even() as u8,
             ]
         })
         .collect()
@@ -208,9 +208,9 @@ fn metadata(name: &str, depth: &[f64], coc: &[f64]) -> Vec<u8> {
             "coc",
             Json::Object(vec![
                 ("units", Json::str("pixel radius")),
-                ("formula", Json::str("24 * (1 - 4 / depth_m)")),
-                ("negative", Json::str("foreground")),
-                ("positive", Json::str("background")),
+                ("formula", Json::str("24 * (4 / depth_m - 1)")),
+                ("positive", Json::str("foreground")),
+                ("negative", Json::str("background")),
                 ("range", Json::floats(&coc_range)),
                 (
                     "renderer",

@@ -1,6 +1,6 @@
 //! Builds the near and far integral trees of the Accurate gather on the GPU, from the prepared layers that the gather
 //! textures are packed from, so the trees are neither built on the host nor uploaded.
-use super::{Error, Result, WgpuRunner, dispatch_pass};
+use super::{Error, Result, WgpuRunner};
 
 /// Floats per pixel of the uploaded prepared layers: one [`crate::runners::adaptive::AdaptiveLayerPixel`].
 const LAYER_STRIDE: u32 = 12;
@@ -95,11 +95,7 @@ impl WgpuRunner {
         });
         let row = count.min(MAX_WORKGROUPS * WORKGROUP_SIZE);
         let workgroups = [row.div_ceil(WORKGROUP_SIZE), count.div_ceil(row)];
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Adaptive integral tree encoder"),
-            });
+        let mut encoder = self.recorder("Adaptive integral tree encoder");
         let mut half_size = 1;
         while half_size < crate::kernel::integral_root_size(width, height) {
             let params = self.uniform_buffer(
@@ -127,8 +123,7 @@ impl WgpuRunner {
                 ],
             );
             // Each level reads the nodes the one before wrote, so every level is its own pass.
-            dispatch_pass(
-                &mut encoder,
+            encoder.dispatch(
                 "Adaptive integral tree level",
                 pipeline,
                 &bind_group,
@@ -136,7 +131,7 @@ impl WgpuRunner {
             );
             half_size *= 2;
         }
-        self.queue.submit([encoder.finish()]);
+        encoder.submit();
         Ok(trees)
     }
 }

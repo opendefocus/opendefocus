@@ -54,7 +54,7 @@ bitflags! {
 
     #[derive(Debug, Clone, Copy, Zeroable, Pod, PartialEq)]
     #[repr(C)]
-    /// Switches for the non-uniform effects (catseye, astigmatism, barndoors and spherical aberration), stored in one word.
+    /// Switches for the non-uniform effects (catseye, astigmatism, barndoors, spherical aberration and shimmer), stored in one word.
     pub struct NonUniformFlags: u32 {
         /// Use Catseye non uniform calculations
         const CATSEYE_ENABLED                               = 0b00000001;
@@ -76,6 +76,8 @@ bitflags! {
         const ASTIGMATISM_TURNED                            = 0b100000000;
         /// Enable the spherical aberration profile of the discs
         const SPHERICAL_ENABLED                             = 0b10_00000000;
+        /// Enable the shimmer pattern inside the discs
+        const SHIMMER_ENABLED                               = 0b100_00000000;
     }
 
 }
@@ -161,7 +163,7 @@ pub struct ConvolveSettings {
     /// Normalization factor for pixel aspect
     pub pixel_aspect_normalizer: f32,
     /// Pixels of the full-size frame that one pixel of this render covers: one, or two for the half-size render.
-    /// Spherical aberration fades in with the radius in full-size pixels.
+    /// Spherical aberration and shimmer fade in with the radius in full-size pixels.
     pub full_size_scale: f32,
     /// Amount of axial aberration applied to the colour channels
     pub axial_aberration_amount: f32,
@@ -175,14 +177,33 @@ pub struct ConvolveSettings {
     pub axial_near_scale: Vec4,
     /// Radius of each channel of a far disc of CoC minus one under axial aberration, made positive.
     pub axial_far_scale: Vec4,
+    /// Direction of the shimmer bands, as long as the texels of the pattern per pixel, from `shimmer::axis`
+    pub shimmer_axis: Vec2,
+    /// Amount of shimmer, from 0 to 1
+    pub shimmer_amount: f32,
+    /// Seed of the shimmer pattern
+    pub shimmer_seed: u32,
+    /// Strength of the colours of shimmer, from 0 to 1
+    pub shimmer_color: f32,
+    /// Share of the soft look in the shimmer pattern, from 0 (thin lines) to 1 (broad bands)
+    pub shimmer_softness: f32,
+    /// Fills the uniform up to a multiple of 16 bytes
+    pub padding: [u32; 2],
 }
 
+#[cfg(feature = "wgpu")]
 /// Returns whether `pixel_aspect` is exactly one, the only value at which the
 /// gather does not squeeze the bokeh. The plain-circle pipelines and the Fast
 /// highlight scatter draw round discs, so they serve square pixels only.
 #[must_use]
 pub(crate) fn is_square_pixel_aspect(pixel_aspect: f32) -> bool {
     pixel_aspect.total_cmp(&1.0).is_eq()
+}
+
+/// Returns the factors (x, y) that map pixel offsets into the round lens space at `pixel_aspect`, as
+/// `pixel_aspect_scale` in the gather: the disc is squeezed along the wide axis of the pixels.
+pub(crate) fn pixel_aspect_scale(pixel_aspect: f32) -> [f32; 2] {
+    [pixel_aspect.max(1.0), 1.0 / pixel_aspect.min(1.0)]
 }
 
 /// Share of a source's distance by which the astigmatic warp moves it per unit of amount (`0.4` times the
@@ -359,7 +380,7 @@ mod tests {
     /// Struct size must stay aligned with the WGSL uniform layout
     #[test]
     fn test_struct_size() {
-        assert_eq!(core::mem::size_of::<ConvolveSettings>(), 192);
+        assert_eq!(core::mem::size_of::<ConvolveSettings>(), 224);
     }
 
     #[test]
