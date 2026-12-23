@@ -1,7 +1,7 @@
 //! Checks that each rejection branch of adaptive settings validation reports its exact reason.
 use super::*;
 use crate::datamodel::{
-    Settings,
+    HighlightBoost, Settings,
     circle_of_confusion::{CameraData, Filmback, Resolution, WorldUnit},
     defocus::DefocusMode,
     render::{FilterMode, Quality},
@@ -405,6 +405,27 @@ fn axial_aberration_amount_and_color_type_are_checked() {
     }
     settings.non_uniform.axial_aberration.color_type = 2;
     assert!(validate_adaptive_settings(&settings).is_ok());
+}
+
+#[cfg(feature = "wgpu")]
+#[test]
+/// Verifies the highlight boost parameters are checked when the boost is enabled.
+fn highlight_boost_parameters_are_checked() {
+    let mut settings = depth_settings();
+    for enable in [false, true] {
+        for set in [
+            |boost: &mut HighlightBoost| boost.amount = f32::NAN,
+            |boost: &mut HighlightBoost| boost.threshold = -1.0,
+            |boost: &mut HighlightBoost| boost.maximum = f32::INFINITY,
+        ] {
+            let boost = &mut settings.defocus.highlight_boost;
+            *boost = HighlightBoost::default();
+            boost.enable = enable;
+            assert!(validate_adaptive_settings(&settings).is_ok());
+            set(&mut settings.defocus.highlight_boost);
+            assert_eq!(validate_adaptive_settings(&settings).is_err(), enable);
+        }
+    }
 }
 
 #[cfg(feature = "wgpu")]

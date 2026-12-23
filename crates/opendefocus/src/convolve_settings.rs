@@ -191,6 +191,7 @@ pub struct ConvolveSettings {
     pub padding: [u32; 2],
 }
 
+#[cfg(feature = "wgpu")]
 /// Returns whether `pixel_aspect` is exactly one, the only value at which the
 /// gather does not squeeze the bokeh. The plain-circle pipelines and the Fast
 /// highlight scatter draw round discs, so they serve square pixels only.

@@ -3,10 +3,9 @@
 //! A surface bends an even grid of rays by its slope. Where rays gather there are bright bands and lines, where they
 //! spread it is dim, and as no ray is lost the mean stays one. Glass bends blue more than red, so that the two part to
 //! either side of a band: one side is orange and the other blue.
+use super::TILE_SIZE;
 use crate::parallel;
 
-/// Side of the tile in texels, a power of two.
-pub(crate) const TILE_SIZE: usize = 1024;
 /// Rays per texel and axis.
 const RAYS: usize = 3;
 /// Largest brightness of the pattern: the brightest folds are narrow and would flicker if they were brighter.

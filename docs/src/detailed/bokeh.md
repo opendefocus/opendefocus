@@ -40,5 +40,39 @@ With Disc or Blade selected, these parameters shape the bokeh:
 * **Angle**: the rotation of the bokeh shape.
 * **Aspect Ratio**: the squeeze of the bokeh shape.
 * **Noise Size**, **Noise Intensity**, **Noise Octaves** and **Noise Seed**: the noise applied to the bokeh shape.
+* **Onion Rings Count** and **Onion Rings Intensity**: the fine rings inside the bokeh, see [Onion rings](#onion-rings).
 
 Blades is only enabled for Blade.
+
+---
+## Onion rings
+Onion rings are fine, concentric rings inside a bokeh disc, like a cut onion. Many modern lenses show them in bright, out of focus lights.
+
+The same lights without onion rings (first image) and with them (second image):
+
+![Onion rings off](../assets/onion_rings_off.jpg)
+![Onion rings on](../assets/onion_rings_on.jpg)
+
+### Why do they occur?
+Modern lenses use aspherical elements, which are not a part of a ball like a normal lens. They are too hard to polish the usual way, so most are pressed in a mould. That mould is cut on a lathe, which turns it round while a diamond tip moves from the rim to the centre. The tip leaves very fine, circular grooves, and every lens pressed in the mould gets a copy of them.
+
+![A lathe leaves grooves in the mould, the lens copies them and the bokeh shows them](../assets/onion_rings_cause.svg)
+
+In focus you do not see the grooves, as all light still lands on one point. Out of focus a disc is a map of the glass, and each groove shows as a slightly brighter or darker ring. That is also why the rings look the same in every disc, and why they get cut off with the disc when it is a polygon or a cat eye.
+
+### What do the parameters do?
+**Onion Rings Count** is the number of rings from the centre to the rim. They get closer together towards the rim.
+![Count at 5, 10 and 20](../assets/onion_rings_count.jpg)
+
+**Onion Rings Intensity** is how strong the rings are, from 0 (off, the default) to 1, where the dark rings are black. Real lenses are mostly below 0.3.
+![Intensity at 0.15, 0.35 and 0.8](../assets/onion_rings_intensity.jpg)
+
+The rings follow the shape of the bokeh: its blades, **Angle** and **Aspect Ratio**.
+![Onion rings in a Disc, a Blade and a squeezed Disc](../assets/onion_rings_shape.jpg)
+
+### Good to know
+* They need the Disc or Blade filter type. With Image, paint the rings in your image instead.
+* They only move light around inside a disc. The total light of the image does not change.
+* Small discs cannot show fine rings, so there the rings fade out instead of flickering.
+* A high **Ring Size** or **Inner Blur** covers the outermost rings.
+* Accurate renders up to a third slower with onion rings on, Unified a few percent.

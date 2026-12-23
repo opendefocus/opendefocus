@@ -1,16 +1,52 @@
 //! Binds the adaptive gather resources, selects its pipeline and runs the pass with readback.
 use super::super::{
-    LensSpecialization, NEAR_MAP_BINDING, SHIMMER_BINDING, SHIMMER_SAMPLER_BINDING, WgpuRunner,
-    buffer_entry, view_entry,
+    GatherParams, LensSpecialization, NEAR_MAP_BINDING, SHIMMER_BINDING, SHIMMER_SAMPLER_BINDING,
+    WgpuRunner, buffer_entry, view_entry,
 };
 use super::completion;
 use crate::error::Result;
 use ndarray::Array3;
+use std::time::{Duration, Instant};
+
+/// Work of the first band of an exact gather, in the unit of [`exact_gather_work`]: about 50 ms on an M1 Max.
+const FIRST_BAND_WORK: f32 = 2.0e7;
+/// Work of one source pixel under an image aperture, relative to one pixel of the radius of a disc.
+const APERTURE_PIXEL_WORK: f32 = 8.0;
+/// Time a band of an exact gather should take. Each band is its own submission: macOS aborts submissions that run for
+/// longer than about 0.6 s, while every band costs about a millisecond.
+const BAND_TIME: Duration = Duration::from_millis(400);
+/// Largest growth from one band to the next, since the rows seen so far may be cheaper than those that follow.
+const BAND_GROWTH: f32 = 8.0;
+
+/// Estimates the work of an exact gather of `pixels` pixels. A disc is summed along its edge, but an image aperture may
+/// read every source pixel within `max_radius_px`.
+pub(super) fn exact_gather_work(pixels: usize, max_radius_px: f32, image_aperture: bool) -> f32 {
+    let radius = max_radius_px.max(1.0);
+    let per_pixel = if image_aperture {
+        APERTURE_PIXEL_WORK * radius * radius
+    } else {
+        radius
+    };
+    pixels as f32 * per_pixel
+}
+
+/// Returns the rows of the first band of a gather of `height` rows and `work`: all of them when the work is short.
+fn first_band_rows(height: u32, work: f32) -> u32 {
+    let rows = height as f32 * (FIRST_BAND_WORK / work.max(1.0)).min(1.0);
+    (rows as u32).div_ceil(completion::GROUP_SIDE).max(1) * completion::GROUP_SIDE
+}
+
+/// Returns the rows of the band after one of `rows` rows that took `elapsed`.
+fn next_band_rows(rows: u32, elapsed: Duration) -> u32 {
+    let factor = BAND_TIME.as_secs_f32() / elapsed.as_secs_f32().max(f32::EPSILON);
+    let groups = (rows / completion::GROUP_SIDE) as f32 * factor.min(BAND_GROWTH);
+    (groups as u32).max(1) * completion::GROUP_SIDE
+}
 
 /// Every resource the gather shader binds, borrowed for the lifetime of one dispatch.
 pub(super) struct GatherBindings<'a> {
-    /// Uniform with frame, tile and sample parameters (binding 0).
-    pub(super) params: &'a wgpu::Buffer,
+    /// Frame, tile and sample parameters; every band binds its own copy (binding 0).
+    pub(super) params: GatherParams,
     /// Clamped linear sampler (binding 1).
     pub(super) sampler: &'a wgpu::Sampler,
     /// Output storage buffer (binding 2).
@@ -49,11 +85,11 @@ pub(super) struct GatherBindings<'a> {
     pub(super) shimmer_sampler: &'a wgpu::Sampler,
 }
 
-impl<'a> GatherBindings<'a> {
-    /// Returns the bind group entries in binding order.
-    fn entries(&self) -> Vec<wgpu::BindGroupEntry<'a>> {
+impl GatherBindings<'_> {
+    /// Returns the bind group entries in binding order, with the parameters of one band.
+    fn entries<'b>(&'b self, params: &'b wgpu::Buffer) -> Vec<wgpu::BindGroupEntry<'b>> {
         vec![
-            buffer_entry(0, self.params),
+            buffer_entry(0, params),
             wgpu::BindGroupEntry {
                 binding: 1,
                 resource: wgpu::BindingResource::Sampler(self.sampler),
@@ -146,7 +182,46 @@ impl WgpuRunner {
             .clone()
     }
 
-    /// Dispatches the gather over a `width` by `height` frame and reads the five-channel result back.
+    /// Submits the gather of `rows` pixel rows from `first_row` of a frame `width` pixels wide.
+    fn submit_band(
+        &self,
+        pipelines: &GatherPipelines,
+        bindings: &GatherBindings<'_>,
+        width: u32,
+        (first_row, rows): (u32, u32),
+    ) {
+        let params = self.uniform_buffer(
+            "Adaptive gather parameters",
+            bytemuck::bytes_of(&GatherParams {
+                first_row,
+                ..bindings.params
+            }),
+        );
+        // Both pipelines of a variant share one explicit layout, so one bind group serves them.
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Adaptive gather bindings"),
+            layout: &pipelines.gather.get_bind_group_layout(0),
+            entries: &bindings.entries(&params),
+        });
+        let mut encoder = self.recorder("Adaptive gather band");
+        encoder.pass("Adaptive smooth/detail gathers", |pass| {
+            // The gather of a pixel reads what the far occlusion pass leaves in its output slots, so that pass runs
+            // first.
+            for pipeline in pipelines.far_occlusion.iter().chain([&pipelines.gather]) {
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, &bind_group, &[]);
+                pass.dispatch_workgroups(
+                    width.div_ceil(completion::GROUP_SIDE),
+                    rows.div_ceil(completion::GROUP_SIDE),
+                    1,
+                );
+            }
+        });
+        encoder.submit();
+    }
+
+    /// Dispatches the gather over a `width` by `height` frame and reads the five-channel result of `output_size` bytes
+    /// back. The more `work` the gather is (see [`exact_gather_work`]), the smaller the band of rows it starts with.
     ///
     /// # Errors
     /// Returns an error when the GPU work fails, did not complete or the readback cannot be mapped.
@@ -154,8 +229,8 @@ impl WgpuRunner {
         &self,
         pipelines: &GatherPipelines,
         bindings: &GatherBindings<'_>,
-        (width, height): (u32, u32),
-        output_size: u64,
+        (width, height, output_size): (u32, u32, u64),
+        work: f32,
     ) -> Result<Array3<f32>> {
         let marks_size = completion::marks_size(width, height);
         let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -164,35 +239,23 @@ impl WgpuRunner {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Adaptive circular gather encoder"),
-            });
         let marks_offset = bindings.output.size() - marks_size;
+        let mut encoder = self.recorder("Adaptive gather clear");
         encoder.clear_buffer(bindings.output, marks_offset, Some(marks_size));
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("Adaptive smooth/detail gathers"),
-                timestamp_writes: None,
-            });
-            // Both pipelines of a variant share one explicit layout, so one bind group serves them.
-            let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("Adaptive gather bindings"),
-                layout: &pipelines.gather.get_bind_group_layout(0),
-                entries: &bindings.entries(),
-            });
-            // The gather reads what the far occlusion pass leaves in its output slots, so that pass runs first.
-            for pipeline in pipelines.far_occlusion.iter().chain([&pipelines.gather]) {
-                pass.set_pipeline(pipeline);
-                pass.set_bind_group(0, &bind_group, &[]);
-                pass.dispatch_workgroups(
-                    width.div_ceil(completion::GROUP_SIDE),
-                    height.div_ceil(completion::GROUP_SIDE),
-                    1,
-                );
+        encoder.submit();
+        let mut rows = first_band_rows(height, work);
+        let mut first_row = 0;
+        while first_row < height {
+            rows = rows.min(height - first_row);
+            let started = Instant::now();
+            self.submit_band(pipelines, bindings, width, (first_row, rows));
+            first_row += rows;
+            if first_row < height {
+                self.wait_for_gpu()?;
+                rows = next_band_rows(rows, started.elapsed());
             }
         }
+        let mut encoder = self.recorder("Adaptive gather readback");
         encoder.copy_buffer_to_buffer(bindings.output, 0, &staging, 0, output_size);
         encoder.copy_buffer_to_buffer(
             bindings.output,
@@ -205,7 +268,7 @@ impl WgpuRunner {
         encoder.map_buffer_on_submit(&staging, wgpu::MapMode::Read, .., |result| {
             crate::runners::wgpu::complete_readback(sender, result);
         });
-        self.queue.submit([encoder.finish()]);
+        encoder.submit();
         self.wait_for_gpu()?;
         receiver.await??;
         let view = staging.slice(..).get_mapped_range()?;
@@ -225,5 +288,32 @@ impl WgpuRunner {
         drop(view);
         staging.unmap();
         Ok(output)
+    }
+}
+
+/// Tests of the band sizes.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Verifies that a short gather is one band and a long one starts with a small band.
+    #[test]
+    fn test_first_band_holds_a_bounded_share_of_the_work() {
+        let disc = exact_gather_work(1920 * 1080, 64.0, false);
+        let image = exact_gather_work(192 * 160, 64.0, true);
+        assert_eq!(first_band_rows(1080, disc), 168);
+        assert_eq!(first_band_rows(160, image), 8);
+        assert!(first_band_rows(1080, disc / 10.0) >= 1080);
+        assert!(first_band_rows(1080, 0.0) >= 1080);
+    }
+
+    /// Verifies that bands shrink and grow towards the wanted time in whole workgroups, never to nothing.
+    #[test]
+    fn test_next_band_rows_follows_the_time_of_the_last_band() {
+        assert_eq!(next_band_rows(64, BAND_TIME), 64);
+        assert_eq!(next_band_rows(64, BAND_TIME * 2), 32);
+        assert_eq!(next_band_rows(64, BAND_TIME / 100), 512);
+        assert_eq!(next_band_rows(8, BAND_TIME * 100), 8);
+        assert_eq!(next_band_rows(8, Duration::ZERO), 64);
     }
 }

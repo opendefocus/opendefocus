@@ -184,6 +184,16 @@ impl Viewer {
             0.0..=4.0,
             "size multiplier",
         );
+        section(ui, "Highlight boost");
+        let boost = &mut defocus.highlight_boost;
+        changed |= ui
+            .checkbox(&mut boost.enable, "Enable highlight boost")
+            .changed();
+        ui.add_enabled_ui(boost.enable, |ui| {
+            changed |= slider(ui, &mut boost.amount, 0.0..=50.0, "boost amount");
+            changed |= slider(ui, &mut boost.threshold, 0.0..=2.0, "boost threshold");
+            changed |= slider(ui, &mut boost.maximum, 0.0..=100.0, "boost maximum");
+        });
         changed
     }
 
@@ -435,6 +445,11 @@ impl Viewer {
             changed |= ui
                 .add(egui::DragValue::new(&mut bokeh.noise.seed).prefix("noise seed "))
                 .changed();
+            section(ui, "Onion rings");
+            changed |= ui
+                .add(egui::Slider::new(&mut bokeh.rings.count, 1..=50).text("rings"))
+                .changed();
+            changed |= slider(ui, &mut bokeh.rings.intensity, 0.0..=1.0, "rings intensity");
         });
         section(ui, "Aspect");
         ui.add_enabled_ui(filter.0 != FilterMode::Image, |ui| {

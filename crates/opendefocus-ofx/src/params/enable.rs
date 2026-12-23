@@ -10,6 +10,14 @@ use super::{
 /// while its toggle is off.
 pub(super) const GATED_BY_TOGGLE: &[(&str, &[&str])] = &[
     (
+        "highlightBoostEnable",
+        &[
+            "highlightBoostAmount",
+            "highlightBoostThreshold",
+            "highlightBoostMaximum",
+        ],
+    ),
+    (
         "catseyeEnable",
         &[
             "catseyeAmount",

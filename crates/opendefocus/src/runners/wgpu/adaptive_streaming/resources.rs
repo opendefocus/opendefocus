@@ -153,7 +153,7 @@ impl WgpuRunner {
                 ],
                 tile_origin: destination.tile_origin,
                 source_opaque: u32::from(source_opaque),
-                _tile_padding: 0,
+                first_row: 0,
                 samples: destination.gather.sample_budget.kernel_params(),
                 radius: [
                     destination.gather.max_radius_px,

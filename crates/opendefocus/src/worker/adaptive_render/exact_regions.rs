@@ -14,7 +14,8 @@ use super::{
     half::{render_half, smoothstep},
     inputs::{aperture_resolution, build_aperture, validated_max_radius},
     plan::{DeviceLimits, FrameGeometry, Strategy, plan_render},
-    region::{grow_clamped, intersection, origin},
+    region::{grow_clamped, intersection, origin, window},
+    scatter::ALPHA,
 };
 use crate::datamodel::{IVector4, Settings, render::Quality};
 use crate::{
@@ -507,9 +508,12 @@ fn interpolated_exact(
     }
     let (ty, tx) = at((y, x));
     (total > 0.0).then(|| {
-        std::array::from_fn(|channel| {
+        let mut value: [f32; 4] = std::array::from_fn(|channel| {
             target.get((ty, tx, channel)).copied().unwrap_or(0.0) + sum[channel] / total
-        })
+        });
+        // The difference beside a transparent edge can be larger than this pixel's alpha.
+        value[ALPHA] = value[ALPHA].clamp(0.0, 1.0);
+        value
     })
 }
 
@@ -594,9 +598,9 @@ pub(super) async fn render_fast(
     let source = &source;
     // Skipped pixels at the edge of the requested region interpolate from the half-size render one pixel beyond it,
     // which is rendered too and put back afterwards, so that only the requested region is written.
-    let readable = grow_clamped(&frame.requested, 1, &frame.full);
+    let readable = grow_clamped(&frame.requested, 1, &frame.image);
     let ring = ring(&frame.requested, &readable);
-    let kept = keep(image, &frame.full, &ring);
+    let kept = keep(image, &frame.image, &ring);
     let half_frame = FrameGeometry {
         requested: readable,
         ..frame
@@ -649,13 +653,9 @@ pub(super) async fn render_fast(
         )
         .await?
     };
-    let [full_x, full_y] = origin(&frame.full);
-    let mut target = image.slice_mut(s![
-        (readable.y - full_y) as usize..(readable.w - full_y) as usize,
-        (readable.x - full_x) as usize..(readable.z - full_x) as usize,
-        ..frame.channels
-    ]);
+    let (rows, columns) = window(&readable, origin(&frame.image));
+    let mut target = image.slice_mut(s![rows, columns, ..frame.channels]);
     blend(&mut target, &frame, &readable, &exact);
-    put_back(image, &frame.full, &ring, &kept);
+    put_back(image, &frame.image, &ring, &kept);
     Ok(())
 }

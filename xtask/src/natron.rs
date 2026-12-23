@@ -116,9 +116,11 @@ pub fn test_natron() -> Result<()> {
     fs::create_dir_all(&out)?;
     let scene = crate_root().join("test/images/scenes/occlusion");
     let plugin_exr = out.join("plugin.exr");
+    let project_exr = out.join("project.exr");
     let cli_exr = out.join("cli.exr");
     let log = out.join("natron.log");
     remove_file_if_present(&plugin_exr)?;
+    remove_file_if_present(&project_exr)?;
 
     let log_file = fs::File::create(&log)?;
     let child = Command::new(&renderer)
@@ -127,6 +129,8 @@ pub fn test_natron() -> Result<()> {
         .env("OFX_PLUGIN_PATH", &plugin_path)
         .env("OPENDEFOCUS_REPO", crate_root())
         .env("OPENDEFOCUS_NATRON_OUT", &plugin_exr)
+        .env("OPENDEFOCUS_NATRON_PROJECT", out.join("v0.4.0.ntp"))
+        .env("OPENDEFOCUS_NATRON_PROJECT_OUT", &project_exr)
         .stdin(Stdio::null())
         .stdout(log_file.try_clone()?)
         .stderr(log_file)
@@ -138,12 +142,14 @@ pub fn test_natron() -> Result<()> {
         "NatronRenderer exited with {status}; see {}",
         log.display()
     );
-    ensure!(
-        plugin_exr.is_file(),
-        "NatronRenderer did not write {}; see {}",
-        plugin_exr.display(),
-        log.display()
-    );
+    for image in [&plugin_exr, &project_exr] {
+        ensure!(
+            image.is_file(),
+            "NatronRenderer did not write {}; see {}",
+            image.display(),
+            log.display()
+        );
+    }
 
     compile_cli()?;
     let settings = out.join("settings.json");
@@ -166,29 +172,33 @@ pub fn test_natron() -> Result<()> {
     .run()?;
 
     let idiff = locate_idiff(&renderer);
-    let compared = cmd!(
-        &idiff,
-        "-fail",
-        TOLERANCE,
-        "-warn",
-        TOLERANCE,
-        &plugin_exr,
-        &cli_exr
-    )
-    .stderr_to_stdout()
-    .unchecked()
-    .run()
-    .with_context(|| format!("Running {}", Path::new(&idiff).display()))?;
-    print!("{}", String::from_utf8_lossy(&compared.stdout));
-    ensure!(
-        compared.status.success(),
-        "Plugin and CLI renders differ by more than {TOLERANCE} (idiff exit {})",
-        compared.status
-    );
+    for image in [&plugin_exr, &project_exr] {
+        compare(&idiff, image, &cli_exr)?;
+    }
     if let Some(installed) = installed {
         installed.uninstall()?;
     }
     println!("PASS: OFX plugin and CLI renders agree within {TOLERANCE}");
+    Ok(())
+}
+
+/// Compares the plugin render `image` with the CLI render `cli` through `idiff`.
+///
+/// # Errors
+/// Returns an error when `idiff` cannot run or the images differ by more than [`TOLERANCE`].
+fn compare(idiff: &OsStr, image: &Path, cli: &Path) -> Result<()> {
+    let compared = cmd!(idiff, "-fail", TOLERANCE, "-warn", TOLERANCE, image, cli)
+        .stderr_to_stdout()
+        .unchecked()
+        .run()
+        .with_context(|| format!("Running {}", Path::new(idiff).display()))?;
+    print!("{}", String::from_utf8_lossy(&compared.stdout));
+    ensure!(
+        compared.status.success(),
+        "{} and the CLI render differ by more than {TOLERANCE} (idiff exit {})",
+        image.display(),
+        compared.status
+    );
     Ok(())
 }
 
