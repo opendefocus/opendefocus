@@ -87,17 +87,23 @@ const EDGE_DIRECTIONS = array<vec2<i32>, 8>(
 );
 
 // A far pixel's share of the surface in front of it, with the colour and CoC of the background beside it and the
-// CoC of that surface. Coverage is zero for a pixel that is not mixed.
-struct EdgeMixture { coverage: f32, back: vec4<f32>, back_coc: f32, front_coc: f32 };
+// CoC of that surface. Coverage is zero for a pixel that is not mixed. It may be lower than `share`, the
+// `mixture_share` of the pixel, where the colours match only about or the pixels around it speak against a mixture.
+struct EdgeMixture { coverage: f32, share: f32, back: vec4<f32>, back_coc: f32, front_coc: f32 };
+
+// Share of `front` in the mixture of `front` and `back` that is closest to `color`.
+fn mixture_share(color: vec4<f32>, front: vec4<f32>, back: vec4<f32>) -> f32 {
+    let line = front - back;
+    return clamp(dot(color - back, line) / max(dot(line, line), 1e-6), 0.0, 1.0);
+}
 
 // Share of `front` in `color`, which is zero unless `color` is a mixture of `front` and `back`.
 fn mixture_coverage(color: vec4<f32>, front: vec4<f32>, back: vec4<f32>) -> f32 {
     let line = front - back;
     let length_squared = dot(line, line);
     if (length_squared <= 1e-6) { return 0.0; }
-    let delta = color - back;
-    let coverage = clamp(dot(delta, line) / length_squared, 0.0, 1.0);
-    let residual = delta - line * coverage;
+    let coverage = mixture_share(color, front, back);
+    let residual = color - back - line * coverage;
     let scale = max(min(length_squared, dot(color.rgb, color.rgb)), 1e-6);
     return coverage * (1.0 - smoothstep(EDGE_MIN_RESIDUAL, EDGE_MAX_RESIDUAL, dot(residual, residual) / scale));
 }
@@ -133,7 +139,7 @@ fn edge_side(start: vec2<i32>, direction: vec2<i32>, rise_sign: f32, slope: f32,
 // Mixture of the far pixel at `pixel` with a less blurred surface up to EDGE_BAND pixels away. Every pixel between
 // that surface and `pixel` has to be mixed at least as much, so background detail of a similar colour stays.
 fn edge_mixture(pixel: vec2<i32>) -> EdgeMixture {
-    var result = EdgeMixture(0.0, vec4<f32>(0.0), 0.0, 0.0);
+    var result = EdgeMixture(0.0, 0.0, vec4<f32>(0.0), 0.0, 0.0);
     let own_coc = coc[pixel_index(u32(pixel.x), u32(pixel.y))];
     // Steepest rise in every direction, and the sum of the rises. The sum leads across the silhouette, also out of a
     // notch, whose sides are as steep as its end.
@@ -188,6 +194,7 @@ fn edge_mixture(pixel: vec2<i32>) -> EdgeMixture {
     let brightest = max(dot(front_color.rgb, vec3<f32>(1.0)), dot(source_at(pixel).rgb, vec3<f32>(1.0)));
     let glows = brightest > dot(result.back.rgb, vec3<f32>(1.0));
     if (!glows && front_distance > 1.5) { return result; }
+    result.share = mixture_share(source_at(pixel), front_color, result.back);
     var coverage = 1.0;
     for (var step = 0; step < steps; step += 1) {
         coverage = min(coverage, mixture_coverage(source_at(pixel + direction * step), front_color, result.back));
@@ -410,7 +417,8 @@ fn compose_edge_mixture(pixel: vec2<i32>, output_i: u32) {
     let replaced = smoothstep(EDGE_MIN_COVERAGE, EDGE_FULL_COVERAGE, edge.coverage);
     // A blurred surface reaches this pixel with its own disc once that spans the band; until then its share stays here.
     let covered = edge.coverage * (1.0 - smoothstep(1.0, f32(EDGE_BAND), abs(edge.front_coc)));
-    var front = max(source_at(pixel) - edge.back * (1.0 - edge.coverage), vec4<f32>(0.0)) * (covered / edge.coverage);
+    // The share gives the colour of the surface. A lower coverage would leave light of the background in it.
+    var front = max(source_at(pixel) - edge.back * (1.0 - edge.share), vec4<f32>(0.0)) * (covered / edge.share);
     // The colours match only about, and a layer more opaque than the area it covers rendered with an alpha above one.
     front.w = min(front.w, covered);
     for (var c = 0u; c < 4u; c += 1u) {
