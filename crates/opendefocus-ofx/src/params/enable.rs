@@ -42,6 +42,7 @@ pub(super) const GATED_BY_TOGGLE: &[(&str, &[&str])] = &[
             "shimmerSeed",
         ],
     ),
+    ("fieldCurvatureEnable", &["fieldCurvatureAmount"]),
     (
         "astigmatismEnable",
         &["astigmatismAmount", "astigmatismGamma"],

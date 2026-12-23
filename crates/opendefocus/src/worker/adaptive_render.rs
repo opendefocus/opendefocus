@@ -22,6 +22,9 @@ mod continuation_tests;
 mod depth_energy_tests;
 /// Exact full-resolution gather of the regions that Fast's half-size render gets wrong.
 mod exact_regions;
+#[cfg(test)]
+/// Hardware tests of field curvature.
+mod field_curvature_tests;
 /// Extension of a frame past its edges.
 mod frame_edge;
 /// Half-resolution path of the Fast quality.

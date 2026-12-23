@@ -4,6 +4,7 @@ use crate::{
     WgpuRunner, adaptive_coc_from_owned_depth, adaptive_filter_resolution,
     datamodel::{Settings, defocus::DefocusMode, render::FilterMode},
     error::{Error, Result},
+    field_curvature::{FieldCurvature, largest_radius},
     renders::{
         filter::{ApertureKey, prepare_filter_image},
         resize::{MipmapBuffer, create_mipmaps},
@@ -43,7 +44,7 @@ pub(super) fn rgba_from_image(image: &ArrayView3<'_, f32>) -> Result<Array3<f32>
 
 /// Returns the CoC plane for the frame. The depth map is ignored in 2D mode and consumed otherwise;
 /// its full-frame allocation is released here, before any streamed source chunks are prepared.
-/// A constant CoC from 2D mode is expanded to the full frame.
+/// A constant CoC from 2D mode is expanded to the full frame. Field curvature is part of the result.
 ///
 /// # Errors
 /// Returns `DepthNotFound` when depth is required but missing, and `InvalidDimensions` when it does not match the frame.
@@ -60,16 +61,18 @@ pub(super) fn coc_from_depth(
         None => return Err(Error::DepthNotFound),
     };
     let coc = adaptive_coc_from_owned_depth(depth, settings);
-    let coc = if coc.dim() == (1, 1) && shape != (1, 1) {
+    let mut coc = if coc.dim() == (1, 1) && shape != (1, 1) {
         Array2::from_elem(shape, coc[[0, 0]])
     } else {
         coc
     };
-    if coc.dim() == shape {
-        Ok(coc)
-    } else {
-        Err(Error::InvalidDimensions)
+    if coc.dim() != shape {
+        return Err(Error::InvalidDimensions);
     }
+    if let Some(curvature) = FieldCurvature::new(settings) {
+        curvature.apply(&mut coc, [frame.full.x, frame.full.y]);
+    }
+    Ok(coc)
 }
 
 /// Returns the largest CoC radius in pixels the settings allow.
@@ -77,7 +80,7 @@ pub(super) fn coc_from_depth(
 /// # Errors
 /// Returns `InvalidParameter` when the radius is negative or not finite.
 pub(super) fn validated_max_radius(settings: &Settings) -> Result<f32> {
-    let radius = settings.defocus.get_current_max_size();
+    let radius = largest_radius(settings);
     if radius.is_finite() && radius >= 0.0 {
         Ok(radius)
     } else {
@@ -104,7 +107,7 @@ pub(super) fn build_aperture(
     if FilterMode::try_from(settings.render.filter.mode).ok() == Some(FilterMode::Simple) {
         return Ok(None);
     }
-    let padding = settings.defocus.get_padding().max(MIN_APERTURE_PADDING);
+    let padding = aperture_padding(settings);
     let key = ApertureKey::new(
         filter.as_ref(),
         settings,
@@ -116,12 +119,19 @@ pub(super) fn build_aperture(
         .map(Some)
 }
 
-/// Whether the aperture has no mips, as in 2D mode. Onion rings need them there too: a small disc reads a few texels
+/// Whether the aperture has no mips, as in 2D mode with one size for the whole frame. Onion rings need them there too: a small disc reads a few texels
 /// of the full-size image, which turns the rings into moire.
 fn is_single_level(settings: &Settings) -> bool {
     let has_rings = settings.render.filter.mode() == FilterMode::BokehCreator
         && settings.bokeh.rings.intensity > 0.0;
-    settings.defocus.defocus_mode() == DefocusMode::Twod && !has_rings
+    settings.defocus.defocus_mode() == DefocusMode::Twod
+        && !has_rings
+        && FieldCurvature::new(settings).is_none()
+}
+
+/// Returns the padding in pixels around the aperture image: the largest radius, so that a texel is at most a pixel.
+fn aperture_padding(settings: &Settings) -> u32 {
+    (largest_radius(settings).ceil() as u32).max(MIN_APERTURE_PADDING)
 }
 
 /// Builds the aperture of a filter mode other than the simple disc with its mip chain, uncached: a filter image is
@@ -133,7 +143,7 @@ pub(super) fn aperture_levels(
     filter: Option<Array3<f32>>,
     settings: &Settings,
 ) -> Result<MipmapBuffer> {
-    let padding = settings.defocus.get_padding().max(MIN_APERTURE_PADDING);
+    let padding = aperture_padding(settings);
     let filter_image = prepare_filter_image(filter, settings, padding, APERTURE_CHANNELS)?;
     let mips = if is_single_level(settings) {
         vec![filter_image]

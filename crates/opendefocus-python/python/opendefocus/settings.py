@@ -430,6 +430,22 @@ class Shimmer:
 
 
 @dataclass
+class FieldCurvature:
+    """Field curvature: corners that focus at another distance than the centre.
+
+    See https://opendefocus.github.io/opendefocus/detailed/non_uniform/field_curvature.html.
+
+    Attributes:
+        enable: Turn the effect on.
+        amount: Change of the blur radius at the frame corners in pixels. Positive
+            focuses the corners closer to the camera, negative farther away.
+    """
+
+    enable: bool = False
+    amount: float = 10.0
+
+
+@dataclass
 class Astigmatism:
     """Astigmatism: bokeh stretched towards the image edges.
 
@@ -487,6 +503,7 @@ class NonUniform:
         axial_aberration: Axial aberration.
         spherical_aberration: Spherical aberration.
         shimmer: Shimmer.
+        field_curvature: Field curvature.
         astigmatism: Astigmatism.
         barndoors: Barndoors.
         inverse_foreground: Apply the effects inverted in the foreground.
@@ -500,6 +517,7 @@ class NonUniform:
         default_factory=SphericalAberration,
     )
     shimmer: Shimmer = field(default_factory=Shimmer)
+    field_curvature: FieldCurvature = field(default_factory=FieldCurvature)
     astigmatism: Astigmatism = field(default_factory=Astigmatism)
     barndoors: Barndoors = field(default_factory=Barndoors)
     inverse_foreground: bool = True

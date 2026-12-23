@@ -1,6 +1,9 @@
 //! Host-side planning of the post effects: the lateral chromatic aberration, which scatter passes run, how many pyramid levels the halo needs, how far the
 //! halo reaches, and the soft threshold that bloom applies. The convolution itself runs on the GPU.
-use crate::datamodel::{Settings, render::ResultMode};
+use crate::{
+    datamodel::{Settings, render::ResultMode},
+    lens_field::LensField,
+};
 
 /// Most pyramid levels a halo uses; the coarsest texel is then 1024 pixels wide.
 pub(crate) const MAX_LEVELS: u32 = 10;
@@ -30,12 +33,8 @@ pub(crate) struct Aberration {
     pub(crate) amount: f32,
     /// Exponent of the growth with field height.
     pub(crate) gamma: f32,
-    /// Lens centre in full-frame pixels, where the pixel centre of column `x` is `x + 0.5`.
-    pub(crate) centre: [f32; 2],
-    /// Frame size in pixels.
-    pub(crate) resolution: [f32; 2],
-    /// Factors from pixel offsets (x, y) to physical offsets, at least 1.
-    pub(crate) aspect: [f32; 2],
+    /// Lens centre and frame.
+    pub(crate) field: LensField,
 }
 
 impl Aberration {
@@ -45,49 +44,22 @@ impl Aberration {
         if !lateral.enable || lateral.amount == 0.0 || !post_applies(settings) {
             return None;
         }
-        let resolution = &settings.render.resolution;
-        let (width, height) = (resolution.x as f32, resolution.y as f32);
-        let centre = &settings.render.center;
-        let pixel_aspect = settings.defocus.circle_of_confusion.pixel_aspect;
         Some(Self {
             amount: lateral.amount,
             gamma: lateral.gamma,
-            // A zero centre means the frame centre, as the hosts and the CLI default it.
-            centre: if centre.x == 0.0 && centre.y == 0.0 {
-                [width * 0.5, height * 0.5]
-            } else {
-                [centre.x, centre.y]
-            },
-            resolution: [width, height],
-            aspect: [pixel_aspect.max(1.0), (1.0 / pixel_aspect).max(1.0)],
+            field: LensField::new(settings),
         })
     }
 
-    /// Physical distance from the lens centre of the farthest frame corner.
-    fn farthest_corner(&self) -> f32 {
-        let far = |centre: f32, size: f32, aspect: f32| centre.max(size - centre) * aspect;
-        far(self.centre[0], self.resolution[0], self.aspect[0]).hypot(far(
-            self.centre[1],
-            self.resolution[1],
-            self.aspect[1],
-        ))
-    }
-
-    /// Half the physical frame diagonal: the field height of 1.
-    pub(crate) fn half_diagonal(&self) -> f32 {
-        (self.resolution[0] * self.aspect[0]).hypot(self.resolution[1] * self.aspect[1]) * 0.5
-    }
-
     /// Radial shift in physical pixels of red at field height `height` (distance from the centre over
-    /// [`Self::half_diagonal`]); blue shifts by the negative, green not at all.
+    /// [`LensField::half_diagonal`]); blue shifts by the negative, green not at all.
     pub(crate) fn shift(&self, height: f32) -> f32 {
-        self.amount * self.half_diagonal() * height.powf(self.gamma)
+        self.amount * self.field.half_diagonal() * height.powf(self.gamma)
     }
 
     /// Pixels around a pixel that the resample reads: the largest shift in the frame plus the cubic's taps.
     pub(crate) fn reach(&self) -> u32 {
-        let corner = self.farthest_corner() / self.half_diagonal();
-        self.shift(corner).abs().ceil() as u32 + CUBIC_REACH
+        self.shift(self.field.largest_height()).abs().ceil() as u32 + CUBIC_REACH
     }
 }
 

@@ -617,6 +617,14 @@ impl Viewer {
                 .add(egui::DragValue::new(&mut shimmer.seed).prefix("shimmer seed "))
                 .changed();
         });
+        section(ui, "Field curvature");
+        let curvature = &mut non_uniform.field_curvature;
+        changed |= ui
+            .checkbox(&mut curvature.enable, "Enable field curvature")
+            .changed();
+        ui.add_enabled_ui(curvature.enable, |ui| {
+            changed |= slider(ui, &mut curvature.amount, -50.0..=50.0, "curvature amount");
+        });
         section(ui, "Bokeh");
         changed |= ui
             .checkbox(

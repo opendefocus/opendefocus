@@ -27,6 +27,7 @@ pub const DISPLAY_RANGES: &[(&str, f64, f64)] = &[
     ("sphericalAberrationAmount", -1.0, 1.0),
     ("shimmerScale", 0.1, 2.0),
     ("shimmerAngle", -90.0, 90.0),
+    ("fieldCurvatureAmount", -50.0, 50.0),
     ("lateralChromaticAberrationGamma", 0.2, 4.0),
     ("diffusionSize", 0.0, 0.2),
     ("bloomSize", 0.0, 0.2),

@@ -6,6 +6,7 @@ use crate::datamodel::{
 };
 use crate::error::Error;
 use crate::error::Result;
+use crate::field_curvature::largest_radius;
 use crate::{MAX_EFFECTIVE_RADIUS, adaptive_filter_resolution, is_bokeh_filter_preview};
 
 /// Builds the rejection error for an unsupported setting.
@@ -74,11 +75,7 @@ pub fn validate_adaptive_settings(settings: &datamodel::Settings) -> Result<()> 
     {
         return reject("filter resolution must be positive");
     }
-    let effective_radius = if is_2d {
-        defocus.get_size()
-    } else {
-        defocus.get_max_size()
-    };
+    let effective_radius = largest_radius(settings);
     if !coc.focal_plane.is_finite()
         || !coc.protect.is_finite()
         || coc.protect < 0.0
@@ -255,6 +252,9 @@ fn validate_lens_effects(lens: &datamodel::non_uniform::Settings) -> Result<()> 
     }
     if lens.shimmer.enable && !(lens.shimmer.scale.is_finite() && lens.shimmer.scale > 0.0) {
         return reject("shimmer scale must be positive");
+    }
+    if lens.field_curvature.enable && !lens.field_curvature.amount.is_finite() {
+        return reject("field curvature amount must be finite");
     }
     if lens.axial_aberration.enable {
         if !lens.axial_aberration.amount.is_finite() {
