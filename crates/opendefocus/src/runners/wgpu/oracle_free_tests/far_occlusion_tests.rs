@@ -1,8 +1,8 @@
 //! Hardware tests of the far occlusion: a far surface hides the more blurred far background behind it, while a
 //! receding far surface keeps the full reach of its farther parts.
-use ndarray::Array3;
+use ndarray::{Array2, Array3};
 
-use crate::runners::adaptive::{AdaptiveLayerPixel, PreparedLayers};
+use crate::runners::adaptive::{AdaptiveLayerPixel, CocPolarity, PreparedLayers};
 
 use super::references::{assert_close, far_reference};
 use super::scenes::{effect_settings, far_pixel, lens_for, uniform_layers};
@@ -284,5 +284,55 @@ async fn hardware_blurred_strip_over_focus_has_no_line_at_its_sides() {
                 "line at the strip side x={x} channel {channel}: {left} {here} {right}"
             );
         }
+    }
+}
+
+/// A blurred slat hides the edge between a focused surface and a blurred background, so that the far surface continued
+/// behind it goes out of focus gradually. No column under the slat may be clearly darker than both its neighbours.
+/// A nearly sharp far pixel once took the colour of the background past it: green 0.62 between 0.79 and 0.68.
+#[tokio::test]
+#[ignore = "requires an available hardware GPU"]
+async fn hardware_far_surface_leaving_the_focus_under_a_slat_draws_no_dark_column() {
+    let (w, h) = (96usize, 64usize);
+    let (slat, focused_end) = (40..53, 59);
+    let coc = Array2::from_shape_fn((h, w), |(_, x)| {
+        if slat.contains(&x) {
+            24.0
+        } else if x < focused_end {
+            0.0
+        } else {
+            -12.0
+        }
+    });
+    let source = Array3::from_shape_fn((h, w, 4), |(_, x, c)| match c {
+        3 => 1.0,
+        1 if !slat.contains(&x) && x < focused_end => 1.2,
+        _ => 0.03,
+    });
+    let runner = runner().await;
+    let prepared = runner
+        .prepare_adaptive_layers(&source, &coc, 24.0, CocPolarity::PositiveForeground)
+        .await
+        .unwrap();
+    let features = vec![feature(-12.0, 24.0, 2.0); w.div_ceil(16) * h.div_ceil(16)];
+    let output = runner
+        .gather_adaptive_frame_with_budget(&source, &prepared, &features, 24.0, high())
+        .await
+        .unwrap();
+    let green = |x: usize| output[[h / 2, x, 1]];
+    let blurred = |x: &usize| prepared.pixels[h / 2 * w + x].far_coc < -1.0;
+    assert!(
+        slat.clone().any(|x| blurred(&x)),
+        "nothing leaves the focus"
+    );
+    for x in slat.start + 1..slat.end - 1 {
+        let lower = green(x - 1).min(green(x + 1));
+        assert!(
+            green(x) > lower - 0.03,
+            "column {x}: {} beside {} and {}",
+            green(x),
+            green(x - 1),
+            green(x + 1)
+        );
     }
 }

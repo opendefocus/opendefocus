@@ -2621,6 +2621,8 @@ fn tile_radius(x: u32, y: u32, offset: u32) -> f32 {
 // far gather only above that radius, by FAR_CENTER_BLURRED_COC.
 const GATHER_MIN_COC: f32 = 0.5;
 const FAR_CENTER_BLURRED_COC: f32 = 1.0;
+// Far CoC from which the background under a near surface shows only its gather.
+const FAR_COVERED_BLURRED_COC: f32 = 2.0;
 // A near centre is part of the opaque surface until it becomes a front pixel
 // (the smoothstep(1, 2) front occupancy). Below that its own source, not the
 // far continuation it occludes, lies under the local layer; the sampled local
@@ -2643,6 +2645,14 @@ const FRONT_INTERIOR_FROM: f32 = 0.9;
 // `occupancy`; see FRONT_INTERIOR_FROM.
 fn front_interior_blend(occupancy: vec4<f32>) -> vec4<f32> {
     return smoothstep(vec4<f32>(FRONT_INTERIOR_FROM), vec4<f32>(1.0), occupancy);
+}
+
+// Background under a near surface: the far surface's own colour while that is sharp, its `gathered` colour once it is
+// blurred. Far pixels up to GATHER_MIN_COC are not gathered, so beside them the gather lacks the nearest surface and is
+// left with what shows past it, which drew a dark line where the far surface goes out of focus.
+fn far_under_near(gathered: vec4<f32>, center_near: LayerSample, center_far: LayerSample) -> vec4<f32> {
+    if center_near.valid <= 0.0 || center_far.valid <= 0.0 { return gathered; }
+    return mix(center_far.color, gathered, smoothstep(GATHER_MIN_COC, FAR_COVERED_BLURRED_COC, abs(center_far.coc)));
 }
 
 fn center_blur_weight(center_near: LayerSample, center_far: LayerSample) -> f32 {
@@ -3360,7 +3370,7 @@ fn far_background_at(position: vec2<u32>, center: FarCenter, hidden: LensIntegra
             set_component(&far_background, channel, component(center_far.color, channel));
         }
     }
-    return far_background;
+    return far_under_near(far_background, center_near, center_far);
 }
 
 fn exact_pixel(position: vec2<u32>) -> vec4<f32> {
@@ -3916,6 +3926,7 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
         let unhidden = far.unhidden_sum / max(far.unhidden_weight, vec4<f32>(1.0e-6));
         far_background = eclipsed_far_color(far_background, unhidden, far_weight / max(far.unhidden_weight, vec4<f32>(1.0e-6)), front_result.w);
     }
+    far_background = far_under_near(far_background, center_near, center_far);
     // A centre that the local layer gathers is in it already: its own source fills only the local layer's geometric
     // gap, not the gap its transparency leaves, which counted a transparent pixel twice. Opaque content is unchanged.
     var source_gap = vec4<f32>(1.0) - local_hides;
@@ -4153,6 +4164,7 @@ fn adaptive_convolution_stream_high(@builtin(global_invocation_id) gid: vec3<u32
             if (far_presence & (1u << channel)) != 0u { set_component(&far_background, channel, component(far_color_value, channel)); }
             else if center_near.valid > 0.0 && center_far.valid > 0.0 { set_component(&far_background, channel, component(center_far.color, channel)); }
         }
+        far_background = far_under_near(far_background, center_near, center_far);
         let center_blur = center_blur_weight(center_near, center_far);
         let local_hides = clamp(local_alpha, vec4<f32>(0.0), vec4<f32>(1.0));
         var source_gap = vec4<f32>(1.0) - local_hides;
