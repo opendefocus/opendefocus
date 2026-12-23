@@ -5,20 +5,24 @@ use super::{
         AdaptiveBlockPlan, adaptive_block_pixel_limit, adaptive_gpu_working_buffer_bytes,
         pixels_per_budget, plan_adaptive_blocks,
     },
-    region::region_size,
+    region::{grow_clamped, region_size},
 };
 use crate::{
     AdaptiveSampleBudget,
     datamodel::{
         IVector4, Settings,
         render::{Quality, RenderSpecs},
+        settings_to_convolve_settings,
     },
     error::{Error, Result},
     runners::WgpuRunner,
 };
+use glam::{UVec2, Vec2};
 
 /// Largest number of channels a caller image may have.
 const MAX_IMAGE_CHANNELS: usize = 4;
+/// Times the astigmatic halo is bounded again by the sources it leaves; more gain under a pixel.
+const ASTIGMATIC_HALO_STEPS: usize = 3;
 
 /// Validated geometry of one render request: the caller image and the two regions it is rendered in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,17 +129,48 @@ pub(super) fn astigmatism_active(settings: &Settings) -> bool {
     settings.non_uniform.astigmatism.enable && settings.non_uniform.astigmatism.amount != 0.0
 }
 
-/// Returns the source context in pixels each block needs around its core.
-/// Astigmatism can reach any source pixel, so it needs the whole frame.
+/// Returns the source context in pixels that the requested region of `frame` needs under astigmatism, or `None` where the
+/// warp may fold any source of the frame into a disc. The sources that reach the region bound how strong the warp is
+/// there, and that bounds them more tightly in turn.
+fn astigmatic_halo(settings: &Settings, frame: &FrameGeometry) -> Option<i32> {
+    let specs = RenderSpecs {
+        full_region: frame.full,
+        render_region: frame.requested,
+    };
+    let lens = settings_to_convolve_settings(settings, &specs, UVec2::ONE, 0);
+    let unwarped = i32::try_from(crate::adaptive_unwarped_padding(settings)).ok()?;
+    // One more pixel for the feathered rim of a disc.
+    let radius = crate::adaptive_aperture_padding(settings) as f32 + 1.0;
+    let mut halo = None;
+    let mut sources = frame.full;
+    for _ in 0..ASTIGMATIC_HALO_STEPS {
+        let reach = lens.astigmatic_reach(
+            Vec2::new(sources.x as f32, sources.y as f32),
+            Vec2::new(sources.z as f32, sources.w as f32),
+        );
+        if !reach.is_finite() {
+            return None;
+        }
+        let bound = unwarped.saturating_add((radius * (reach - 1.0)).ceil() as i32 + 1);
+        sources = grow_clamped(&frame.requested, bound, &frame.full);
+        halo = Some(bound);
+    }
+    halo
+}
+
+/// Returns the source context in pixels each block needs around its core: the whole frame where astigmatism can reach
+/// any source pixel.
 ///
 /// # Errors
 /// Returns `AdaptiveSettingsUnsupported` when the halo does not fit the coordinate type.
 fn block_halo(settings: &Settings, frame: &FrameGeometry) -> Result<i32> {
-    let padding = crate::adaptive_source_padding(settings);
     let padding = if astigmatism_active(settings) {
-        padding.max(frame.width.max(frame.height) as u32)
+        if let Some(halo) = astigmatic_halo(settings, frame) {
+            return Ok(halo);
+        }
+        crate::adaptive_source_padding(settings).max(frame.width.max(frame.height) as u32)
     } else {
-        padding
+        crate::adaptive_source_padding(settings)
     };
     i32::try_from(padding).map_err(|_| {
         Error::AdaptiveSettingsUnsupported("Adaptive block halo exceeds supported coordinates")
@@ -259,6 +294,34 @@ mod tests {
                 "{case:?} {dim:?}"
             );
         }
+    }
+
+    /// Settings of a 1920x1080 frame with a blur of `size` pixels and astigmatism of `amount`.
+    fn astigmatic_hd(size: f32, amount: f32) -> Settings {
+        let mut settings = astigmatic_high();
+        settings.render.resolution = crate::datamodel::UVector2 { x: 1920, y: 1080 };
+        settings.render.center = crate::datamodel::Vector2 { x: 960.0, y: 540.0 };
+        settings.defocus.circle_of_confusion.max_size = size;
+        settings.non_uniform.astigmatism.amount = amount;
+        settings
+    }
+
+    #[test]
+    /// Verifies a weak warp needs little context at the lens centre and more towards a corner, and that a warp that may
+    /// fold the frame keeps all of it.
+    fn astigmatic_halo_follows_the_strength_of_the_warp() {
+        let halo = |requested, amount| {
+            let frame =
+                FrameGeometry::new(&specs([0, 0, 1920, 1080], requested), (1080, 1920, 4)).unwrap();
+            block_halo(&astigmatic_hd(64.0, amount), &frame).unwrap()
+        };
+        let plain = crate::adaptive_unwarped_padding(&astigmatic_hd(64.0, 0.5)) as i32;
+        let (centre, corner) = ([950, 530, 970, 550], [0, 0, 16, 16]);
+        assert!(halo(centre, 0.5) >= plain);
+        assert!(halo(centre, 0.5) < plain + 16, "{}", halo(centre, 0.5));
+        assert!(halo(corner, 0.5) > plain + 64, "{}", halo(corner, 0.5));
+        assert!(halo(corner, 0.5) < 400, "{}", halo(corner, 0.5));
+        assert_eq!(halo(centre, 2.0), 1920);
     }
 
     #[test]

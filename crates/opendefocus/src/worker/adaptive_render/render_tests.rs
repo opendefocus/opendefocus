@@ -450,6 +450,77 @@ async fn hardware_forced_astigmatic_stream_matches_single_pass_roi() {
     assert_eq!(streamed[[0, 0, 0]], image[[0, 0, 0]]);
 }
 
+#[tokio::test]
+#[ignore = "requires a hardware GPU"]
+/// Hardware check that blocks with the bounded astigmatic context match a render that sees the whole frame, for both
+/// signs of the warp and beside the frame edge, where it is strongest.
+async fn hardware_astigmatic_blocks_match_the_whole_frame() {
+    /// Source pixels per operation that force blocks.
+    const PIXEL_LIMIT: usize = 60_000;
+    let (width, height) = (480usize, 270usize);
+    let runner = WgpuRunner::new_adaptive().await.unwrap();
+    let image = Array3::from_shape_fn((height, width, 4), |(y, x, channel)| {
+        let light = if (x * 31 + y * 17) % 997 == 0 {
+            8.0
+        } else {
+            0.0
+        };
+        if channel == 3 {
+            1.0
+        } else {
+            ((x * 3 + y * 5 + channel * 7) % 23) as f32 / 23.0 + light
+        }
+    });
+    let coc = Array2::from_shape_fn((height, width), |(y, x)| {
+        let side = if (x / 60 + y / 45) % 2 == 0 {
+            1.0
+        } else {
+            -1.0
+        };
+        side * (2.0 + 10.0 * x as f32 / width as f32)
+    });
+    for amount in [0.5, -0.5] {
+        let mut settings = Settings::default();
+        settings.defocus.set_defocus_mode(DefocusMode::Depth);
+        settings.defocus.use_direct_math = true;
+        settings.defocus.circle_of_confusion.max_size = 12.0;
+        settings.non_uniform.astigmatism.enable = true;
+        settings.non_uniform.astigmatism.amount = amount;
+        settings.render.resolution = UVector2 {
+            x: width as u32,
+            y: height as u32,
+        };
+        settings.render.set_quality(Quality::Accurate);
+        settings.render.set_farm_quality(Quality::Accurate);
+        for region in [[0, 0, 64, 48], [208, 100, 272, 148], [416, 222, 480, 270]] {
+            let specs = RenderSpecs::from_rects(
+                glam::IVec4::new(0, 0, width as i32, height as i32),
+                glam::IVec4::from(region),
+            );
+            let mut renders = [image.clone(), image.clone()];
+            for (render, limit) in renders.iter_mut().zip([usize::MAX, PIXEL_LIMIT]) {
+                render_with_block_limit(
+                    &runner,
+                    &specs,
+                    &settings,
+                    render.view_mut(),
+                    Some(coc.clone()),
+                    None,
+                    limit,
+                )
+                .await
+                .unwrap();
+            }
+            let [whole, blocks] = renders;
+            let largest = whole
+                .iter()
+                .zip(&blocks)
+                .fold(0.0_f32, |largest, (a, b)| largest.max((a - b).abs()));
+            assert!(largest < 1e-3, "{amount} {region:?}: {largest}");
+        }
+    }
+}
+
 /// Builds a small 2D or depth-mode settings value with the given circle of confusion size.
 fn small_settings(mode: DefocusMode, size: f32) -> Settings {
     let mut settings = Settings::default();

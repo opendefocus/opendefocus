@@ -376,7 +376,10 @@ async fn render_exact(
     accurate.render.set_quality(Quality::Accurate);
     accurate.render.set_farm_quality(Quality::Accurate);
     let plan = plan_render(
-        *frame,
+        FrameGeometry {
+            requested: bounds,
+            ..*frame
+        },
         &accurate,
         max_radius,
         DeviceLimits::of(runner),
