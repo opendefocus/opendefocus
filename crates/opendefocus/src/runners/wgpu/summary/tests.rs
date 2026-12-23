@@ -29,7 +29,7 @@ fn scene(width: usize, height: usize) -> (Array3<f32>, Array2<f32>) {
 }
 
 /// Returns the floats of `buffer`.
-async fn read_floats(runner: &WgpuRunner, buffer: &wgpu::Buffer) -> Vec<f32> {
+async fn read_floats(runner: &WgpuRunner, buffer: &WorkingBuffer) -> Vec<f32> {
     let staging = runner.device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("Summary test readback"),
         size: buffer.size(),
@@ -37,7 +37,7 @@ async fn read_floats(runner: &WgpuRunner, buffer: &wgpu::Buffer) -> Vec<f32> {
         mapped_at_creation: false,
     });
     let mut encoder = runner.recorder("Summary test encoder");
-    encoder.copy_buffer_to_buffer(buffer, 0, &staging, 0, buffer.size());
+    encoder.copy_buffer_to_buffer(buffer.raw(), 0, &staging, 0, buffer.size());
     let (sender, receiver) = futures_channel::oneshot::channel();
     encoder.map_buffer_on_submit(&staging, wgpu::MapMode::Read, .., move |result| {
         crate::runners::wgpu::complete_readback(sender, result);

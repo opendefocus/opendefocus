@@ -14,7 +14,8 @@ use super::adaptive_gpu;
 use super::disc_shift;
 use super::summary::tile_origin;
 use super::{
-    GatherLayers, GatherParams, LensSpecialization, TileFeatures, Turn, WgpuRunner, eclipses_bokeh,
+    GatherLayers, GatherParams, LensSpecialization, TileFeatures, Turn, WgpuRunner, WorkingBuffer,
+    eclipses_bokeh,
 };
 use crate::AdaptiveSampleBudget;
 use crate::convolve_settings::{ConvolveSettings, GlobalFlags};
@@ -264,7 +265,7 @@ impl WgpuRunner {
                 "Adaptive near integral hierarchy",
                 "Adaptive far integral hierarchy",
             ]
-            .map(|label| self.storage_buffer(label, bytemuck::cast_slice(&[[0u32; 8]])))
+            .map(|label| self.uploaded_buffer(label, bytemuck::cast_slice(&[[0u32; 8]])))
         };
         let plain_circle = is_plain_circle(lens, aperture.is_some());
         let use_fused_capped_circle = use_integrals
@@ -475,7 +476,7 @@ impl WgpuRunner {
         Ok(buffer)
     }
 
-    /// Creates the gather output buffer for `geometry`: the gathered layout, followed by the per-channel hidden far
+    /// Creates the zeroed gather output buffer for `geometry`: the gathered layout, followed by the per-channel hidden far
     /// validity when `per_channel_hidden` (eclipsed exact gathers through apertures whose channels weigh differently), the
     /// validity that the far surface hides alone when `eclipsed`, and the completion marks.
     ///
@@ -486,7 +487,7 @@ impl WgpuRunner {
         geometry: &validation::GatherGeometry,
         per_channel_hidden: bool,
         eclipsed: bool,
-    ) -> Result<wgpu::Buffer> {
+    ) -> Result<WorkingBuffer> {
         let hidden_floats =
             u64::from(per_channel_hidden) * FAR_HIDDEN_CHANNEL_FLOATS + u64::from(eclipsed);
         let hidden_size = u64::from(geometry.width)
@@ -499,14 +500,10 @@ impl WgpuRunner {
         if size > geometry.max_storage {
             return Err(Error::SizeLimitExceeded);
         }
-        Ok(self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Adaptive gathered output"),
-            size,
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::COPY_SRC
-                | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        }))
+        let mut encoder = self.recorder("Adaptive gather clear");
+        let output = encoder.working_buffer("Adaptive gathered output", size);
+        encoder.submit();
+        Ok(output)
     }
 }
 

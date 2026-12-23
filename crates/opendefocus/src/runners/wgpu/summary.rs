@@ -1,7 +1,7 @@
 //! Prepared layers as a gather takes them: on the GPU, with the summary that the host needs of them. After a preparation
 //! `adaptive_summary.wgsl` computes that summary, because reading the layers back took longer than anything the host does
 //! with them.
-use super::{WgpuRunner, recorder::PassRecorder, transfer::PendingReadback};
+use super::{WgpuRunner, WorkingBuffer, recorder::PassRecorder, transfer::PendingReadback};
 use crate::error::{Error, Result};
 use crate::runners::adaptive::{
     LayerSummary, PIXELS_PER_WORD, PreparedLayers, TileSummary, tile_grid,
@@ -44,11 +44,11 @@ pub(crate) struct GatherLayers<'a> {
     /// Width and height of the frame in pixels.
     pub(super) size: (u32, u32),
     /// The layer pixels, in the layout of [`AdaptiveLayerPixel`](crate::runners::adaptive::AdaptiveLayerPixel).
-    pub(super) pixels: wgpu::Buffer,
+    pub(super) pixels: WorkingBuffer,
     /// Distance of every near pixel to its silhouette, negative without one.
-    pub(super) edge_distances: wgpu::Buffer,
+    pub(super) edge_distances: WorkingBuffer,
     /// The source colour of the layers, as RGBA.
-    pub(super) color: wgpu::Buffer,
+    pub(super) color: WorkingBuffer,
     /// What the host needs to know about the layers.
     pub(super) summary: LayerSummary,
     /// The layers on the host, which the near map of eclipsed bokeh is built from.
@@ -66,7 +66,7 @@ pub(super) struct PendingSummary {
     /// Position of the frame in its first tile.
     tile_origin: glam::UVec2,
     /// Silhouette distances for the gather.
-    pub(super) edge_distances: wgpu::Buffer,
+    pub(super) edge_distances: WorkingBuffer,
 }
 
 impl PendingSummary {
@@ -75,7 +75,7 @@ impl PendingSummary {
     ///
     /// # Errors
     /// Returns an error when the mapping fails.
-    pub(super) async fn read(self) -> Result<(LayerSummary, wgpu::Buffer)> {
+    pub(super) async fn read(self) -> Result<(LayerSummary, WorkingBuffer)> {
         let summary = self
             .readback
             .read(|bytes| {
@@ -131,7 +131,7 @@ impl WgpuRunner {
     pub(super) fn encode_summary(
         &self,
         encoder: &mut PassRecorder<'_>,
-        layers: &wgpu::Buffer,
+        layers: &WorkingBuffer,
         size: (u32, u32),
         origin: [i32; 2],
         max_radius_px: f32,
@@ -146,21 +146,11 @@ impl WgpuRunner {
         let words = size.0.div_ceil(PIXELS_PER_WORD as u32);
         let tile_bytes = u64::from(grid[0]) * u64::from(grid[1]) * size_of::<TileSummary>() as u64;
         let crossing_bytes = u64::from(words) * u64::from(size.1) * size_of::<u32>() as u64;
-        let create = |label, size, usage| {
-            self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size,
-                usage,
-                mapped_at_creation: false,
-            })
-        };
-        let result = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC;
-        let tiles = create("Adaptive layer tiles", tile_bytes, result);
-        let crossings = create("Adaptive focus crossings", crossing_bytes, result);
-        let edge_distances = create(
+        let tiles = encoder.working_buffer("Adaptive layer tiles", tile_bytes);
+        let crossings = encoder.working_buffer("Adaptive focus crossings", crossing_bytes);
+        let edge_distances = encoder.working_buffer(
             "Adaptive resident edge distances",
             u64::from(size.0) * u64::from(size.1) * size_of::<f32>() as u64,
-            result,
         );
         let params = self.uniform_buffer(
             "Adaptive layer summary parameters",
@@ -200,7 +190,10 @@ impl WgpuRunner {
         let readback = self.encode_readback(
             encoder,
             "Adaptive layer summary readback",
-            &[(&tiles, 0, tile_bytes), (&crossings, 0, crossing_bytes)],
+            &[
+                (tiles.raw(), 0, tile_bytes),
+                (crossings.raw(), 0, crossing_bytes),
+            ],
         );
         Ok(PendingSummary {
             readback,
@@ -232,11 +225,12 @@ impl WgpuRunner {
         Ok(GatherLayers {
             size: (prepared.width as u32, prepared.height as u32),
             pixels,
-            edge_distances: self.storage_buffer(
+            edge_distances: self.uploaded_buffer(
                 "Adaptive resident edge distances",
                 bytemuck::cast_slice(&prepared.near_edge_distance),
             ),
-            color: self.storage_buffer("Adaptive gather source color", bytemuck::cast_slice(color)),
+            color: self
+                .uploaded_buffer("Adaptive gather source color", bytemuck::cast_slice(color)),
             summary: LayerSummary::of(prepared, tile_origin, max_radius_px),
             host: Some(Cow::Borrowed(prepared)),
         })

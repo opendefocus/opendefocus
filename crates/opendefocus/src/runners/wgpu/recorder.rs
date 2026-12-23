@@ -1,6 +1,6 @@
 //! Records compute passes that each count themselves when they reach their end, so that GPU work the system aborted is
 //! reported as an error instead of being used as finished work.
-use super::{Result, WgpuRunner};
+use super::{Result, WgpuRunner, working::WorkingBuffer};
 use crate::error::Error;
 use std::sync::{Mutex, PoisonError};
 
@@ -106,9 +106,11 @@ impl UncheckedPasses {
 /// it wraps.
 pub(crate) struct PassRecorder<'a> {
     /// Runner that submits the work.
-    runner: &'a WgpuRunner,
+    pub(super) runner: &'a WgpuRunner,
     /// Encoder of the submission.
-    encoder: wgpu::CommandEncoder,
+    pub(super) encoder: wgpu::CommandEncoder,
+    /// Working buffers of the recorded work, held until it is submitted.
+    pub(super) held: Vec<WorkingBuffer>,
     /// Count of the passes that finished.
     count: wgpu::Buffer,
     /// Pipeline that raises the count.
@@ -154,6 +156,7 @@ impl WgpuRunner {
             count,
             mark,
             recorded: 0,
+            held: Vec::new(),
         }
     }
 }

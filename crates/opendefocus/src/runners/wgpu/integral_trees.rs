@@ -1,6 +1,6 @@
 //! Builds the near and far integral trees of the Accurate gather on the GPU, from the prepared layers that the gather
 //! textures are packed from, so the trees are neither built on the host nor uploaded.
-use super::{Error, Result, WgpuRunner};
+use super::{Error, Result, WgpuRunner, WorkingBuffer};
 
 /// Floats per pixel of the uploaded prepared layers: one [`crate::runners::adaptive::AdaptiveLayerPixel`].
 const LAYER_STRIDE: u32 = 12;
@@ -54,12 +54,12 @@ impl WgpuRunner {
     /// fit `max_storage` bytes.
     pub(super) fn build_gpu_integral_trees(
         &self,
-        layers: &wgpu::Buffer,
+        layers: &WorkingBuffer,
         topology: &wgpu::Buffer,
         (width, height): (u32, u32),
         deviations: bool,
         max_storage: u64,
-    ) -> Result<[wgpu::Buffer; 2]> {
+    ) -> Result<[WorkingBuffer; 2]> {
         let pipeline = self
             .adaptive_integral_tree
             .as_ref()
@@ -72,30 +72,19 @@ impl WgpuRunner {
         if bytes > max_storage || squares > max_storage {
             return Err(Error::SizeLimitExceeded);
         }
-        let tree = |label| {
-            self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size: bytes,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-                mapped_at_creation: false,
-            })
-        };
+        let mut encoder = self.recorder("Adaptive integral tree encoder");
         let trees = [
-            tree("Adaptive near integral hierarchy"),
-            tree("Adaptive far integral hierarchy"),
-        ];
+            "Adaptive near integral hierarchy",
+            "Adaptive far integral hierarchy",
+        ]
+        .map(|label| encoder.working_buffer(label, bytes));
         if count == 0 {
+            encoder.submit();
             return Ok(trees);
         }
-        let squares = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Adaptive integral tree squared colour"),
-            size: squares,
-            usage: wgpu::BufferUsages::STORAGE,
-            mapped_at_creation: false,
-        });
+        let squares = encoder.working_buffer("Adaptive integral tree squared colour", squares);
         let row = count.min(MAX_WORKGROUPS * WORKGROUP_SIZE);
         let workgroups = [row.div_ceil(WORKGROUP_SIZE), count.div_ceil(row)];
-        let mut encoder = self.recorder("Adaptive integral tree encoder");
         let mut half_size = 1;
         while half_size < crate::kernel::integral_root_size(width, height) {
             let params = self.uniform_buffer(
@@ -170,7 +159,7 @@ mod tests {
     }
 
     /// Reads `buffer` back as words.
-    async fn read_words(runner: &WgpuRunner, buffer: &wgpu::Buffer) -> Vec<u32> {
+    async fn read_words(runner: &WgpuRunner, buffer: &WorkingBuffer) -> Vec<u32> {
         let staging = runner.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: buffer.size(),
@@ -180,7 +169,7 @@ mod tests {
         let mut encoder = runner
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        encoder.copy_buffer_to_buffer(buffer, 0, &staging, 0, buffer.size());
+        encoder.copy_buffer_to_buffer(buffer.raw(), 0, &staging, 0, buffer.size());
         runner.queue.submit([encoder.finish()]);
         let (sender, receiver) = futures_channel::oneshot::channel();
         staging

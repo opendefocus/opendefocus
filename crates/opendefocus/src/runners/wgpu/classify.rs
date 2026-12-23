@@ -1,6 +1,9 @@
 //! Dispatches the adaptive tile classifier and reads back per-tile features.
 use super::validate_adaptive_inputs;
-use super::{ClassifierParams, PassRecorder, TileFeatures, WgpuRunner, transfer::PendingReadback};
+use super::{
+    Bindable, ClassifierParams, PassRecorder, TileFeatures, WgpuRunner, WorkingBuffer,
+    transfer::PendingReadback,
+};
 use crate::error::{Error, Result};
 use ndarray::Array3;
 use wgpu::util::DeviceExt;
@@ -21,20 +24,14 @@ impl WgpuRunner {
             return Err(Error::InvalidDimensions);
         }
         validate_adaptive_inputs(None, coc, max_radius_px)?;
-        let input_color = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Adaptive classifier color"),
-                contents: bytemuck::cast_slice(rgba.as_slice().ok_or(Error::NonContiguousArray)?),
-                usage: wgpu::BufferUsages::STORAGE,
-            });
-        let input_coc = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Adaptive classifier CoC"),
-                contents: bytemuck::cast_slice(coc.as_slice().ok_or(Error::NonContiguousArray)?),
-                usage: wgpu::BufferUsages::STORAGE,
-            });
+        let input_color = self.uploaded_buffer(
+            "Adaptive classifier color",
+            bytemuck::cast_slice(rgba.as_slice().ok_or(Error::NonContiguousArray)?),
+        );
+        let input_coc = self.uploaded_buffer(
+            "Adaptive classifier CoC",
+            bytemuck::cast_slice(coc.as_slice().ok_or(Error::NonContiguousArray)?),
+        );
         let mut encoder = self.recorder("Adaptive classifier encoder");
         let pending = self.encode_classification(
             &mut encoder,
@@ -57,7 +54,7 @@ impl WgpuRunner {
     pub(crate) fn encode_classification(
         &self,
         encoder: &mut PassRecorder<'_>,
-        [input_color, input_coc]: [&wgpu::Buffer; 2],
+        [input_color, input_coc]: [&WorkingBuffer; 2],
         (width, height): (usize, usize),
         origin: [i32; 2],
         max_radius_px: f32,
@@ -118,11 +115,11 @@ impl WgpuRunner {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: input_color.as_entire_binding(),
+                    resource: input_color.binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: input_coc.as_entire_binding(),
+                    resource: input_coc.binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
