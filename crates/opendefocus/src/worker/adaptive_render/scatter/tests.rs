@@ -4,6 +4,8 @@ use crate::worker::adaptive_render::half::FRONT_TRANSMITTANCE;
 
 /// Scale of square pixels: the disc stays round.
 const ROUND: [f32; 2] = [1.0, 1.0];
+/// Side of the test frames.
+const SIZE: usize = 40;
 
 /// A canvas over the whole of `coc` in gather pixels.
 fn canvas(coc: &Array2<f32>, eclipsed: bool, scale: [f32; 2]) -> Canvas<'_> {
@@ -345,4 +347,116 @@ fn a_foreground_disc_takes_the_inverse_foreground_shift() {
             "{sign}: ({row}, {column})"
         );
     }
+}
+
+#[test]
+/// The columns that a row of a disc skips or takes as solid have exactly the weights zero and one, for squeezed and
+/// shifted discs too.
+fn spans_agree_with_the_weight_of_every_pixel() {
+    let coc = Array2::zeros((SIZE, SIZE));
+    for scale in [[1.0, 1.0], [0.5, 1.0], [1.0, 0.7]] {
+        for (radius, coc_sign) in [(0.2, 1.0), (2.0, -1.0), (7.3, 1.0), (40.49, 1.0)] {
+            let shifted = Canvas {
+                phase: [0.03, -0.05],
+                ..canvas(&coc, false, scale)
+            };
+            let highlight = Highlight {
+                y: 0,
+                x: 0,
+                radius,
+                coc: coc_sign * radius,
+                rgba: [1.0; 4],
+            };
+            let reach = 90;
+            for dy in -reach..=reach {
+                let span = spans::Span::new(&highlight, &shifted, dy, reach);
+                for dx in -reach..=reach {
+                    let weight = weights(&highlight, &shifted, (dy, dx))[0];
+                    assert!(weight <= 0.0 || span.touched.contains(&dx), "{dy} {dx}");
+                    assert!(weight >= 1.0 || !span.solid.contains(&dx), "{dy} {dx}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+/// Where the shortcut says that no surface hides a background disc, testing the pixel finds the same.
+fn open_pixels_hide_no_background_disc() {
+    // Sharp, far, near and barely blurred surfaces side by side.
+    let coc = Array2::from_shape_fn((SIZE, SIZE), |(y, x)| {
+        [0.0, -3.0, -9.0, -30.0, 6.0, 2.5, -1.5, -20.0][(x / 8 + y / 24) % 8]
+    });
+    let canvas = canvas(&coc, false, [1.0; 2]);
+    let open = spans::open_up_to(&coc, canvas.unit);
+    let mut found = 0;
+    for ((y, x), &limit) in open.indexed_iter() {
+        for radius in [4.0, 10.0, 25.0, 60.0] {
+            let highlight = Highlight {
+                y: SIZE / 2,
+                x: SIZE / 2,
+                radius,
+                coc: -radius,
+                rgba: [1.0; 4],
+            };
+            if radius <= limit {
+                found += 1;
+                assert_eq!(visibility(&canvas, (y, x), &highlight, 1.0), 1.0, "{y} {x}");
+            }
+        }
+    }
+    assert!(found > SIZE * SIZE, "{found}");
+}
+
+#[test]
+/// A few highlights stay as they are, a crowd fades out, and the light taken from the gather is the light of the discs.
+fn only_crowded_highlights_go_to_the_gather() {
+    let kept = |spacing: usize| {
+        let (mut rgba, coc) = frame(-16.0, 0.0);
+        for y in (2..SIZE - 2).step_by(spacing) {
+            for x in (2..SIZE - 2).step_by(spacing) {
+                rgba[[y, x, 0]] = 30.0;
+            }
+        }
+        let before = total(&rgba);
+        let highlights = extract(&mut rgba, &coc, 16.0);
+        let light: f32 = highlights.iter().map(|highlight| highlight.rgba[0]).sum();
+        assert!((before - total(&rgba) - light).abs() < 1e-3 * before);
+        let central = |highlight: &&Highlight| {
+            highlight.y.abs_diff(SIZE / 2) < 4 && highlight.x.abs_diff(SIZE / 2) < 4
+        };
+        let centre = highlights
+            .iter()
+            .filter(central)
+            .map(|highlight| highlight.rgba[0]);
+        centre.fold(0.0, f32::max) / 30.0
+    };
+    // About 53, 95 and 214 highlights lie within a disc at the centre.
+    assert_eq!(kept(4), 1.0);
+    let middle = kept(3);
+    assert!(middle > 0.1 && middle < 0.9, "{middle}");
+    assert_eq!(kept(2), 0.0);
+}
+
+#[test]
+/// The light the gather takes over is spread over the same surface only, and none is lost.
+fn crowded_light_stays_on_its_surface() {
+    let split = SIZE / 2;
+    let (mut rgba, _) = frame(-16.0, 0.0);
+    let coc = Array2::from_shape_fn((SIZE, SIZE), |(_, x)| if x < split { -16.0 } else { -3.0 });
+    for y in (2..SIZE - 2).step_by(2) {
+        for x in (3..split).step_by(2) {
+            rgba[[y, x, 0]] = 30.0;
+        }
+    }
+    let before = total(&rgba);
+    let highlights = extract(&mut rgba, &coc, 16.0);
+    let discs: f32 = highlights.iter().map(|highlight| highlight.rgba[0]).sum();
+    assert!((before - total(&rgba) - discs).abs() < 1e-3 * before);
+    assert!(
+        rgba[[split, split - 2, 0]] > 1.0,
+        "spread to a dark neighbour"
+    );
+    let beyond = rgba.slice(s![.., split.., ..ALPHA]);
+    assert!(beyond.iter().all(|&value| value == 0.0));
 }
