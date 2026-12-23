@@ -184,12 +184,13 @@ pub(super) unsafe fn read_param(param: OfxParamHandle, out: *mut c_void) -> OfxS
 #[cfg(not(all(target_vendor = "apple", target_arch = "aarch64")))]
 pub(super) unsafe extern "C" fn get_value_at_time(
     param: OfxParamHandle,
-    _time: OfxTime,
+    time: OfxTime,
     out: *mut c_void,
 ) -> OfxStatus {
     if let Some(status) = injected_fault() {
         return status;
     }
+    with(|s| s.param_times.push(time));
     // SAFETY: forwarded from the host contract.
     unsafe { read_param(param, out) }
 }
@@ -199,7 +200,7 @@ pub(super) unsafe extern "C" fn get_value_at_time(
 #[cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
 pub(super) unsafe extern "C" fn get_value_at_time(
     param: OfxParamHandle,
-    _time: OfxTime,
+    time: OfxTime,
     _x1: usize,
     _x2: usize,
     _x3: usize,
@@ -212,6 +213,7 @@ pub(super) unsafe extern "C" fn get_value_at_time(
     if let Some(status) = injected_fault() {
         return status;
     }
+    with(|s| s.param_times.push(time));
     // SAFETY: forwarded from the host contract.
     unsafe { read_param(param, out) }
 }
