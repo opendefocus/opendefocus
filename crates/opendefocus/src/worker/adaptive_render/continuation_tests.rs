@@ -1,4 +1,5 @@
-//! Hardware test that Accurate's background continuation behind a defocused near layer ends without a step.
+//! Hardware tests of the background continued behind a defocused near layer: it ends without a step, and it continues
+//! surfaces on both sides of the focus alike.
 use ndarray::{Array2, Array3, s};
 
 use crate::{
@@ -55,6 +56,69 @@ async fn hardware_continuation_fades_out_behind_a_thin_near_layer() {
         for x in 1..FAR_FROM {
             let step = (image[[y, x, 3]] - image[[y, x - 1, 3]]).abs();
             assert!(step < MAX_STEP, "alpha step {step} at ({x},{y})");
+        }
+    }
+}
+
+/// Column of the silhouette between the blurred surface on the left and the one behind it.
+const SILHOUETTE: usize = 96;
+/// Value of the blurred surface.
+const FRONT_VALUE: f32 = 0.02;
+/// Value of the surface behind it.
+const BEHIND_VALUE: f32 = 0.5;
+/// Largest difference that the side of the focus may make beside the silhouette, where the continuation of a surface
+/// on the near side was once missing, which made a step of 0.24.
+const SIDE_TOLERANCE: f32 = 0.005;
+
+/// Renders a surface with a CoC of [`NEAR_COC`] in front of one with a CoC of `behind` at `quality`, and returns the
+/// middle row.
+async fn render_behind(quality: Quality, behind: f32) -> Vec<f32> {
+    let mut settings = Settings::default();
+    settings.render.resolution = UVector2 {
+        x: WIDTH as u32,
+        y: HEIGHT as u32,
+    };
+    settings.render.gui = false;
+    settings.render.set_quality(quality);
+    settings.render.set_farm_quality(quality);
+    settings.defocus.set_defocus_mode(DefocusMode::Depth);
+    settings.defocus.use_direct_math = true;
+    settings.defocus.circle_of_confusion.max_size = NEAR_COC;
+    let renderer = OpenDefocusRenderer::new(&mut settings).await.unwrap();
+    let in_front = |x: usize| x < SILHOUETTE;
+    let mut image = Array3::from_shape_fn((HEIGHT, WIDTH, 4), |(_, x, channel)| match channel {
+        3 => 1.0,
+        _ if in_front(x) => FRONT_VALUE,
+        _ => BEHIND_VALUE,
+    });
+    let coc = Array2::from_shape_fn(
+        (HEIGHT, WIDTH),
+        |(_, x)| {
+            if in_front(x) { NEAR_COC } else { behind }
+        },
+    );
+    renderer
+        .render(settings, image.view_mut(), Some(coc), None)
+        .await
+        .unwrap();
+    image.slice(s![HEIGHT / 2, .., 0]).to_vec()
+}
+
+#[tokio::test]
+#[ignore = "requires a hardware GPU"]
+/// A surface that a focus pull brings from just behind the focus to just in front of it continues behind a blurred
+/// silhouette all the same.
+async fn hardware_continuation_does_not_depend_on_the_side_of_the_focus() {
+    for quality in [Quality::Accurate, Quality::Unified] {
+        let expected = render_behind(quality, -0.3).await;
+        for behind in [0.0, 0.1, 0.3, 0.6, 1.0] {
+            let row = render_behind(quality, behind).await;
+            for (x, (value, expected)) in row.iter().zip(&expected).enumerate() {
+                assert!(
+                    (value - expected).abs() < SIDE_TOLERANCE,
+                    "{quality:?} CoC {behind}: {value} at column {x}, {expected} behind the focus"
+                );
+            }
         }
     }
 }
