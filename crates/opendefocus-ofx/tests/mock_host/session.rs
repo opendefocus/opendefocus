@@ -518,9 +518,9 @@ impl Session {
         with(|s| s.calls)
     }
 
-    /// Makes the host ask the effect to abort from now on.
-    pub fn request_abort(&self) {
-        with(|s| s.abort_requested = true);
+    /// Makes the host ask the effect to abort once it has said `questions` times to go on. `None` never aborts.
+    pub fn abort_after(&self, questions: Option<usize>) {
+        with(|s| s.abort_after = questions);
     }
 
     /// Makes every clip image report `OfxBitDepthByte` from now on.

@@ -13,8 +13,8 @@ const FIRST_BAND_WORK: f32 = 2.0e7;
 /// Work of one source pixel under an image aperture, relative to one pixel of the radius of a disc.
 const APERTURE_PIXEL_WORK: f32 = 8.0;
 /// Time a band of an exact gather should take. Each band is its own submission: macOS aborts submissions that run for
-/// longer than about 0.6 s, while every band costs about a millisecond.
-const BAND_TIME: Duration = Duration::from_millis(400);
+/// longer than about 0.6 s, and a cancelled render stops after the band that runs. Every band costs about a millisecond.
+const BAND_TIME: Duration = Duration::from_millis(100);
 /// Largest growth from one band to the next, since the rows seen so far may be cheaper than those that follow.
 const BAND_GROWTH: f32 = 8.0;
 
