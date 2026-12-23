@@ -334,6 +334,8 @@ fn read_settings_maps_each_group_from_the_param_set() {
     session.set_param_value("bokehNoiseIntensity", Value::Double(0.6));
     session.set_param_value("bokehNoiseOctaves", Value::Int(3));
     session.set_param_value("bokehNoiseSeed", Value::Int(42));
+    session.set_param_value("bokehRingsCount", Value::Int(12));
+    session.set_param_value("bokehRingsIntensity", Value::Double(0.35));
 
     // SAFETY: the handle is the parameter set the mock returns from getParamSet for this effect.
     let settings = unsafe { read_settings(session.param_set(), 0.0) }.expect("settings are read");
@@ -403,6 +405,8 @@ fn read_settings_maps_each_group_from_the_param_set() {
     bokeh.noise.intensity = 0.6;
     bokeh.noise.octaves = 3;
     bokeh.noise.seed = 42;
+    bokeh.rings.count = 12;
+    bokeh.rings.intensity = 0.35;
 
     assert_eq!(
         settings.defocus.circle_of_confusion.camera_data,

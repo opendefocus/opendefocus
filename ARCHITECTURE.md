@@ -52,10 +52,15 @@ The size is a share of `settings.render.resolution.x`, so proxies and ROIs match
 - Generated filter preview requires both `filter.preview` and `BokehCreator`
   mode. A stale flag in Image mode still requires the custom aperture. Generated
   bokeh aspect zero is valid; Image mode ignores that aspect setting. Preview
-  uniforms are 80 bytes; row chunks retain global coordinates and cap each
+  uniforms are 96 bytes; row chunks retain global coordinates and cap each
   output buffer at 64 MiB. Bokeh preview does not upload unused source/depth.
   Skip `atan2` at the exact lens center: Metal can return NaN for `(0, 0)`;
   the center angle is the configured angle, matching the aperture generator.
+- Onion rings live in the generated aperture. The generator fades them between four
+  and two texels per ring, and the aperture mips average them in small discs. 2D
+  mode reads a single level otherwise; with rings it builds the mips too, because
+  a disc of a few pixels turned the rings into moire. They cost Accurate up to a
+  third of a frame, as fewer nodes are flat enough to weigh whole.
 - A non-square image aperture (generated bokeh with an aspect ratio, or a
   custom image) of width over height `a` spans the ellipse with semi-axes
   `min(a, 1) r` and `min(1 / a, 1) r` inside the disc of the CoC `r`

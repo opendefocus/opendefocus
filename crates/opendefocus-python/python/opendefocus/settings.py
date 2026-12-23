@@ -151,6 +151,21 @@ class Noise:
 
 
 @dataclass
+class Rings:
+    """Onion rings in the generated bokeh shape.
+
+    Moulded lens elements leave these fine rings in a disc.
+
+    Attributes:
+        count: Number of rings from the centre to the rim, 1 to 50.
+        intensity: Strength of the rings, 0 (off) to 1.
+    """
+
+    count: int = 10
+    intensity: float = 0.0
+
+
+@dataclass
 class Bokeh:
     """Generated bokeh shape, used when `Filter.mode` is `FilterMode.BOKEH_CREATOR`.
 
@@ -168,6 +183,7 @@ class Bokeh:
         angle: Rotation of the bokeh shape in degrees, -360 to 360.
         curvature: How round the blade edges are, 0 to 1.
         noise: Noise in the bokeh shape.
+        rings: Onion rings in the interior of the bokeh shape.
         aspect_ratio: Squeeze of the bokeh shape, 0 to 10; 1 is round.
     """
 
@@ -182,6 +198,7 @@ class Bokeh:
     angle: float = 0.0
     curvature: float = 0.5
     noise: Noise = field(default_factory=Noise)
+    rings: Rings = field(default_factory=Rings)
     aspect_ratio: float = 1.0
 
 
