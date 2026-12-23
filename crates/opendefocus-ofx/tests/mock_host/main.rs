@@ -94,6 +94,7 @@ mod lifecycle;
 mod memory_thread_message;
 mod parameter_pages;
 mod parameter_suite;
+mod partial_source;
 mod property_suite;
 mod reduced_scale;
 mod regions_checks;
