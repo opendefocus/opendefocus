@@ -445,13 +445,23 @@ Uploads and readbacks go through `runners/wgpu/transfer.rs`, which keeps their
 host-visible buffers of 1 MiB and more for the next frame, at most 256 MiB per
 direction. Creating such a buffer took longer than the copy: 40 MB took 7.6 ms
 to upload and 4.9 ms to read back through new buffers, and 3.5 ms and 1.8 ms
-through kept ones. The buffers that only the GPU uses are created for each block
-and not kept.
+through kept ones.
+
+The large buffers that only the GPU uses (sources, seeds, prepared layers, trees,
+gather output) come from `runners/wgpu/working.rs` and return to it when dropped,
+at most 512 MiB together: a 1080p frame needs about 400 MB, larger frames reuse a
+part. That took 12 ms off a 1080p Accurate frame and 4 ms off a Unified one. Three
+rules keep an earlier render out of the next. A reused buffer is cleared on the
+GPU, because skipped quadrants, padding and one-pixel trees rely on zeros; that
+costs nothing measurable. It is bound to the size that was asked for, never whole:
+shaders use `arrayLength`. And the recorder holds it until its work is submitted,
+because another render could take a buffer dropped before that and have it
+overwritten.
 
 All plugin instances in a process use one renderer
 (`opendefocus-ofx/src/render/instance.rs`), so the device, the pipelines and the
 kept buffers exist once, and limits on kept memory hold for the whole comp: four
-1080p Accurate nodes peak at 1.1 GB instead of 1.5 GB. `OpenDefocusRenderer::share`
+1080p Accurate nodes peak at 1.1 GB instead of 2.7 GB. `OpenDefocusRenderer::share`
 gives each instance its own pass checks and its own cached aperture, shimmer
 pattern and topology, because nodes with other settings would replace each
 other's on every frame. The instances take turns, one render each: four 1080p

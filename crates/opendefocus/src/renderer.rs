@@ -563,7 +563,8 @@ mod tests {
 
     #[test]
     #[ignore = "requires a hardware GPU with FLOAT32_FILTERABLE"]
-    /// Nodes that render at the same time on one device give the pixels that each gives alone.
+    /// Nodes that render at the same time on one device, in buffers that held each other's frames, give the pixels
+    /// that each gives alone on a new device.
     fn hardware_shared_renderers_at_the_same_time_match_each_alone() {
         const FRAMES: usize = 4;
         let render = |renderer: &OpenDefocusRenderer,
@@ -583,12 +584,16 @@ mod tests {
             image
         };
         let nodes = settings_of_different_nodes();
-        let first = tokio_test::block_on(OpenDefocusRenderer::new(&mut nodes[0].clone())).unwrap();
+        let new = || {
+            tokio_test::block_on(OpenDefocusRenderer::new(&mut datamodel::Settings::default()))
+                .unwrap()
+        };
         let alone: Vec<_> = nodes
             .iter()
             .enumerate()
-            .map(|(node, settings)| render(&first.share(), node, settings))
+            .map(|(node, settings)| render(&new(), node, settings))
             .collect();
+        let first = new();
         std::thread::scope(|scope| {
             for (node, settings) in nodes.iter().enumerate() {
                 let (renderer, alone) = (first.share(), &alone[node]);

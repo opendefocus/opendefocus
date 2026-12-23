@@ -37,6 +37,8 @@ mod summary;
 mod transfer;
 /// Order of two renders that share the GPU.
 mod turn;
+/// Buffers that only the GPU uses, kept between renders.
+mod working;
 
 pub(crate) use adaptive_streaming::{StreamGather, StreamSource};
 use aperture_cache::CachedAperture;
@@ -48,6 +50,7 @@ use pipelines::{
 use recorder::{PassRecorder, UncheckedPasses};
 pub(crate) use summary::GatherLayers;
 pub(crate) use turn::Turn;
+use working::{Bindable, WorkingBuffer};
 #[cfg(test)]
 #[path = "adaptive_streaming_gpu_tests.rs"]
 /// Hardware tests for streamed gathers.
@@ -256,6 +259,8 @@ pub struct WgpuRunner {
     device_state: share::DeviceState,
     /// Host-visible buffers kept for the next upload or readback. Clones of the runner share them.
     transfers: std::sync::Arc<transfer::Transfers>,
+    /// Buffers that only the GPU uses, kept for the next render. Clones of the runner share them.
+    working_buffers: std::sync::Arc<working::KeptWorkingBuffers>,
     /// Sample offset table buffer, created by `new_adaptive`.
     adaptive_sample_offsets: Option<wgpu::Buffer>,
     /// Name of the graphics backend, such as Metal.
@@ -351,11 +356,11 @@ pub(crate) fn disc_shift(lens: Option<&crate::convolve_settings::ConvolveSetting
     })
 }
 
-/// Binds the whole `buffer` at `binding`.
-pub(crate) fn buffer_entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
+/// Binds `buffer` at `binding`.
+pub(crate) fn buffer_entry(binding: u32, buffer: &dyn Bindable) -> wgpu::BindGroupEntry<'_> {
     wgpu::BindGroupEntry {
         binding,
-        resource: buffer.as_entire_binding(),
+        resource: buffer.binding(),
     }
 }
 
@@ -404,16 +409,16 @@ impl WgpuRunner {
             })
     }
 
-    /// Creates a bind group for `pipeline` that binds each of `buffers` whole at its binding index.
+    /// Creates a bind group for `pipeline` that binds each of `buffers` at its binding index.
     pub(crate) fn buffer_bind_group(
         &self,
         label: &'static str,
         pipeline: &wgpu::ComputePipeline,
-        buffers: &[(u32, &wgpu::Buffer)],
+        buffers: &[(u32, &dyn Bindable)],
     ) -> wgpu::BindGroup {
         let entries: Vec<_> = buffers
             .iter()
-            .map(|(binding, buffer)| buffer_entry(*binding, buffer))
+            .map(|(binding, buffer)| buffer_entry(*binding, *buffer))
             .collect();
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some(label),
@@ -526,6 +531,7 @@ impl WgpuRunner {
             unchecked_passes: std::sync::Arc::default(),
             device_state,
             transfers: std::sync::Arc::default(),
+            working_buffers: std::sync::Arc::default(),
             adaptive_sample_offsets: None,
             backend_name,
             adapter_name,

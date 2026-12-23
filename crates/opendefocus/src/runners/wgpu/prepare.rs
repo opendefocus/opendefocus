@@ -1,6 +1,6 @@
 //! Dispatches layer preparation on the WGPU runner: initialization, jump-flood propagation and composition of the near and far layers.
 use super::validate_adaptive_inputs;
-use super::{GatherLayers, PrepareParams, TileFeatures, Turn, WgpuRunner};
+use super::{GatherLayers, PrepareParams, TileFeatures, Turn, WgpuRunner, WorkingBuffer};
 use crate::abort::get_aborted;
 use crate::error::{Error, Result};
 use crate::runners::adaptive::{AdaptiveLayerPixel, CocPolarity, PreparedLayers};
@@ -142,11 +142,11 @@ impl WgpuRunner {
             (polarity == CocPolarity::NegativeForeground).then(|| coc.mapv(|value| -value));
         let canonical_coc = inverted_coc.as_ref().unwrap_or(coc);
         let inputs = [
-            self.storage_buffer(
+            self.uploaded_buffer(
                 "Adaptive layer source color",
                 bytemuck::cast_slice(rgba.as_slice().ok_or(Error::NonContiguousArray)?),
             ),
-            self.storage_buffer(
+            self.uploaded_buffer(
                 "Adaptive layer source CoC",
                 bytemuck::cast_slice(canonical_coc.as_slice().ok_or(Error::NonContiguousArray)?),
             ),
@@ -210,11 +210,11 @@ impl WgpuRunner {
             return Err(Error::AdaptiveCancelled);
         }
         let (sizes, size) = preparation_sizes(self, width, height)?;
-        let color = self.storage_buffer(
+        let color = self.uploaded_buffer(
             "Adaptive source color",
             bytemuck::cast_slice(rgba.as_slice().ok_or(Error::NonContiguousArray)?),
         );
-        let coc = self.storage_buffer(
+        let coc = self.uploaded_buffer(
             "Adaptive source CoC",
             bytemuck::cast_slice(coc.as_slice().ok_or(Error::NonContiguousArray)?),
         );
@@ -298,26 +298,14 @@ impl WgpuRunner {
         &self,
         encoder: &mut PassRecorder<'_>,
         pipelines: &PreparePipelines<'_>,
-        [input_color, input_coc]: [&wgpu::Buffer; 2],
+        [input_color, input_coc]: [&WorkingBuffer; 2],
         size: (u32, u32),
         max_radius_px: f32,
         (output_size, seed_size): (u64, u64),
-    ) -> wgpu::Buffer {
-        let seed = |label| {
-            self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size: seed_size,
-                usage: wgpu::BufferUsages::STORAGE,
-                mapped_at_creation: false,
-            })
-        };
-        let (seed_a, seed_b) = (seed("Adaptive far seed A"), seed("Adaptive far seed B"));
-        let output = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Adaptive prepared near and far layers"),
-            size: output_size,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
+    ) -> WorkingBuffer {
+        let seed_a = encoder.working_buffer("Adaptive far seed A", seed_size);
+        let seed_b = encoder.working_buffer("Adaptive far seed B", seed_size);
+        let output = encoder.working_buffer("Adaptive prepared near and far layers", output_size);
         let steps = jump_steps(max_radius_px);
         let init_params = self.prepare_params(size, 0, max_radius_px);
         let init_group = self.buffer_bind_group(
@@ -397,12 +385,12 @@ impl WgpuRunner {
     fn encode_layer_readback(
         &self,
         encoder: &mut PassRecorder<'_>,
-        layers: &wgpu::Buffer,
+        layers: &WorkingBuffer,
     ) -> PendingLayers {
         PendingLayers(self.encode_readback(
             encoder,
             "Adaptive prepared layer readback",
-            &[(layers, 0, layers.size())],
+            &[(layers.raw(), 0, layers.size())],
         ))
     }
 }

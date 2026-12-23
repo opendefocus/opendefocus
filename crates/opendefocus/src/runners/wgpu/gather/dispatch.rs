@@ -1,7 +1,7 @@
 //! Binds the adaptive gather resources, selects its pipeline and runs the pass with readback.
 use super::super::{
     GatherParams, LensSpecialization, NEAR_MAP_BINDING, SHIMMER_BINDING, SHIMMER_SAMPLER_BINDING,
-    Turn, WgpuRunner, buffer_entry, view_entry,
+    Turn, WgpuRunner, WorkingBuffer, buffer_entry, view_entry,
 };
 use super::completion;
 use crate::error::Result;
@@ -49,8 +49,8 @@ pub(super) struct GatherBindings<'a> {
     pub(super) params: GatherParams,
     /// Clamped linear sampler (binding 1).
     pub(super) sampler: &'a wgpu::Sampler,
-    /// Output storage buffer (binding 2).
-    pub(super) output: &'a wgpu::Buffer,
+    /// Output storage buffer, all zeros (binding 2).
+    pub(super) output: &'a WorkingBuffer,
     /// Source image view (binding 3, and 14 when there is no aperture).
     pub(super) source_view: &'a wgpu::TextureView,
     /// Near layer colour view (binding 4).
@@ -70,7 +70,7 @@ pub(super) struct GatherBindings<'a> {
     /// Lens uniform (binding 11).
     pub(super) lens: &'a wgpu::Buffer,
     /// Near and far integral hierarchies (bindings 12 and 13).
-    pub(super) integral_nodes: [&'a wgpu::Buffer; 2],
+    pub(super) integral_nodes: [&'a WorkingBuffer; 2],
     /// Aperture mip chain view, or the source view when there is no aperture (binding 14).
     pub(super) aperture_view: &'a wgpu::TextureView,
     /// Aperture integral bounds, or the unused circle bounds (binding 15).
@@ -236,9 +236,6 @@ impl WgpuRunner {
     ) -> Result<Array3<f32>> {
         let marks_size = completion::marks_size(width, height);
         let marks_offset = bindings.output.size() - marks_size;
-        let mut encoder = self.recorder("Adaptive gather clear");
-        encoder.clear_buffer(bindings.output, marks_offset, Some(marks_size));
-        encoder.submit();
         let mut rows = first_band_rows(height, work);
         let mut first_row = 0;
         while first_row < height {
@@ -258,8 +255,8 @@ impl WgpuRunner {
         }
         let mut encoder = self.recorder("Adaptive gather readback");
         let parts = [
-            (bindings.output, 0, output_size),
-            (bindings.output, marks_offset, marks_size),
+            (bindings.output.raw(), 0, output_size),
+            (bindings.output.raw(), marks_offset, marks_size),
         ];
         let pending = self.encode_readback(&mut encoder, "Adaptive gather readback", &parts);
         encoder.submit();

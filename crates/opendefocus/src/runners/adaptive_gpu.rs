@@ -1,6 +1,8 @@
 //! Keep the reduced layers on the GPU between pyramid construction and gather.
 use super::{Error, PreparedLayers, PyramidParams, Result, WgpuRunner, get_aborted};
-use crate::runners::wgpu::{buffer_entry, recorder::PassRecorder, view_entry};
+use crate::runners::wgpu::{
+    Bindable, WorkingBuffer, buffer_entry, recorder::PassRecorder, view_entry,
+};
 
 /// Bytes of one prepared layer pixel in the reduction buffers: twelve floats.
 const LAYER_PIXEL_BYTES: u64 = 48;
@@ -46,7 +48,7 @@ impl WgpuRunner {
         base_only: bool,
     ) -> Result<GatherTextures> {
         let layers = self.upload_prepared_layers(prepared)?;
-        let edge_distances = self.storage_buffer(
+        let edge_distances = self.uploaded_buffer(
             "Adaptive resident edge distances",
             bytemuck::cast_slice(&prepared.near_edge_distance),
         );
@@ -60,7 +62,10 @@ impl WgpuRunner {
     /// # Errors
     /// Returns `InvalidDimensions` when the layers do not match their size, and `SizeLimitExceeded` when they do not
     /// fit a texture or one storage binding.
-    pub(super) fn upload_prepared_layers(&self, prepared: &PreparedLayers) -> Result<wgpu::Buffer> {
+    pub(super) fn upload_prepared_layers(
+        &self,
+        prepared: &PreparedLayers,
+    ) -> Result<WorkingBuffer> {
         let width = u32::try_from(prepared.width).map_err(|_| Error::SizeLimitExceeded)?;
         let height = u32::try_from(prepared.height).map_err(|_| Error::SizeLimitExceeded)?;
         if width == 0
@@ -78,7 +83,7 @@ impl WgpuRunner {
         {
             return Err(Error::SizeLimitExceeded);
         }
-        Ok(self.storage_buffer(
+        Ok(self.uploaded_buffer(
             "Adaptive resident layer input",
             bytemuck::cast_slice(&prepared.pixels),
         ))
@@ -93,8 +98,8 @@ impl WgpuRunner {
     pub(super) fn resident_layer_textures(
         &self,
         (width, height): (u32, u32),
-        layers: &wgpu::Buffer,
-        edge_distances: &wgpu::Buffer,
+        layers: &WorkingBuffer,
+        edge_distances: &WorkingBuffer,
         base_only: bool,
     ) -> Result<GatherTextures> {
         let reduce = self
@@ -123,18 +128,20 @@ impl WgpuRunner {
                 source = target;
                 level = reduced;
             }
-            let edge_distances = if mip == 0 {
-                edge_distances.clone()
+            let reduced_distances;
+            let edge_distances: &dyn Bindable = if mip == 0 {
+                edge_distances
             } else {
-                self.storage_buffer(
+                reduced_distances = self.storage_buffer(
                     "Adaptive reduced edge distances",
                     bytemuck::cast_slice(&vec![-1.0_f32; (level.0 * level.1) as usize]),
-                )
+                );
+                &reduced_distances
             };
             self.encode_packing(
                 &mut encoder,
                 pack,
-                &[(1, &source), (6, &edge_distances)],
+                &[(1, &source), (6, edge_distances)],
                 &textures.each_ref().map(|texture| mip_view(texture, mip)),
                 level,
             );
@@ -190,17 +197,15 @@ impl WgpuRunner {
         &self,
         encoder: &mut PassRecorder<'_>,
         reduce: &wgpu::ComputePipeline,
-        source: &wgpu::Buffer,
+        source: &WorkingBuffer,
         (level_width, level_height): (u32, u32),
-    ) -> (wgpu::Buffer, (u32, u32)) {
+    ) -> (WorkingBuffer, (u32, u32)) {
         let target_width = (level_width / 2).max(1);
         let target_height = (level_height / 2).max(1);
-        let target = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Adaptive resident reduced layers"),
-            size: u64::from(target_width) * u64::from(target_height) * LAYER_PIXEL_BYTES,
-            usage: wgpu::BufferUsages::STORAGE,
-            mapped_at_creation: false,
-        });
+        let target = encoder.working_buffer(
+            "Adaptive resident reduced layers",
+            u64::from(target_width) * u64::from(target_height) * LAYER_PIXEL_BYTES,
+        );
         let params = self.uniform_buffer(
             "Adaptive resident reduction dimensions",
             bytemuck::bytes_of(&PyramidParams {
@@ -227,7 +232,7 @@ impl WgpuRunner {
         &self,
         encoder: &mut PassRecorder<'_>,
         pipeline: &wgpu::ComputePipeline,
-        buffers: &[(u32, &wgpu::Buffer)],
+        buffers: &[(u32, &dyn Bindable)],
         targets: &[wgpu::TextureView],
         (width, height): (u32, u32),
     ) {
@@ -237,10 +242,10 @@ impl WgpuRunner {
                 frame: [width, height, 0, 0],
             }),
         );
-        let entries: Vec<_> = [(0, &params)]
+        let entries: Vec<_> = buffers
             .iter()
-            .chain(buffers)
-            .map(|(binding, buffer)| buffer_entry(*binding, buffer))
+            .map(|(binding, buffer)| buffer_entry(*binding, *buffer))
+            .chain([buffer_entry(0, &params)])
             .chain(
                 (2..)
                     .zip(targets)
@@ -267,8 +272,8 @@ impl WgpuRunner {
     /// Returns `AdaptiveClassifierUnavailable` without the pipeline.
     pub(super) fn resident_source_texture(
         &self,
-        color: &wgpu::Buffer,
-        layers: &wgpu::Buffer,
+        color: &WorkingBuffer,
+        layers: &WorkingBuffer,
         size: (u32, u32),
     ) -> Result<wgpu::Texture> {
         let pipeline = self
@@ -470,7 +475,7 @@ mod tests {
                 })
                 .collect(),
         };
-        let color = runner.storage_buffer(
+        let color = runner.uploaded_buffer(
             "Test source",
             bytemuck::cast_slice(source.as_slice().unwrap()),
         );

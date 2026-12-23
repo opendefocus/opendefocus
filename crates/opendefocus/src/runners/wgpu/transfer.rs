@@ -6,18 +6,18 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 /// Smallest buffer in bytes worth keeping. Creating a smaller one costs next to nothing.
 const MIN_KEPT_BYTES: u64 = 1 << 20;
-/// Most bytes kept in each direction, enough for a UHD frame; the oldest buffers go first.
+/// Most bytes kept in each direction, enough for a UHD frame.
 const MAX_KEPT_BYTES: u64 = 256 << 20;
 /// Step in bytes that sizes are rounded up to, so that a region that changes a little per frame reuses its buffer.
 const SIZE_STEP: u64 = 1 << 20;
 
-/// Buffers of one direction that no transfer uses, oldest first.
+/// Buffers with the same usage that nothing uses now, oldest first and at most `LIMIT` bytes.
 #[derive(Debug, Default)]
-struct KeptBuffers(Mutex<Vec<wgpu::Buffer>>);
+pub(super) struct KeptBuffers<const LIMIT: u64>(Mutex<Vec<wgpu::Buffer>>);
 
-impl KeptBuffers {
+impl<const LIMIT: u64> KeptBuffers<LIMIT> {
     /// Takes out the smallest buffer of at least `size` bytes that is not more than twice as large as needed.
-    fn take(&self, size: u64) -> Option<wgpu::Buffer> {
+    pub(super) fn take(&self, size: u64) -> Option<wgpu::Buffer> {
         // A poisoned lock still holds a valid list: every change to it is complete.
         let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let (index, _) = kept
@@ -28,14 +28,14 @@ impl KeptBuffers {
         Some(kept.remove(index))
     }
 
-    /// Keeps `buffer` for a later transfer and drops the oldest ones over [`MAX_KEPT_BYTES`].
-    fn keep(&self, buffer: wgpu::Buffer) {
+    /// Keeps `buffer` for later and drops the oldest ones over the limit.
+    pub(super) fn keep(&self, buffer: wgpu::Buffer) {
         if buffer.size() < MIN_KEPT_BYTES {
             return;
         }
         let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         kept.push(buffer);
-        while kept.iter().map(wgpu::Buffer::size).sum::<u64>() > MAX_KEPT_BYTES {
+        while kept.iter().map(wgpu::Buffer::size).sum::<u64>() > LIMIT {
             kept.remove(0);
         }
     }
@@ -47,7 +47,7 @@ fn fits(kept: u64, size: u64) -> bool {
 }
 
 /// Returns the size in bytes of the buffer created for a transfer of `size` bytes.
-fn buffer_size(size: u64) -> u64 {
+pub(super) fn buffer_size(size: u64) -> u64 {
     if size < MIN_KEPT_BYTES {
         size
     } else {
@@ -59,9 +59,9 @@ fn buffer_size(size: u64) -> u64 {
 #[derive(Debug, Default)]
 pub(super) struct Transfers {
     /// Upload buffers, mapped for writing.
-    uploads: Arc<KeptBuffers>,
+    uploads: Arc<KeptBuffers<MAX_KEPT_BYTES>>,
     /// Readback buffers, unmapped.
-    readbacks: KeptBuffers,
+    readbacks: KeptBuffers<MAX_KEPT_BYTES>,
 }
 
 /// Bytes that a recorded copy brings back to the host, available once its submission completes.
@@ -217,7 +217,7 @@ mod tests {
             let (first, second) = contents.split_at(words as usize / 2);
             assert!(read == [second, first].concat(), "{words} words");
         }
-        let count = |kept: &KeptBuffers| kept.0.lock().unwrap().len();
+        let count = |kept: &KeptBuffers<MAX_KEPT_BYTES>| kept.0.lock().unwrap().len();
         assert_eq!(count(&runner.transfers.uploads), 1);
         assert_eq!(count(&runner.transfers.readbacks), 1);
         for _ in 0..3 {
