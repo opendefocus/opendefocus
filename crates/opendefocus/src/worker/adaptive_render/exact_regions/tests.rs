@@ -192,7 +192,7 @@ fn blend_interpolates_skipped_pixels() {
     };
     let difference = |y: usize, x: usize| 0.1 * x as f32 - 0.2 * y as f32;
     let half = Array3::from_shape_fn((3, 5, 4), |(y, x, channel)| {
-        0.4 + 0.05 * ((x * 7 + y * 3 + channel) % 5) as f32
+        0.4 + 0.02 * ((x * 7 + y * 3 + channel) % 5) as f32
     });
     let output = Array3::from_shape_fn((3, 5, 5), |(y, x, channel)| {
         let gathered = x % 2 == 0 && y % 2 == 0;
@@ -214,6 +214,40 @@ fn blend_interpolates_skipped_pixels() {
             (value - expected).abs() < 1e-5,
             "({y},{x},{channel}): {value} != {expected}"
         );
+    }
+}
+
+#[test]
+/// Speckles of the half-size render beside a small bright light do not push the dark pixels between them below zero.
+fn blend_keeps_pixels_beside_speckles_in_range() {
+    let full = IVector4 {
+        x: 0,
+        y: 0,
+        z: 5,
+        w: 3,
+    };
+    let frame = FrameGeometry {
+        image: full,
+        width: 5,
+        height: 3,
+        full,
+        requested: full,
+        channels: 4,
+    };
+    let exact = Exact {
+        weights: Array2::from_elem((3, 5), 0.9),
+        parts: vec![(full, full, Array3::from_elem((3, 5, 5), 0.06))],
+    };
+    let mut image = Array3::from_elem((3, 5, 4), 0.05_f32);
+    image.slice_mut(ndarray::s![0, 2, ..]).fill(12.0);
+    blend(&mut image.view_mut(), &frame, &frame.requested, &exact);
+    for ((y, x, channel), &value) in image.indexed_iter() {
+        if (y, x) != (0, 2) {
+            assert!(
+                (0.05..=0.061).contains(&value),
+                "({y},{x},{channel}): {value}"
+            );
+        }
     }
 }
 

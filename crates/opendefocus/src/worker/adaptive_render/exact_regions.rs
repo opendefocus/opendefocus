@@ -15,7 +15,6 @@ use super::{
     inputs::{aperture_resolution, build_aperture, validated_max_radius},
     plan::{DeviceLimits, FrameGeometry, Strategy, plan_render},
     region::{grow_clamped, intersection, origin, window},
-    scatter::ALPHA,
 };
 use crate::datamodel::{IVector4, Settings, render::Quality};
 use crate::{
@@ -475,7 +474,9 @@ fn blend_part(
 
 /// Returns the exact render at pixel `(y, x)`, which the gather of `block` skipped: the pixel's value in `target`,
 /// which covers `readable`, plus the bilinear interpolation of the difference between `output` and `target` at the
-/// gathered pixels two apart around it. Returns `None` when none of those pixels was gathered.
+/// gathered pixels two apart around it, kept between that value and the lowest and highest exact ones around it: where
+/// the half-size render leaves speckles beside a small bright light, their difference would push a dark pixel below
+/// zero. Returns `None` when none of those pixels was gathered.
 fn interpolated_exact(
     target: &ArrayView3<'_, f32>,
     (frame, readable): (&FrameGeometry, &IVector4),
@@ -488,6 +489,10 @@ fn interpolated_exact(
     let at = |(y, x): (i32, i32)| ((y - readable_y) as usize, (x - readable_x) as usize);
     let (low_y, low_x) = (y - y.rem_euclid(2), x - x.rem_euclid(2));
     let (along_y, along_x) = (y.rem_euclid(2) as f32 / 2.0, x.rem_euclid(2) as f32 / 2.0);
+    let (ty, tx) = at((y, x));
+    let here: [f32; 4] =
+        std::array::from_fn(|channel| target.get((ty, tx, channel)).copied().unwrap_or(0.0));
+    let (mut low, mut high) = (here, here);
     let mut sum = [0.0_f32; 4];
     let mut total = 0.0;
     for (sy, share_y) in [(low_y, 1.0 - along_y), (low_y + 2, along_y)] {
@@ -508,19 +513,20 @@ fn interpolated_exact(
                 .enumerate()
                 .take(output.dim().2.min(target.dim().2))
             {
-                *sum += (output[(oy, ox, channel)] - target[(ty, tx, channel)]) * share;
+                let gathered = output[(oy, ox, channel)];
+                low[channel] = low[channel].min(gathered);
+                high[channel] = high[channel].max(gathered);
+                *sum += (gathered - target[(ty, tx, channel)]) * share;
             }
             total += share;
         }
     }
-    let (ty, tx) = at((y, x));
     (total > 0.0).then(|| {
-        let mut value: [f32; 4] = std::array::from_fn(|channel| {
-            target.get((ty, tx, channel)).copied().unwrap_or(0.0) + sum[channel] / total
-        });
-        // The difference beside a transparent edge can be larger than this pixel's alpha.
-        value[ALPHA] = value[ALPHA].clamp(0.0, 1.0);
-        value
+        std::array::from_fn(|channel| {
+            (here[channel] + sum[channel] / total)
+                .max(low[channel])
+                .min(high[channel])
+        })
     })
 }
 
