@@ -37,6 +37,9 @@ pub const ADAPTIVE_INTEGRAL_TREE_WGSL: &str = include_str!("shaders/adaptive_int
 pub const ADAPTIVE_PREVIEW_WGSL: &str = include_str!("shaders/adaptive_preview.wgsl");
 /// WGSL source of the water drops, embedded at compile time.
 pub const ADAPTIVE_WATER_WGSL: &str = include_str!("shaders/adaptive_water.wgsl");
+
+/// WGSL source of the water on the front glass, embedded at compile time.
+pub const ADAPTIVE_WET_LENS_WGSL: &str = include_str!("shaders/adaptive_wet_lens.wgsl");
 /// WGSL source of the diffusion and bloom post pass, embedded at compile time.
 pub const ADAPTIVE_POST_WGSL: &str = include_str!("shaders/adaptive_post.wgsl");
 

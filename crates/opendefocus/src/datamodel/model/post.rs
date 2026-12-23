@@ -163,7 +163,75 @@ impl Default for WaterDrops {
     }
 }
 
-/// All post effects, applied to the defocused image in this order: water drops, lateral chromatic aberration, diffusion,
+/// How many large planes wet glass shows by default.
+const DEFAULT_WET_PLANES: u32 = 4;
+
+/// Water on the front glass of the lens, far too close to be in focus. Lights throw flares through it, large
+/// see-through planes light up when a light comes near, and in daylight it shows as soft drops. Alpha does not change.
+#[derive(Clone, Debug, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
+pub struct WetLens {
+    /// Whether the effect runs.
+    pub enable: bool,
+    /// Luminance above which light makes flares and lights up planes.
+    pub threshold: f32,
+    /// Share of the light that the water bends into flares, from 0 (none) up.
+    pub flares: f32,
+    /// How far the flares reach from their light, as a share of the frame height.
+    pub flare_size: f32,
+    /// How much of the glass comes into view over the frame, from 0 to 4: every light passes another part
+    /// of it, by this many radii of the aperture from the middle to a corner. On a very long lens (0) all lights
+    /// flare alike, on a wide one (2) every flare differs, and changes as its light passes other drops.
+    pub variation: f32,
+    /// How much of the water is fine, from 0 (broad, smooth veils with a crisp edge) to 1 (many folds and rays).
+    pub detail: f32,
+    /// How much water that flares lies on the glass, from 0 to 1 (covered). Clear glass leaves a light clean.
+    pub amount: f32,
+    /// Share of the light that the planes spread, from 0 (none) up.
+    pub planes: f32,
+    /// Number of planes, up to 8.
+    pub plane_count: u32,
+    /// Radius of the planes as a share of the frame height.
+    pub plane_size: f32,
+    /// Contrast of the fine streaks in the planes: 0 is smooth, 0.1 calm and from 0.25 crumpled.
+    pub streaks: f32,
+    /// How many soft drops of daylight there are, from 0 (none) to 1.
+    pub drops: f32,
+    /// Radius of the soft drops as a share of the frame height.
+    pub drop_size: f32,
+    /// How fast the water creeps down the glass and changes the flares. 0 stops it.
+    pub speed: f32,
+    /// Frame number, which with the speed decides where the water is.
+    pub frame: f32,
+    /// Selects the random water.
+    pub seed: u32,
+}
+
+impl Default for WetLens {
+    fn default() -> Self {
+        Self {
+            enable: false,
+            threshold: 1.0,
+            flares: 0.5,
+            flare_size: 0.4,
+            variation: 2.0,
+            detail: 0.3,
+            amount: 0.35,
+            planes: 0.5,
+            plane_count: DEFAULT_WET_PLANES,
+            plane_size: 0.33,
+            streaks: 0.15,
+            drops: 0.0,
+            drop_size: 0.039,
+            speed: 1.0,
+            frame: 0.0,
+            seed: 0,
+        }
+    }
+}
+
+/// All post effects, applied to the defocused image in this order: water drops, wet lens, lateral chromatic aberration, diffusion,
 /// then bloom.
 #[derive(Clone, Debug, Copy, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -171,6 +239,9 @@ pub struct Settings {
     /// Water drop settings
     #[cfg_attr(feature = "serde", serde(default))]
     pub water_drops: WaterDrops,
+    /// Wet lens settings
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub wet_lens: WetLens,
     /// Lateral chromatic aberration settings
     pub lateral_chromatic_aberration: LateralChromaticAberration,
     /// Diffusion filter settings

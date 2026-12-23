@@ -244,6 +244,10 @@ impl OpenDefocusRenderer {
         if settings.render.result_mode() == datamodel::render::ResultMode::FocalPlaneSetup {
             return 32;
         }
+        if crate::post::wet_lens::WetLens::new(settings).is_some() {
+            // Every stripe would gather the lights of the whole frame again.
+            return settings.render.resolution.y.max(1);
+        }
         match settings.render.get_quality() {
             datamodel::render::Quality::Unified => 256,
             datamodel::render::Quality::Accurate => 64,

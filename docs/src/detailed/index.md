@@ -15,6 +15,7 @@ Check the sidebar for the topic you want to know more about.
   - [Highlight boost](./highlight_boost.md)
   - [Post effects](./post_effects.md)
   - [Water drops](./water_drops.md)
+  - [Wet lens](./wet_lens.md)
   - [Non uniform](./non_uniform/index.md)
     - [Catseye](./non_uniform/catseye.md)
     - [Barndoors](./non_uniform/barndoors.md)

@@ -78,12 +78,15 @@ mod streamed;
 #[cfg(test)]
 /// Hardware tests of water drops.
 mod water_tests;
+#[cfg(test)]
+/// Hardware tests of the wet lens.
+mod wet_lens_tests;
 
 use crate::datamodel::{Settings, render::RenderSpecs};
 use crate::{
     error::Result,
     is_bokeh_filter_preview,
-    post::water::WaterDrops,
+    post::{water::WaterDrops, wet_lens::WetLens},
     renders::resize::MipmapBuffer,
     runners::{Turn, WgpuRunner},
     validate_adaptive_settings,
@@ -163,7 +166,7 @@ pub(crate) async fn render(
 }
 
 /// Renders with an explicit per-block pixel limit. [`render`] passes the device limit, so smaller limits split the frame into more blocks.
-/// When water drops, lateral chromatic aberration, diffusion or bloom are enabled, they run after the gather; otherwise the render
+/// When water drops, a wet lens, lateral chromatic aberration, diffusion or bloom are enabled, they run after the gather; otherwise the render
 /// is unchanged.
 /// # Errors
 /// Returns an error when the render inputs are invalid or GPU work fails.
@@ -178,7 +181,11 @@ async fn render_with_block_limit(
 ) -> Result<()> {
     let passes = crate::post::scatter_passes(settings);
     let lateral = crate::post::Aberration::new(settings);
-    if passes.is_empty() && lateral.is_none() && WaterDrops::new(settings).is_none() {
+    if passes.is_empty()
+        && lateral.is_none()
+        && WaterDrops::new(settings).is_none()
+        && WetLens::new(settings).is_none()
+    {
         return render_region(
             runner,
             render_specs,

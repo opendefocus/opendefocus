@@ -108,7 +108,6 @@ pub(crate) fn copied<T: bytemuck::Pod + Send + Sync>(values: &[T]) -> Vec<T> {
     copy
 }
 
-#[cfg(feature = "wgpu")]
 /// Rows per thread of an array of `dim`, which has at least one.
 pub(crate) fn band_rows((rows, columns, channels): (usize, usize, usize)) -> usize {
     let row = (columns * channels).max(1);

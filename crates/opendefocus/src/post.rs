@@ -1,5 +1,6 @@
-//! Host-side planning of the post effects: the water drops, the lateral chromatic aberration, which scatter passes run, how many pyramid levels the halo needs, how far the
-//! halo reaches, and the soft threshold that bloom applies. The convolution itself runs on the GPU.
+//! Host-side planning of the post effects: the water drops, the wet lens, the lateral chromatic aberration, which
+//! scatter passes run, how many pyramid levels the halo needs, how far the halo reaches, and the soft threshold that
+//! bloom applies. The convolution itself runs on the GPU.
 use crate::{
     datamodel::{Settings, render::ResultMode},
     lens_field::LensField,
@@ -7,6 +8,15 @@ use crate::{
 
 /// Water drops on glass in front of the lens.
 pub(crate) mod water;
+#[cfg_attr(
+    not(feature = "wgpu"),
+    allow(
+        dead_code,
+        reason = "without the renderer only the reach of the water is needed"
+    )
+)]
+/// Water on the front glass of the lens.
+pub(crate) mod wet_lens;
 
 /// Most pyramid levels a halo uses; the coarsest texel is then 1024 pixels wide.
 pub(crate) const MAX_LEVELS: u32 = 10;
@@ -175,7 +185,7 @@ pub(crate) fn halo_margin(passes: &[ScatterPass]) -> u32 {
 }
 
 /// Extra source context in pixels that a caller must supply around a region for these settings: the reach of the water
-/// drops and of the resample, and the halo margin.
+/// drops and of the resample, the halo margin, and the whole frame for a wet lens, which any light of it can reach.
 pub(crate) fn extra_padding(settings: &Settings) -> u32 {
     let passes = scatter_passes(settings);
     let halo = if passes.is_empty() {
@@ -184,7 +194,8 @@ pub(crate) fn extra_padding(settings: &Settings) -> u32 {
         halo_margin(&passes)
     };
     let shift = Aberration::new(settings).map_or(0, |aberration| aberration.reach());
-    halo + shift + water::reach(settings) + water::alignment(settings) - 1
+    let drops = water::reach(settings) + water::alignment(settings) - 1;
+    halo + shift + drops + wet_lens::context(settings)
 }
 
 #[cfg(test)]

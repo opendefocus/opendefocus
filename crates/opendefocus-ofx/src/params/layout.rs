@@ -133,6 +133,12 @@ pub const GROUPS: &[GroupDef] = &[
         parent: None,
     },
     GroupDef {
+        name: "wetLens",
+        label: "Wet lens",
+        page: "pagePost",
+        parent: None,
+    },
+    GroupDef {
         name: "lateralChromaticAberration",
         label: "Lateral chromatic aberration",
         page: "pagePost",

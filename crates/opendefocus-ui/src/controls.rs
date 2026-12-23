@@ -459,7 +459,7 @@ impl Viewer {
         changed
     }
 
-    /// Draws the post tab: water drops, lateral chromatic aberration, diffusion and bloom.
+    /// Draws the post tab: water drops, wet lens, lateral chromatic aberration, diffusion and bloom.
     ///
     /// Returns true if any setting changed.
     fn post_controls(&mut self, ui: &mut egui::Ui) -> bool {
@@ -488,6 +488,32 @@ impl Viewer {
             changed |= slider(ui, &mut water.brightness, 0.0..=50.0, "drop brightness");
             changed |= ui
                 .add(egui::DragValue::new(&mut water.seed).prefix("drop seed "))
+                .changed();
+        });
+        section(ui, "Wet lens");
+        let wet = &mut post.wet_lens;
+        changed |= ui.checkbox(&mut wet.enable, "Enable wet lens").changed();
+        ui.add_enabled_ui(wet.enable, |ui| {
+            changed |= slider(ui, &mut wet.threshold, 0.0..=50.0, "light threshold");
+            changed |= slider(ui, &mut wet.flares, 0.0..=2.0, "flares");
+            changed |= slider(ui, &mut wet.flare_size, 0.0..=1.0, "flare size");
+            changed |= slider(ui, &mut wet.variation, 0.0..=4.0, "flare variation");
+            changed |= slider(ui, &mut wet.detail, 0.0..=1.0, "flare detail");
+            changed |= slider(ui, &mut wet.amount, 0.0..=1.0, "water amount");
+            changed |= slider(ui, &mut wet.planes, 0.0..=2.0, "planes");
+            changed |= ui
+                .add(egui::Slider::new(&mut wet.plane_count, 0..=8).text("plane count"))
+                .changed();
+            changed |= slider(ui, &mut wet.plane_size, 0.0..=0.6, "plane size");
+            changed |= slider(ui, &mut wet.streaks, 0.0..=1.0, "streaks");
+            changed |= slider(ui, &mut wet.drops, 0.0..=1.0, "soft drops");
+            changed |= slider(ui, &mut wet.drop_size, 0.0..=0.1, "soft drop size");
+            changed |= slider(ui, &mut wet.speed, 0.0..=5.0, "water speed");
+            changed |= ui
+                .add(egui::DragValue::new(&mut wet.frame).prefix("water frame "))
+                .changed();
+            changed |= ui
+                .add(egui::DragValue::new(&mut wet.seed).prefix("water seed "))
                 .changed();
         });
         section(ui, "Lateral chromatic aberration");

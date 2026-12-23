@@ -246,10 +246,10 @@ fn clip_preferences_declare_float_premultiplied_rgba_output() {
     );
 }
 
-/// Checks that the output is declared to change per frame only while water drops move, and that the host asks again when
+/// Checks that the output is declared to change per frame only while water on the lens moves, and that the host asks again when
 /// that may have changed.
 #[test]
-fn clip_preferences_declare_moving_water_drops() {
+fn clip_preferences_declare_moving_water() {
     let session = ready_session();
     let varying = || {
         let (status, out) = session.clip_preferences();
@@ -260,6 +260,10 @@ fn clip_preferences_declare_moving_water_drops() {
     session.set_param_value("waterDropsEnable", Value::Int(1));
     assert_eq!(varying(), Some(1));
     session.set_param_value("waterDropsSpeed", Value::Double(0.0));
+    assert_eq!(varying(), Some(0));
+    session.set_param_value("wetLensEnable", Value::Int(1));
+    assert_eq!(varying(), Some(1));
+    session.set_param_value("wetLensFlares", Value::Double(0.0));
     assert_eq!(varying(), Some(0));
 }
 
