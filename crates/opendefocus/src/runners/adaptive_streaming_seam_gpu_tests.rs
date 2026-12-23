@@ -135,8 +135,7 @@ async fn stream_repaired_roi(
         }
     }
     resolve_subpixel_focus_with(
-        width,
-        height,
+        [width, height],
         repair_origin,
         |x, y| {
             source
@@ -164,7 +163,6 @@ async fn stream_repaired_roi(
                 })
                 .expect("source cores cover all prepared frame pixels")
         },
-        |_, _| true,
         &mut streamed,
     );
     streamed

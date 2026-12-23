@@ -29,6 +29,8 @@ mod pyramid;
 mod recorder;
 /// The shimmer pattern as a texture.
 mod shimmer;
+/// Prepared layers on the GPU and their summary.
+mod summary;
 
 pub(crate) use adaptive_streaming::{StreamGather, StreamSource};
 use aperture_cache::CachedAperture;
@@ -37,8 +39,8 @@ use gather::GatherPipelines;
 use pipelines::{
     LensSpecialization, NEAR_MAP_BINDING, SHIMMER_BINDING, SHIMMER_SAMPLER_BINDING, eclipses_bokeh,
 };
-pub(crate) use prepare::ResidentLayers;
 use recorder::{PassRecorder, UncheckedPasses};
+pub(crate) use summary::GatherLayers;
 #[cfg(test)]
 #[path = "adaptive_streaming_gpu_tests.rs"]
 /// Hardware tests for streamed gathers.
@@ -203,6 +205,8 @@ pub struct WgpuRunner {
     adaptive_pack: Option<wgpu::ComputePipeline>,
     /// Pass that writes the source colour of the gather.
     adaptive_pack_source: Option<wgpu::ComputePipeline>,
+    /// Passes that summarize prepared layers.
+    adaptive_summary: Option<summary::SummaryPipelines>,
     /// Integral tree pipeline that sums one level of the near and far trees.
     adaptive_integral_tree: Option<wgpu::ComputePipeline>,
     /// Sampled gather pipelines for Fast, one per lens flag combination, built on first use. Clones of the runner
@@ -493,6 +497,7 @@ impl WgpuRunner {
             adaptive_pyramid: None,
             adaptive_pack: None,
             adaptive_pack_source: None,
+            adaptive_summary: None,
             adaptive_integral_tree: None,
             adaptive_convolution_sampled: std::sync::Arc::default(),
             adaptive_convolution_high: std::sync::Arc::default(),
@@ -528,6 +533,7 @@ impl WgpuRunner {
         runner.adaptive_pyramid = Some(Self::create_adaptive_pyramid(&runner.device));
         runner.adaptive_pack = Some(Self::create_adaptive_pack(&runner.device));
         runner.adaptive_pack_source = Some(Self::create_adaptive_pack_source(&runner.device));
+        runner.adaptive_summary = Some(Self::create_adaptive_summary(&runner.device));
         runner.adaptive_integral_tree = Some(Self::create_adaptive_integral_tree(&runner.device));
         runner.adaptive_sample_offsets = Some(Self::create_adaptive_sample_offsets(&runner.device));
         Ok(runner)

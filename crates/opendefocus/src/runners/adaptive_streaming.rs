@@ -224,7 +224,7 @@ pub(crate) async fn prepare_source_chunks(
         let x1 = (context.z - full.x) as usize;
         let source_context = rgba.slice(ndarray::s![y0..y1, x0..x1, ..]).to_owned();
         let coc_context = coc.slice(ndarray::s![y0..y1, x0..x1]).to_owned();
-        let (local_features, local_prepared, _) = runner
+        let (local_features, local_prepared) = runner
             .classify_and_prepare(
                 &source_context,
                 &coc_context,

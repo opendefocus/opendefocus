@@ -13,6 +13,8 @@ mod previews;
 mod search_radii;
 /// Subpixel focus resolution.
 mod subpixel;
+/// Summary of prepared layers for the gather.
+mod summary;
 #[cfg(test)]
 /// Tests for the adaptive stage helpers.
 mod tests;
@@ -22,9 +24,10 @@ pub(crate) use integral::build_gather_integral_nodes_with_deviations;
 pub(crate) use integral::{EMPTY_TOPOLOGY, build_gather_integral_nodes, gather_integral_topology};
 pub(crate) use near_map::{NearMap, NearMapPart, to_half};
 pub use previews::classifier_overlay;
+pub(crate) use search_radii::adaptive_near_far_search_radii;
 pub use search_radii::{adaptive_far_search_radii, adaptive_near_search_radii};
-pub(crate) use search_radii::{adaptive_layer_search_radii, adaptive_near_far_search_radii};
 pub(crate) use subpixel::resolve_subpixel_focus_with;
+pub(crate) use summary::{LayerSummary, PIXELS_PER_WORD, TileSummary, tile_grid};
 
 use super::wgpu::TileFeatures;
 

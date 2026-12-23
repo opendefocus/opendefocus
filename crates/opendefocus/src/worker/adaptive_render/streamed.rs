@@ -71,11 +71,9 @@ pub(super) async fn render_streamed(
     let repair = grow_clamped(&requested, FOCUS_REPAIR_HALO, &full);
     let mut streamed = gather_region(context, &stream, &lens, &repair).await?;
     resolve_subpixel_focus_with(
-        frame.width,
-        frame.height,
+        [frame.width, frame.height],
         [(repair.x - full.x) as usize, (repair.y - full.y) as usize],
         |x, y| prepared_pixel_at(&stream.chunks, full.x + x as i32, full.y + y as i32),
-        |_, _| true,
         &mut streamed,
     );
     copy_region(

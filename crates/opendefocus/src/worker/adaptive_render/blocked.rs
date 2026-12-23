@@ -102,9 +102,15 @@ pub(super) async fn render_block(
         source.coc.slice(s![rows, columns]).to_owned(),
         plan.max_radius,
     );
-    let (features, prepared, layers) = context
+    let (features, layers) = context
         .runner
-        .classify_and_prepare(&block_rgba, &block_coc, [block.x, block.y], plan.max_radius)
+        .classify_prepare_and_summarize(
+            &block_rgba,
+            &block_coc,
+            [block.x, block.y],
+            plan.max_radius,
+            context.settings.non_uniform.eclipsed_bokeh,
+        )
         .await?;
     let (block_width, block_height) = region_size(block)?;
     let skipped = context
@@ -127,13 +133,12 @@ pub(super) async fn render_block(
         .runner
         .gather_adaptive_frame_with_transmittance(
             &block_rgba,
-            &prepared,
+            &layers,
             &features,
             plan.max_radius,
             plan.budget,
             &lens,
             context.aperture,
-            Some(&layers),
             skipped.as_deref(),
         )
         .await?;
