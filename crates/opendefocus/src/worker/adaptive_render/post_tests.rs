@@ -20,7 +20,7 @@ const DEFOCUS_SIZE: f32 = 3.0;
 const ENERGY_TOLERANCE: f64 = 1.0e-3;
 /// Largest difference between a ROI render and the same pixels of the full frame, relative to the largest value of
 /// the frame: float error, as the halo is cut beyond its kernel support.
-const PARITY_TOLERANCE: f32 = 1.0e-5;
+pub(super) const PARITY_TOLERANCE: f32 = 1.0e-5;
 /// Bright points of the scene as `(x, y, value)`, far enough from the frame edge that no halo leaves the frame.
 const POINTS: [(usize, usize, f32); 4] = [
     (512, 384, 400.0),
@@ -209,13 +209,14 @@ pub(super) async fn render_roi(
     (image, full)
 }
 
-/// Asserts that `requested` of a ROI render of `source` with `settings` matches the full frame and that nothing
-/// outside it was written.
+/// Asserts that `requested` of a ROI render of `source` with `settings` matches the full frame within `tolerance` of its
+/// largest value and that nothing outside it was written.
 pub(super) async fn check_roi_matches_full_frame(
     settings: &Settings,
     quality: Quality,
     source: &Array3<f32>,
     requested: IVector4,
+    tolerance: f32,
 ) {
     let full_frame = render_full(settings, source).await;
     let peak = full_frame.fold(0.0f32, |peak, value| peak.max(*value));
@@ -241,7 +242,7 @@ pub(super) async fn check_roi_matches_full_frame(
         }
     }
     assert!(
-        worst < PARITY_TOLERANCE,
+        worst < tolerance,
         "{quality:?} {requested:?}: ROI differs from the full frame by {worst} of the peak"
     );
 }
@@ -283,6 +284,7 @@ async fn hardware_scatter_roi_and_stripes_match_full_frame() {
                 quality,
                 &scene(),
                 requested,
+                PARITY_TOLERANCE,
             )
             .await;
         }

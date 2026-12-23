@@ -1,7 +1,7 @@
 //! Hardware tests of lateral chromatic aberration: the radial shift of red and blue against the analytic value, the
 //! untouched green and alpha, the lens centre, HDR highlights, the disabled path, and ROI and stripe parity.
 use super::post_tests::{
-    HEIGHT, WIDTH, check_roi_matches_full_frame, render_full, scene, settings,
+    HEIGHT, PARITY_TOLERANCE, WIDTH, check_roi_matches_full_frame, render_full, scene, settings,
 };
 use crate::datamodel::{IVector4, Settings, Vector2, render::Quality};
 use crate::post::Aberration;
@@ -222,7 +222,14 @@ async fn hardware_lateral_roi_and_stripes_match_full_frame() {
         everything.post.bloom.enable = true;
         for settings in [alone, everything] {
             for requested in regions() {
-                check_roi_matches_full_frame(&settings, quality, &scene(), requested).await;
+                check_roi_matches_full_frame(
+                    &settings,
+                    quality,
+                    &scene(),
+                    requested,
+                    PARITY_TOLERANCE,
+                )
+                .await;
             }
         }
     }

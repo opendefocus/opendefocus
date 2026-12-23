@@ -17,6 +17,7 @@ fn native_adaptive_shaders_validate() {
         ("convolution", crate::kernel::ADAPTIVE_CONVOLUTION_WGSL),
         ("preview", crate::kernel::ADAPTIVE_PREVIEW_WGSL),
         ("post", crate::kernel::ADAPTIVE_POST_WGSL),
+        ("water", crate::kernel::ADAPTIVE_WATER_WGSL),
     ] {
         let module = wgpu::naga::front::wgsl::parse_str(source)
             .unwrap_or_else(|error| panic!("{name}: {}", error.emit_to_string(source)));
@@ -41,6 +42,7 @@ fn native_adaptive_shaders_validate() {
     assert_eq!(std::mem::size_of::<super::GatherParams>(), 64);
     assert_eq!(std::mem::size_of::<super::PreviewParams>(), 96);
     assert_eq!(std::mem::size_of::<super::PostParams>(), 80);
+    assert_eq!(std::mem::size_of::<super::water::WaterParams>(), 96);
     assert_eq!(std::mem::size_of::<super::integral_trees::TreeParams>(), 32);
     assert_eq!(
         std::mem::size_of::<crate::convolve_settings::ConvolveSettings>(),

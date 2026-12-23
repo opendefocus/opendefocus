@@ -1,0 +1,116 @@
+# <i class="fa-solid fa-droplet"></i> Water drops
+Water drops puts rain on the glass in front of the lens. Each drop shows a small, bent view of the picture behind it. When the glass is out of focus, the lights that the drops catch turn into discs in the shape of the bokeh.
+
+---
+
+## Example of effect
+Blurred lights without water drops (first image) and with them (second image).
+
+![Water drops off](../assets/water_drops_off.jpg)
+![Water drops on](../assets/water_drops_on.jpg)
+
+Drops that run down the glass, land and dry up:
+
+<video src="../assets/water_drops.mp4" controls="controls" width="100%" loop muted playsinline></video>
+
+Drops while the focus moves from the lights to the glass. **Size** goes up while **Blur** of the drops goes down to 0:
+
+<video src="../assets/water_drops_focus_pull.mp4" controls="controls" width="100%" loop muted playsinline></video>
+
+A sharp shot against the sun, with drops far out of focus and a bokeh with eight blades:
+
+![Drops out of focus around the sun](../assets/water_drops_out_of_focus.jpg)
+
+---
+
+## Why does it occur?
+A drop of water is a tiny, strong lens. It bends the light that passes through it and shows its own small, upside-down view. The middle of a drop is nearly flat, so there the picture is almost in place. The edge is steep and looks far to the side. It also reflects some light, which gives faint glints on the side away from a lamp. That is why a drop in front of something bright has a dark outline, and a drop in a dark part of the picture sparkles with lights that are somewhere else.
+
+How this looks depends on where the lens focuses:
+
+* **Focus on the glass.** The drops are sharp, and the world behind them is a blur of lights. This is the look of a rainy window at night.
+* **Focus on the scene.** The drops are so close to the lens that they are far out of focus. You no longer see the drops themselves. But the small image of the sun or a lamp in each drop spreads into a full disc, in the shape of the aperture. This is the look of spray on the lens in a shot against the light.
+
+---
+
+## What do the parameters do?
+### Amount
+How many drops lie on the glass. Here 0.1, 0.4 and 1:
+
+![Amount at 0.1, 0.4 and 1](../assets/water_drops_amount.jpg)
+
+### Size
+The radius of the largest drops, as a share of the frame width. Most drops are much smaller. Here 0.006, 0.015 and 0.04:
+
+![Size at 0.006, 0.015 and 0.04](../assets/water_drops_size.jpg)
+
+### Fine drops
+How many small drops there are between the large ones. Here 0, 0.5 and 1:
+
+![Fine drops at 0, 0.5 and 1](../assets/water_drops_fine_drops.jpg)
+
+### Irregularity
+How far the outlines of the drops stray from round. Clean glass gives round beads, and dirty glass gives odd shapes. Here 0, 0.5 and 1:
+
+![Irregularity at 0, 0.5 and 1](../assets/water_drops_irregularity.jpg)
+
+### Running drops
+How many drops run down the glass. They stop and go, wipe the drops in their way and leave a trail of small beads. At 0 no drop runs. Here 0, 0.4 and 1:
+
+![Running drops at 0, 0.4 and 1](../assets/water_drops_running.jpg)
+
+### Speed
+How fast the drops run, land and dry up. 1 looks real at 24 frames per second. At 0 all drops stand still.
+
+### Direction
+The direction in which the drops run, in degrees. 0 is straight down, and positive values are to the left. Use it for a tilted camera, or for wind. The whole glass turns with it.
+
+### Refraction
+How strongly the drops bend the view, as a share of half the frame diagonal. With a low value drops are hard to see and only catch what is near. With a high value they catch lights from far away and have thicker edges. Here 0.08, 0.35 and 1:
+
+![Refraction at 0.08, 0.35 and 1](../assets/water_drops_refraction.jpg)
+
+### Color fringes
+Water bends blue light more than red light, so a drop spreads the colors of a light like a prism. Real water has about 0.02. The default is stronger, because the fringes are thin. Here 0, 0.08 and 0.25:
+
+![Color fringes at 0, 0.08 and 0.25](../assets/water_drops_dispersion.jpg)
+
+### Dark edges
+How dark the edges of the drops are. The edge of a real drop often shows dark surroundings that are outside the picture. Here 0, 0.4 and 1:
+
+![Dark edges at 0, 0.4 and 1](../assets/water_drops_edges.jpg)
+
+### Blur
+How far the drops are out of focus, as a radius in pixels like **Size** on the Defocus tab. The drops take the shape and the lens effects of your bokeh. Here 3, 10 and 40:
+
+![Blur at 3, 10 and 40](../assets/water_drops_blur.jpg)
+
+### Brightness
+Gain on the light in the drops. 1 is what a real lens does. The sun is thousands of times brighter than the sky, but most footage clips it at a fraction of that. The discs around it are then too faint, and a higher brightness brings them back.
+
+### Seed
+Every seed gives other drops.
+
+![Three seeds](../assets/water_drops_seed.jpg)
+
+---
+
+## Recipes
+
+| Look | Size (Defocus tab) | Blur | Drop size | Amount | Running drops |
+| --- | --- | --- | --- | --- | --- |
+| Rainy window at night | 40 or more | 0 to 3 | 0.015 | 0.4 | 0.3 |
+| Spray on the lens against the sun | 0, or your own | 30 or more | 0.012 | 0.1 | 0 |
+| Fog of fine droplets | 40 or more | 0 to 3 | 0.005 | 1 | 0 |
+
+---
+
+## Good to know
+* The drops follow the frame number: frame 100 always looks the same, whichever frames you render before it. In the plugin this is the time of the host. On the command line and in Python, set `frame` for every frame.
+* The effect works on the finished, blurred picture, before lateral chromatic aberration, diffusion and bloom. Where there is no drop, the picture does not change, and neither does alpha.
+* The drops can only show what is inside the frame.
+* Discs of the scene and drops that are both out of focus are blurred one after the other. Drops inside such a disc are therefore a little softer than in a real lens.
+* The drops look the same in a proxy as in the full frame.
+* Sharp drops take about 20 ms in a 1080p frame on an M1 Max. Drops that are out of focus are rendered a second time, which takes about as long as a blur of that size.
+
+Python: `settings.post.water_drops`. Command line: the same name in the `--settings` JSON, for example `{"post": {"water_drops": {"enable": true, "blur": 40}}}`.

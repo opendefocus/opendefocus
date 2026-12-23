@@ -45,6 +45,11 @@ pub const OFX_IMAGE_COMPONENT_ALPHA: &CStr = c"OfxImageComponentAlpha";
 pub const OFX_IMAGE_CLIP_PROP_OPTIONAL: &CStr = c"OfxImageClipPropOptional";
 /// kOfxImageEffectPropSupportsTiles (ofxImageEffect.h:1033)
 pub const OFX_IMAGE_EFFECT_PROP_SUPPORTS_TILES: &CStr = c"OfxImageEffectPropSupportsTiles";
+/// kOfxImageEffectFrameVarying (ofxImageEffect.h:1394)
+pub const OFX_IMAGE_EFFECT_FRAME_VARYING: &CStr = c"OfxImageEffectFrameVarying";
+/// kOfxImageEffectPropClipPreferencesSlaveParam (ofxImageEffect.h:847)
+pub const OFX_IMAGE_EFFECT_PROP_CLIP_PREFERENCES_SLAVE_PARAM: &CStr =
+    c"OfxImageEffectPropClipPreferencesSlaveParam";
 /// kOfxImageEffectPropTemporalClipAccess (ofxImageEffect.h:1048)
 pub const OFX_IMAGE_EFFECT_PROP_TEMPORAL_CLIP_ACCESS: &CStr =
     c"OfxImageEffectPropTemporalClipAccess";

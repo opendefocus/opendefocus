@@ -35,6 +35,8 @@ pub const ADAPTIVE_PASS_MARK_WGSL: &str = include_str!("shaders/adaptive_pass_ma
 pub const ADAPTIVE_INTEGRAL_TREE_WGSL: &str = include_str!("shaders/adaptive_integral_tree.wgsl");
 /// WGSL source of the focal and bokeh preview kernel, embedded at compile time.
 pub const ADAPTIVE_PREVIEW_WGSL: &str = include_str!("shaders/adaptive_preview.wgsl");
+/// WGSL source of the water drops, embedded at compile time.
+pub const ADAPTIVE_WATER_WGSL: &str = include_str!("shaders/adaptive_water.wgsl");
 /// WGSL source of the diffusion and bloom post pass, embedded at compile time.
 pub const ADAPTIVE_POST_WGSL: &str = include_str!("shaders/adaptive_post.wgsl");
 

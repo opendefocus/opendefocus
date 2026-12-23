@@ -47,7 +47,7 @@ mod onion_ring_tests;
 mod padding_tests;
 /// Request validation and the choice between blocks and the astigmatic stream.
 mod plan;
-/// Lateral chromatic aberration, diffusion and bloom after the gather.
+/// Water drops, lateral chromatic aberration, diffusion and bloom after the gather.
 mod post;
 #[cfg(test)]
 /// Hardware tests of the halo kernel.
@@ -72,11 +72,15 @@ mod silhouette_tests;
 mod spherical_tests;
 /// Streamed executor for astigmatic frames that exceed the block limits.
 mod streamed;
+#[cfg(test)]
+/// Hardware tests of water drops.
+mod water_tests;
 
 use crate::datamodel::{Settings, render::RenderSpecs};
 use crate::{
     error::Result,
     is_bokeh_filter_preview,
+    post::water::WaterDrops,
     renders::resize::MipmapBuffer,
     runners::{Turn, WgpuRunner},
     validate_adaptive_settings,
@@ -156,7 +160,7 @@ pub(crate) async fn render(
 }
 
 /// Renders with an explicit per-block pixel limit. [`render`] passes the device limit, so smaller limits split the frame into more blocks.
-/// When lateral chromatic aberration, diffusion or bloom is enabled, they run after the gather; otherwise the render
+/// When water drops, lateral chromatic aberration, diffusion or bloom are enabled, they run after the gather; otherwise the render
 /// is unchanged.
 /// # Errors
 /// Returns an error when the render inputs are invalid or GPU work fails.
@@ -171,7 +175,7 @@ async fn render_with_block_limit(
 ) -> Result<()> {
     let passes = crate::post::scatter_passes(settings);
     let lateral = crate::post::Aberration::new(settings);
-    if passes.is_empty() && lateral.is_none() {
+    if passes.is_empty() && lateral.is_none() && WaterDrops::new(settings).is_none() {
         return render_region(
             runner,
             render_specs,

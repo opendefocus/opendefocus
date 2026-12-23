@@ -48,6 +48,24 @@ pub(super) const GATED_BY_TOGGLE: &[(&str, &[&str])] = &[
         &["astigmatismAmount", "astigmatismGamma"],
     ),
     (
+        "waterDropsEnable",
+        &[
+            "waterDropsAmount",
+            "waterDropsSize",
+            "waterDropsFineDrops",
+            "waterDropsIrregularity",
+            "waterDropsRunning",
+            "waterDropsSpeed",
+            "waterDropsAngle",
+            "waterDropsRefraction",
+            "waterDropsDispersion",
+            "waterDropsEdges",
+            "waterDropsBlur",
+            "waterDropsBrightness",
+            "waterDropsSeed",
+        ],
+    ),
+    (
         "lateralChromaticAberrationEnable",
         &[
             "lateralChromaticAberrationAmount",

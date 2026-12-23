@@ -6,10 +6,14 @@ use super::{
     ParamKind, Quality, WorldUnit, boolean, camera_mut, choice, float, int,
 };
 
+/// Rows of the barndoors group.
+mod barndoors;
 mod field_curvature;
 mod highlight_boost;
 mod onion_rings;
 mod shimmer;
+/// Rows of the water drops group.
+mod water_drops;
 
 /// Parameters exposed by the plugin, in display order.
 ///
@@ -587,94 +591,28 @@ pub const PARAMS: &[ParamDef] = &[
         group: "astigmatism",
         apply: |s, v| s.non_uniform.astigmatism.gamma = float(v),
     },
-    ParamDef {
-        name: "barndoorsEnable",
-        label: "Enable",
-        hint: "Block part of the aperture with matte boxes",
-        kind: ParamKind::Bool { default: false },
-        group: "barndoors",
-        apply: |s, v| s.non_uniform.barndoors.enable = boolean(v),
-    },
-    ParamDef {
-        name: "barndoorsAmount",
-        label: "Amount",
-        hint: "Strength of the barndoors: 1 cuts the bokeh to a sliver at the frame edge, negative cuts it from the other side",
-        kind: ParamKind::Double {
-            min: -1.0,
-            max: 1.0,
-            default: 0.5,
-        },
-        group: "barndoors",
-        apply: |s, v| s.non_uniform.barndoors.amount = float(v),
-    },
-    ParamDef {
-        name: "barndoorsGamma",
-        label: "Gamma",
-        hint: "Gamma correction of the barndoors",
-        kind: ParamKind::Double {
-            min: 0.01,
-            max: 10.0,
-            default: 1.0,
-        },
-        group: "barndoors",
-        apply: |s, v| s.non_uniform.barndoors.gamma = float(v),
-    },
-    ParamDef {
-        name: "barndoorsInverse",
-        label: "Inverse",
-        hint: "Invert the barndoors effect",
-        kind: ParamKind::Bool { default: false },
-        group: "barndoors",
-        apply: |s, v| s.non_uniform.barndoors.inverse = boolean(v),
-    },
-    ParamDef {
-        name: "barndoorsTop",
-        label: "Top",
-        hint: "Position of the top barndoor",
-        kind: ParamKind::Double {
-            min: 0.0,
-            max: 100.0,
-            default: 100.0,
-        },
-        group: "barndoors",
-        apply: |s, v| s.non_uniform.barndoors.top = float(v),
-    },
-    ParamDef {
-        name: "barndoorsBottom",
-        label: "Bottom",
-        hint: "Position of the bottom barndoor",
-        kind: ParamKind::Double {
-            min: 0.0,
-            max: 100.0,
-            default: 100.0,
-        },
-        group: "barndoors",
-        apply: |s, v| s.non_uniform.barndoors.bottom = float(v),
-    },
-    ParamDef {
-        name: "barndoorsLeft",
-        label: "Left",
-        hint: "Position of the left barndoor",
-        kind: ParamKind::Double {
-            min: 0.0,
-            max: 100.0,
-            default: 100.0,
-        },
-        group: "barndoors",
-        apply: |s, v| s.non_uniform.barndoors.left = float(v),
-    },
-    ParamDef {
-        name: "barndoorsRight",
-        label: "Right",
-        hint: "Position of the right barndoor",
-        kind: ParamKind::Double {
-            min: 0.0,
-            max: 100.0,
-            default: 100.0,
-        },
-        group: "barndoors",
-        apply: |s, v| s.non_uniform.barndoors.right = float(v),
-    },
+    barndoors::ENABLE,
+    barndoors::AMOUNT,
+    barndoors::GAMMA,
+    barndoors::INVERSE,
+    barndoors::TOP,
+    barndoors::BOTTOM,
+    barndoors::LEFT,
+    barndoors::RIGHT,
+    water_drops::ENABLE,
+    water_drops::AMOUNT,
+    water_drops::SIZE,
+    water_drops::FINE_DROPS,
+    water_drops::IRREGULARITY,
+    water_drops::RUNNING,
+    water_drops::SPEED,
+    water_drops::ANGLE,
+    water_drops::REFRACTION,
+    water_drops::DISPERSION,
+    water_drops::EDGES,
+    water_drops::BLUR,
+    water_drops::BRIGHTNESS,
+    water_drops::SEED,
     ParamDef {
         name: "lateralChromaticAberrationEnable",
         label: "Enable",
