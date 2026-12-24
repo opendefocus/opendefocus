@@ -91,6 +91,10 @@ pub(super) struct State {
     pub(super) byte_depth: bool,
     /// Times at which the plugin read a parameter through `paramGetValueAtTime`.
     pub(super) param_times: Vec<f64>,
+    /// Names of the parameters the plugin set, in order.
+    pub(super) params_set: Vec<String>,
+    /// The name of each undo step the plugin opened, and `None` for each one it closed.
+    pub(super) edits: Vec<Option<String>>,
 }
 
 impl State {

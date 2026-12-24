@@ -2,8 +2,8 @@
 //! function that writes its value into the render settings. Row order is the display order.
 
 use super::{
-    AxialAberrationType, CAMERA_TOGGLE, CameraData, DIRECT_MATH, FilterMode, Math, ParamDef,
-    ParamKind, Quality, WorldUnit, boolean, camera_mut, choice, color, float, int,
+    AxialAberrationType, CAMERA_TOGGLE, CameraData, DIRECT_MATH, FilterMode, LENS_PRESET_PARAM,
+    Math, ParamDef, ParamKind, Quality, WorldUnit, boolean, camera_mut, choice, color, float, int,
 };
 
 mod axial_aberration;
@@ -18,6 +18,7 @@ mod highlight_boost;
 mod input_encoding;
 /// Rows of the iris group.
 mod iris;
+mod lens_preset;
 mod onion_rings;
 mod shimmer;
 /// Rows that choose what the output shows.
@@ -256,6 +257,7 @@ pub const PARAMS: &[ParamDef] = &[
             }
         },
     },
+    lens_preset::PRESET,
     ParamDef {
         name: "inverseForeground",
         label: "Inverse Foreground",

@@ -13,6 +13,7 @@ Check the sidebar for the topic you want to know more about.
   - [Size](./defocus_size.md)
   - [Focal plane](./focal_plane_setup.md)
   - [Views](./views.md)
+  - [Lens presets](./lens_presets.md)
   - [Highlight boost](./highlight_boost.md)
   - [Post effects](./post_effects.md)
   - [Water drops](./water_drops.md)

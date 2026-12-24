@@ -6,11 +6,13 @@ This is where it gets really fun. There are now more effects than ever, includin
 
 For a detailed technical explanations about these effects, like how they occur physically, I'd refer you to the [<i class="fa-solid fa-shapes"></i> Non uniform](../detailed/non_uniform/index.md) page.
 
+To start from a complete look, choose a [**Lens Preset**](../detailed/lens_presets.md) at the top of the tab. It also sets the Bokeh and Post tabs.
+
 Each effect has its own group with an **Enable** checkbox. Its other parameters are greyed out until the checkbox is on.
 
 A negative **Amount** reverses an effect: catseye cuts from the other side, astigmatism squeezes the bokeh along the other axis, the barndoors invert as with **Inverse**, axial aberration swaps its colours, spherical aberration swaps the sides of focus that get a bright rim and a bright core, and coma turns its tails around.
 
-The **Inverse Foreground** parameter, at the top of the Non-Uniform tab, is on by default. See [Inverse non uniform in foreground](#inverse-non-uniform-in-foreground).
+The **Inverse Foreground** parameter, below **Lens Preset**, is on by default. See [Inverse non uniform in foreground](#inverse-non-uniform-in-foreground).
 
 ---
 

@@ -19,6 +19,8 @@ mod iris;
 mod kernel;
 /// Distances from the lens centre.
 mod lens_field;
+/// Ready-made lens looks.
+mod lens_presets;
 /// Band-wise work on several threads.
 mod parallel;
 /// Planning of the lateral chromatic aberration, diffusion and bloom post effects.
@@ -48,6 +50,7 @@ mod view;
 mod worker;
 
 pub use error::{Error, Result};
+pub use lens_presets::{LENS_PRESETS, LensPreset};
 #[cfg(feature = "wgpu")]
 pub use runners::TileFeatures;
 #[cfg(feature = "wgpu")]

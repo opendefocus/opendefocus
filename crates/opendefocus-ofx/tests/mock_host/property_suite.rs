@@ -207,8 +207,6 @@ failed_fns! {
     fn param_delete_key(param: OfxParamHandle, time: OfxTime);
     fn param_delete_all_keys(param: OfxParamHandle);
     fn param_copy(to: OfxParamHandle, from: OfxParamHandle, offset: OfxTime, range: *const OfxRangeD);
-    fn param_edit_begin(set: OfxParamSetHandle, name: *const c_char);
-    fn param_edit_end(set: OfxParamSetHandle);
     fn mutex_destroy(mutex: *mut OfxMutex);
     fn mutex_lock(mutex: *mut OfxMutex);
     fn mutex_unlock(mutex: *mut OfxMutex);

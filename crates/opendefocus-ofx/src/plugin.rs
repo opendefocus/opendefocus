@@ -7,10 +7,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use crate::ofx_sys::{
     OFX_ACTION_CREATE_INSTANCE, OFX_ACTION_DESCRIBE, OFX_ACTION_DESTROY_INSTANCE,
     OFX_ACTION_INSTANCE_CHANGED, OFX_ACTION_LOAD, OFX_ACTION_UNLOAD, OFX_BIT_DEPTH_FLOAT,
-    OFX_IMAGE_CLIP_PROP_COMPONENTS_OUTPUT, OFX_IMAGE_CLIP_PROP_DEPTH_OUTPUT,
-    OFX_IMAGE_CLIP_PROP_OPTIONAL, OFX_IMAGE_COMPONENT_ALPHA, OFX_IMAGE_COMPONENT_RGBA,
-    OFX_IMAGE_EFFECT_ACTION_DESCRIBE_IN_CONTEXT, OFX_IMAGE_EFFECT_ACTION_GET_CLIP_PREFERENCES,
-    OFX_IMAGE_EFFECT_ACTION_GET_REGION_OF_DEFINITION,
+    OFX_CHANGE_USER_EDITED, OFX_IMAGE_CLIP_PROP_COMPONENTS_OUTPUT,
+    OFX_IMAGE_CLIP_PROP_DEPTH_OUTPUT, OFX_IMAGE_CLIP_PROP_OPTIONAL, OFX_IMAGE_COMPONENT_ALPHA,
+    OFX_IMAGE_COMPONENT_RGBA, OFX_IMAGE_EFFECT_ACTION_DESCRIBE_IN_CONTEXT,
+    OFX_IMAGE_EFFECT_ACTION_GET_CLIP_PREFERENCES, OFX_IMAGE_EFFECT_ACTION_GET_REGION_OF_DEFINITION,
     OFX_IMAGE_EFFECT_ACTION_GET_REGIONS_OF_INTEREST, OFX_IMAGE_EFFECT_ACTION_IS_IDENTITY,
     OFX_IMAGE_EFFECT_ACTION_RENDER, OFX_IMAGE_EFFECT_CONTEXT_FILTER,
     OFX_IMAGE_EFFECT_CONTEXT_GENERAL, OFX_IMAGE_EFFECT_FRAME_VARYING, OFX_IMAGE_EFFECT_PLUGIN_API,
@@ -23,14 +23,15 @@ use crate::ofx_sys::{
     OFX_IMAGE_EFFECT_PROP_SUPPORTS_MULTIPLE_CLIP_DEPTHS,
     OFX_IMAGE_EFFECT_PROP_SUPPORTS_MULTIPLE_CLIP_PARS, OFX_IMAGE_EFFECT_PROP_SUPPORTS_TILES,
     OFX_IMAGE_EFFECT_PROP_TEMPORAL_CLIP_ACCESS, OFX_IMAGE_EFFECT_RENDER_INSTANCE_SAFE,
-    OFX_IMAGE_PRE_MULTIPLIED, OFX_PLUGIN_PROP_FILE_PATH, OFX_PROP_LABEL, OFX_PROP_NAME,
-    OFX_PROP_PLUGIN_DESCRIPTION, OFX_PROP_TYPE, OFX_STAT_ERR_BAD_HANDLE, OFX_STAT_FAILED,
-    OFX_STAT_OK, OFX_STAT_REPLY_DEFAULT, OFX_TYPE_PARAMETER, OfxHost, OfxImageEffectHandle,
-    OfxParamSetHandle, OfxPlugin, OfxPropertySetHandle, OfxPropertySetStruct, OfxStatus,
+    OFX_IMAGE_PRE_MULTIPLIED, OFX_PLUGIN_PROP_FILE_PATH, OFX_PROP_CHANGE_REASON, OFX_PROP_LABEL,
+    OFX_PROP_NAME, OFX_PROP_PLUGIN_DESCRIPTION, OFX_PROP_TIME, OFX_PROP_TYPE,
+    OFX_STAT_ERR_BAD_HANDLE, OFX_STAT_FAILED, OFX_STAT_OK, OFX_STAT_REPLY_DEFAULT,
+    OFX_TYPE_PARAMETER, OfxHost, OfxImageEffectHandle, OfxParamSetHandle, OfxPlugin,
+    OfxPropertySetHandle, OfxPropertySetStruct, OfxStatus,
 };
 use crate::params::{
-    INSTALL_BUTTON, define_notice, define_params, install_pressed, read_settings, set_page_order,
-    show_notice, sync_enabled,
+    INSTALL_BUTTON, LENS_PRESET_PARAM, apply_lens_preset, define_notice, define_params,
+    install_pressed, read_settings, set_page_order, show_notice, sync_enabled, sync_lens_preset,
 };
 use crate::render;
 use crate::suites::{
@@ -224,7 +225,8 @@ fn dispatch(
 }
 
 /// `InstanceChanged`: a pressed install button installs the update, and a changed parameter can
-/// flip an Enable toggle. Other changes are ignored.
+/// flip an Enable toggle. A user who chooses a lens preset gets its values, and one who edits those
+/// sees Custom. Other changes are ignored.
 fn instance_changed(effect: OfxImageEffectHandle, in_args: OfxPropertySetHandle) -> Result<()> {
     let suites = stored_suites()?;
     let props = Props::new(in_args, suites.property);
@@ -233,16 +235,32 @@ fn instance_changed(effect: OfxImageEffectHandle, in_args: OfxPropertySetHandle)
         Ok(t) if t == OFX_TYPE_PARAMETER.to_string_lossy() => {}
         _ => return Ok(()),
     }
-    if props
-        .get_string(OFX_PROP_NAME, 0)
-        .is_ok_and(|name| name == INSTALL_BUTTON)
-    {
+    let name = props.get_string(OFX_PROP_NAME, 0).unwrap_or_default();
+    if name == INSTALL_BUTTON {
         // SAFETY: the parameter set was just returned by the host for this effect.
         return unsafe { install_pressed(effect, instance_param_set(&suites, effect)?) };
     }
+    // A change by the plugin, or by the host as it loads a project, must leave the values as they are.
+    let by_user = props
+        .get_string(OFX_PROP_CHANGE_REASON, 0)
+        .is_ok_and(|reason| reason == OFX_CHANGE_USER_EDITED.to_string_lossy());
+    let applied = if by_user && name == LENS_PRESET_PARAM {
+        // SAFETY: the parameter set was just returned by the host for this effect.
+        unsafe { apply_lens_preset(instance_param_set(&suites, effect)?) }
+    } else {
+        Ok(())
+    };
     // Cosmetic: a failure must not make the host see the edit as failed.
     sync_ui(effect).ok();
-    Ok(())
+    if by_user && name != LENS_PRESET_PARAM {
+        let time = props.get_double(OFX_PROP_TIME, 0).unwrap_or_default();
+        let param_set = instance_param_set(&suites, effect);
+        // SAFETY: as above. Only a name in a list depends on it, so a failure is harmless too.
+        param_set
+            .and_then(|param_set| unsafe { sync_lens_preset(param_set, time) })
+            .ok();
+    }
+    applied
 }
 
 /// Returns the parameter set of the effect instance `effect`.
