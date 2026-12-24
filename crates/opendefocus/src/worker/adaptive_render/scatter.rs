@@ -26,6 +26,8 @@ const MIN_RADIUS: f32 = 2.0;
 const START_DIFF: f32 = 1.0;
 /// The same for a light wider than a pixel. Its discs add up, so the squares of the samples show for a dimmer one too.
 const START_LIGHT_DIFF: f32 = 0.2;
+/// Share of a pixel's luma that two pixels beside it have when all are part of one light wider than a pixel.
+const SAME_LIGHT: f32 = 0.5;
 /// One scattered highlight.
 #[derive(Clone, Default)]
 pub(super) struct Highlight {
@@ -228,15 +230,16 @@ fn highlight_at(
         return None;
     }
     let here = luma(rgba, y, x);
-    let around = darkest_pair_mean(
-        luma(rgba, y - 1, x),
-        luma(rgba, y + 1, x),
-        luma(rgba, y, x - 1),
-        luma(rgba, y, x + 1),
-    );
+    let beside = [(y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)].map(|(y, x)| luma(rgba, y, x));
+    let around = darkest_pair_mean(beside[0], beside[1], beside[2], beside[3]);
     let point = ((here - around) / START_DIFF - 1.0).clamp(0.0, 1.0);
     let light =
         ((here - around_light(rgba, radius, y, x)) / START_LIGHT_DIFF - 1.0).clamp(0.0, 1.0);
+    // The pixels of a bright lamp differ by more than a point does from its surroundings, and still are one light.
+    let alike = beside
+        .iter()
+        .filter(|&&luma| luma > SAME_LIGHT * here)
+        .count();
     let share = point.max(light);
     if share <= 0.0 {
         return None;
@@ -246,7 +249,7 @@ fn highlight_at(
         x,
         radius,
         coc: coc[[y, x]],
-        wide: light > point,
+        wide: light > point || (light > 0.0 && alike > 1),
         shift: [0.0; 2],
         // Only the colour is scattered. A disc that took the alpha too drew it sharply, while the alpha the normalised
         // gather lost spread over its soft half-size kernel, so alpha around a highlight in an opaque area ranged from
