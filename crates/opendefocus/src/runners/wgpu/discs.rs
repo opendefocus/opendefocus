@@ -3,6 +3,7 @@
 use super::pipelines::{
     DIRT_BINDING, DIRT_SAMPLER_BINDING, SHIMMER_BINDING, SHIMMER_SAMPLER_BINDING,
 };
+use super::transfer::PendingReadback;
 use super::{
     Bindable, GatherParams, LensSpecialization, NEAR_MAP_BINDING, WgpuRunner, buffer_entry,
     disc_shift, near_map::array_view, view_entry,
@@ -26,7 +27,10 @@ const COLORS: usize = 3;
 /// Disc weights that one submission works out at most, but for a single row of tiles. macOS aborts submissions of more
 /// than about 0.6 s, and a cancelled render stops after the band that runs.
 const BAND_WEIGHTS: usize = 1 << 24;
-/// Discs that one submission measures at most, for the same reason.
+/// Bands that are submitted before the first of them is read back, so that the GPU does not wait for the host in
+/// between. A cancelled render stops after the ones that run.
+const BANDS_AT_ONCE: usize = 4;
+/// Discs that one submission measures at most, for the same reason as [`BAND_WEIGHTS`].
 const MEASURED_DISCS: usize = 256;
 
 /// One bright disc, as the shader stores it (`Disc`).
@@ -292,49 +296,61 @@ impl WgpuRunner {
         let lists = self.storage_buffer("Disc tiles", bytemuck::cast_slice(&tiles.lists));
         let limits = self.device.limits();
         let pixels = limits.max_storage_buffer_binding_size / (COLORS * size_of::<f32>()) as u64;
-        for band in tiles.bands(pixels as usize) {
+        for bands in tiles.bands(pixels as usize).chunks(BANDS_AT_ONCE) {
             if get_aborted() {
                 return Err(Error::AdaptiveCancelled);
             }
-            let [area_rows, area_columns] = &tiles.area;
-            let first_row = area_rows.start + band.start * TILE;
-            let part = first_row..(area_rows.start + band.end * TILE).min(area_rows.end);
-            // Rows and columns of the render.
-            let rows = part.start - scene.origin[0]..part.end - scene.origin[0];
-            let columns = area_columns.start - scene.origin[1]..area_columns.end - scene.origin[1];
-            let front = transmittance.slice(s![rows.clone(), columns.clone()]);
-            let front: Vec<f32> = front.iter().copied().collect();
-            let front = self.storage_buffer("Disc transmittance", bytemuck::cast_slice(&front));
-            let params = DiscParams {
-                band: [
-                    area_columns.start as u32,
-                    part.start as u32,
-                    area_columns.len() as u32,
-                    part.len() as u32,
-                ],
-                first: (band.start * tiles.columns) as u32,
-                ..params
-            };
-            let own = [
-                view_entry(NEAR_MAP_BINDING, &near_map),
-                buffer_entry(24, &lists as &dyn Bindable),
-                view_entry(25, &coc),
-                buffer_entry(26, &front),
-                view_entry(
-                    DIRT_BINDING,
-                    self.dirt.as_ref().map_or(&coc, |dirt| &dirt.view),
-                ),
-                wgpu::BindGroupEntry {
-                    binding: DIRT_SAMPLER_BINDING,
-                    resource: wgpu::BindingResource::Sampler(
-                        self.dirt
-                            .as_ref()
-                            .map_or(&bindings.sampler, |dirt| &dirt.sampler),
+            let mut layers = Vec::with_capacity(bands.len());
+            for band in bands {
+                let [area_rows, area_columns] = &tiles.area;
+                let first_row = area_rows.start + band.start * TILE;
+                let part = first_row..(area_rows.start + band.end * TILE).min(area_rows.end);
+                // Rows and columns of the render.
+                let rows = part.start - scene.origin[0]..part.end - scene.origin[0];
+                let columns =
+                    area_columns.start - scene.origin[1]..area_columns.end - scene.origin[1];
+                let front = transmittance.slice(s![rows.clone(), columns.clone()]);
+                let front: Vec<f32> = front.iter().copied().collect();
+                let front = self.storage_buffer("Disc transmittance", bytemuck::cast_slice(&front));
+                let params = DiscParams {
+                    band: [
+                        area_columns.start as u32,
+                        part.start as u32,
+                        area_columns.len() as u32,
+                        part.len() as u32,
+                    ],
+                    first: (band.start * tiles.columns) as u32,
+                    ..params
+                };
+                let own = [
+                    view_entry(NEAR_MAP_BINDING, &near_map),
+                    buffer_entry(24, &lists as &dyn Bindable),
+                    view_entry(25, &coc),
+                    buffer_entry(26, &front),
+                    view_entry(
+                        DIRT_BINDING,
+                        self.dirt.as_ref().map_or(&coc, |dirt| &dirt.view),
                     ),
-                },
-            ];
-            let layer = self.draw_band(&bindings, &pipelines, &params, &own).await?;
-            add_layer(render.slice_mut(s![rows, columns, ..]), &layer);
+                    wgpu::BindGroupEntry {
+                        binding: DIRT_SAMPLER_BINDING,
+                        resource: wgpu::BindingResource::Sampler(
+                            self.dirt
+                                .as_ref()
+                                .map_or(&bindings.sampler, |dirt| &dirt.sampler),
+                        ),
+                    },
+                ];
+                layers.push((
+                    s![rows, columns, ..],
+                    self.draw_band(&bindings, &pipelines, &params, &own),
+                ));
+            }
+            self.wait_for_gpu()?;
+            for (part, layer) in layers {
+                layer
+                    .read(|layer| add_layer(render.slice_mut(part), bytemuck::cast_slice(layer)))
+                    .await?;
+            }
         }
         Ok(())
     }
@@ -434,18 +450,15 @@ impl WgpuRunner {
         encoder.submit();
     }
 
-    /// Draws the band of `params`, with the bind group entries `own` that only this pass has, and returns its RGB, row by
-    /// row.
-    ///
-    /// # Errors
-    /// Returns a GPU error when the work or the readback fails.
-    async fn draw_band(
+    /// Submits the drawing of the band of `params`, with the bind group entries `own` that only this pass has, and returns
+    /// the readback of its RGB, row by row.
+    fn draw_band(
         &self,
         bindings: &DiscBindings,
         pipelines: &DiscPipelines,
         params: &DiscParams,
         own: &[wgpu::BindGroupEntry<'_>],
-    ) -> Result<Vec<f32>> {
+    ) -> PendingReadback {
         let [_, _, columns, rows] = params.band;
         let uniform = self.uniform_buffer("Disc parameters", bytemuck::bytes_of(params));
         let bytes = u64::from(columns) * u64::from(rows) * (COLORS * size_of::<f32>()) as u64;
@@ -468,10 +481,7 @@ impl WgpuRunner {
         encoder.dispatch("Disc band", &pipelines.draw, &bind_group, groups);
         let pending = self.encode_readback(&mut encoder, "Disc readback", &[(&layer, 0, bytes)]);
         encoder.submit();
-        self.wait_for_gpu()?;
         pending
-            .read(|bytes| crate::parallel::copied::<f32>(bytemuck::cast_slice(bytes)))
-            .await
     }
 }
 

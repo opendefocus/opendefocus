@@ -21,7 +21,7 @@ use crate::{
     error::Result,
     runners::{Turn, WgpuRunner, adaptive::SPARSE_TILE},
 };
-use ndarray::{Array2, Array3, ArrayView3, ArrayViewMut3, s};
+use ndarray::{Array2, Array3, ArrayView3, ArrayViewMut1, ArrayViewMut3, Axis, s};
 
 /// Tile edge in pixels, as a count.
 const TILE: usize = ADAPTIVE_TILE_SIZE as usize;
@@ -450,43 +450,101 @@ fn blend(
 /// [`blend`].
 fn blend_part(
     target: &mut ArrayViewMut3<'_, f32>,
-    (frame, readable): (&FrameGeometry, &IVector4),
+    regions: (&FrameGeometry, &IVector4),
     exact: &Exact,
-    (block, region, output): &Part,
+    part: &Part,
     skipped: bool,
 ) {
-    let [full_x, full_y] = origin(&frame.full);
-    let [readable_x, readable_y] = origin(readable);
-    let channels = frame.channels.min(4);
-    for y in region.y..region.w {
-        for x in region.x..region.z {
-            let weight = exact.weights[((y - full_y) as usize, (x - full_x) as usize)];
-            // Only hard tiles weigh 1, and the gather skips odd pixels only outside them.
-            let odd = weight < 1.0 && (x.rem_euclid(2) == 1 || y.rem_euclid(2) == 1);
-            if weight <= 0.0 || odd != skipped {
-                continue;
+    let (_, region, _) = part;
+    let [readable_x, readable_y] = origin(regions.1);
+    let rows = (region.y - readable_y) as usize..(region.w - readable_y) as usize;
+    let columns = (region.x - readable_x) as usize..(region.z - readable_x) as usize;
+    if skipped {
+        // These read the pixels around them, which this pass leaves alone, so they are worked out first.
+        let view = target.view();
+        let size = rows.len() * columns.len();
+        let found = crate::parallel::map_bands(size, columns.len(), |band| {
+            let rows = band.start / columns.len()..band.end.div_ceil(columns.len());
+            let rows = region.y + rows.start as i32..region.y + rows.end as i32;
+            let mut found = Vec::new();
+            for (y, x) in rows.flat_map(|y| (region.x..region.z).map(move |x| (y, x))) {
+                let weight = blend_weight(exact, regions.0, (y, x), true);
+                let value = weight.and_then(|_| {
+                    interpolated_exact(&view, regions, exact, (&part.0, &part.2), (y, x))
+                });
+                found.extend(
+                    weight
+                        .zip(value)
+                        .map(|(weight, value)| ((y, x), weight, value)),
+                );
             }
-            let value = if odd {
-                let Some(value) = interpolated_exact(
-                    &target.view(),
-                    (frame, readable),
-                    exact,
-                    (block, output),
-                    (y, x),
-                ) else {
-                    continue;
-                };
-                value
-            } else {
+            found
+        });
+        for ((y, x), weight, value) in found.into_iter().flatten() {
+            let at = s![y - readable_y, x - readable_x, ..];
+            mix(target.slice_mut(at), value, weight);
+        }
+        return;
+    }
+    let mut kept = target.slice_mut(s![rows, columns, ..]);
+    let band = crate::parallel::band_rows(kept.dim());
+    let bands = kept.axis_chunks_iter_mut(Axis(0), band).enumerate();
+    crate::parallel::run_all(
+        bands
+            .map(|(index, mut rows)| {
+                move || {
+                    blend_written(
+                        &mut rows,
+                        region.y + (index * band) as i32,
+                        regions.0,
+                        exact,
+                        part,
+                    );
+                }
+            })
+            .collect(),
+    );
+}
+
+/// Blends the pixels of `part` that the gather wrote into `rows`, the columns of its region from the global row `first`
+/// on.
+fn blend_written(
+    rows: &mut ArrayViewMut3<'_, f32>,
+    first: i32,
+    frame: &FrameGeometry,
+    exact: &Exact,
+    (block, region, output): &Part,
+) {
+    for (y, mut row) in (first..).zip(rows.outer_iter_mut()) {
+        for (x, pixel) in (region.x..).zip(row.outer_iter_mut()) {
+            if let Some(weight) = blend_weight(exact, frame, (y, x), false) {
                 let (oy, ox) = ((y - block.y) as usize, (x - block.x) as usize);
-                std::array::from_fn(|channel| output[(oy, ox, channel)])
-            };
-            let (ty, tx) = ((y - readable_y) as usize, (x - readable_x) as usize);
-            for (channel, &exact_value) in value.iter().enumerate().take(channels) {
-                let blended = &mut target[(ty, tx, channel)];
-                *blended += (exact_value - *blended) * weight;
+                let value = std::array::from_fn(|channel| output[(oy, ox, channel)]);
+                mix(pixel, value, weight);
             }
         }
+    }
+}
+
+/// Returns the weight of the exact render at the global pixel `(y, x)`, or `None` where it has none, or where the pixel
+/// is not one that the gather `skipped`.
+fn blend_weight(
+    exact: &Exact,
+    frame: &FrameGeometry,
+    (y, x): (i32, i32),
+    skipped: bool,
+) -> Option<f32> {
+    let [full_x, full_y] = origin(&frame.full);
+    let weight = exact.weights[((y - full_y) as usize, (x - full_x) as usize)];
+    // Only hard tiles weigh 1, and the gather skips odd pixels only outside them.
+    let odd = weight < 1.0 && (x.rem_euclid(2) == 1 || y.rem_euclid(2) == 1);
+    (weight > 0.0 && odd == skipped).then_some(weight)
+}
+
+/// Moves the channels of `pixel` towards those of `value` by `weight`.
+fn mix(mut pixel: ArrayViewMut1<'_, f32>, value: [f32; 4], weight: f32) {
+    for (blended, exact) in pixel.iter_mut().zip(value) {
+        *blended += (exact - *blended) * weight;
     }
 }
 
