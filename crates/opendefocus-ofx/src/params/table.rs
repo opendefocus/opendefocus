@@ -18,6 +18,8 @@ mod highlight_boost;
 mod input_encoding;
 /// Rows of the iris group.
 mod iris;
+/// Rows of the depths of the layers.
+mod layers;
 mod lens_dirt;
 mod lens_preset;
 mod onion_rings;
@@ -31,15 +33,19 @@ mod water_drops;
 mod wet_lens;
 
 pub use input_encoding::INPUT_ENCODING_PARAM;
+pub use layers::LAYER_PARAMS;
 
-/// Parameters exposed by the plugin, in display order.
+/// Name of the choice between 2D and Depth. OpenDefocus Layered hides it and is always in Depth mode.
+pub const DEFOCUS_MODE_PARAM: &str = "defocusMode";
+
+/// Parameters of both plugins, in display order.
 ///
 /// Defaults must equal the matching fields of `Settings::default()`.
 pub const PARAMS: &[ParamDef] = &[
     view::VIEW,
     view::SIDE,
     ParamDef {
-        name: "defocusMode",
+        name: DEFOCUS_MODE_PARAM,
         label: "Defocus Mode",
         hint: "2D convolution or convolution by depth",
         kind: ParamKind::Choice {

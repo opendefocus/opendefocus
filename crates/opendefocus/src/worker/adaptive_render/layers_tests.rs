@@ -144,6 +144,28 @@ async fn hardware_one_layer_is_the_ordinary_render() {
     }
 }
 
+/// A layer with content in one corner renders there only, and gives the picture of a render of the whole layer.
+#[tokio::test]
+#[ignore = "requires an available hardware GPU"]
+async fn hardware_the_empty_part_of_a_layer_is_skipped() {
+    /// Side of the content in pixels.
+    const CONTENT: usize = 50;
+    for quality in QUALITIES {
+        let mut settings = settings(quality);
+        settings.defocus.circle_of_confusion.max_size = 20.0;
+        let mut corner = textured(1.0);
+        corner.image.slice_mut(s![CONTENT.., .., ..]).fill(0.0);
+        corner.image.slice_mut(s![.., CONTENT.., ..]).fill(0.0);
+        let mut spread = corner.clone();
+        // Far too dark to see, but it has the whole layer rendered.
+        spread.image[[SIDE - 1, SIDE - 1, 0]] = f32::MIN_POSITIVE;
+        let layers = [corner, spread].map(|front| vec![textured(0.0), front]);
+        let [skipped, all] = layers.map(|layers| render(settings.clone(), layers, whole()));
+        let off = difference(&skipped.await.unwrap(), &all.await.unwrap());
+        assert!(off < 1.0e-4, "{quality:?}: {off}");
+    }
+}
+
 /// Layers in focus are composited as they are.
 #[tokio::test]
 #[ignore = "requires an available hardware GPU"]

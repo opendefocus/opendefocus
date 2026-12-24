@@ -49,6 +49,7 @@ Looking for specific features? Look at the [detailed](./detailed.md) section whi
 * Native integration for camera data to match convolution to real world camera data.
 * GPU accelerated (Vulkan/Metal)
 * Both simple 2D defocus as well as depth based (1/Z, real or direct math based)
+* [Several layers](https://opendefocus.github.io/opendefocus/detailed/layers.html) defocused together, so a blurred foreground cuts its shape into the bokeh behind it
 * A unified render that is exact where it is seen and fast elsewhere, with an exact Accurate mode as reference.
 * Lots of non uniform artifacts:
   * [Catseye](https://opendefocus.github.io/opendefocus/detailed/non_uniform/catseye.html)

@@ -19,11 +19,24 @@ pub struct Session {
 }
 
 impl Session {
-    /// Starts a session whose host does not provide the suites named in `omitted`.
+    /// Starts a session with OpenDefocus Layered.
+    #[must_use]
+    pub fn layered() -> Self {
+        Self::with_plugin(1, &[])
+    }
+
+    /// Starts a session with OpenDefocus whose host does not provide the suites named in `omitted`.
+    #[must_use]
     pub fn new(omitted: &[&str]) -> Self {
+        Self::with_plugin(0, omitted)
+    }
+
+    /// Starts a session with the plugin at `index` of the library.
+    fn with_plugin(index: c_int, omitted: &[&str]) -> Self {
         let serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
         *STATE.lock().unwrap_or_else(PoisonError::into_inner) = Some(State::fresh());
         with(|s| {
+            s.plugin = index;
             s.omitted = omitted
                 .iter()
                 .map(std::string::ToString::to_string)

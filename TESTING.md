@@ -49,7 +49,9 @@ Serialize GPU work with `/tmp/opendefocus-validation.lock` on shared hosts.
 - Build with `cargo xtask --bundle-ofx`; load without installing via
   `OFX_PLUGIN_PATH=<dir containing the bundle>`.
 - Natron scripts live in `test/natron/`. Node id `org.opendefocus.OpenDefocus`,
-  input 0 Source, input 1 Depth; Write `bitDepth` index 7 is 32f.
+  input 0 Source, input 1 Depth; Write `bitDepth` index 7 is 32f. Node id
+  `org.opendefocus.OpenDefocusLayered`: inputs 0 and 1 are the image and depth
+  of the layer at the back, 2 and 3 of the next one, and so on.
 - Baseline EXRs are GPU-specific. On other hardware, compare the plugin with the
   CLI on the same machine.
 - Do not install or launch a host only to close a coverage gap; record the gap.

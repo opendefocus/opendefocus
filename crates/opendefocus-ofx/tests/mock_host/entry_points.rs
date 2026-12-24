@@ -5,11 +5,12 @@
 use super::*;
 use opendefocus_ofx::ofx_sys::{OFX_IMAGE_EFFECT_ACTION_IS_IDENTITY, OFX_STAT_REPLY_DEFAULT};
 
-/// Checks that the plugin table answers only for index 0 and that index 0 is the descriptor.
+/// Checks that the plugin table answers only for the two plugins.
 #[test]
-fn get_plugin_answers_only_for_the_first_index() {
+fn get_plugin_answers_only_for_both_plugins() {
     assert!(!OfxGetPlugin(0).is_null());
-    assert!(OfxGetPlugin(1).is_null());
+    assert!(!OfxGetPlugin(1).is_null());
+    assert!(OfxGetPlugin(2).is_null());
     assert!(OfxGetPlugin(-1).is_null());
 }
 

@@ -1,6 +1,7 @@
 //! Release tasks: builds the OpenFX bundle and generates the documentation, including the
 //! downloads page.
 use crate::{
+    consts::PLUGIN_ICONS,
     license::fetch_licenses,
     util::{crate_root, target_directory},
 };
@@ -45,17 +46,12 @@ pub fn bundle_ofx() -> Result<PathBuf> {
     std::fs::create_dir_all(&binary_dir)?;
     std::fs::copy(&built, binary_dir.join("OpenDefocus.ofx"))
         .with_context(|| format!("Copying {}", built.display()))?;
-    // Hosts look for `<plugin identifier>.png` in Resources to show the plugin icon.
     let resources = contents.join("Resources");
     std::fs::create_dir_all(&resources)?;
-    std::fs::copy(
-        crate_root()
-            .join("packaging")
-            .join("ofx")
-            .join("org.opendefocus.OpenDefocus.png"),
-        resources.join("org.opendefocus.OpenDefocus.png"),
-    )
-    .context("Copying the plugin icon")?;
+    let icon = crate_root().join("packaging/ofx/org.opendefocus.OpenDefocus.png");
+    for name in PLUGIN_ICONS {
+        std::fs::copy(&icon, resources.join(name)).context("Copying the plugin icon")?;
+    }
     if std::env::consts::OS == "macos" {
         std::fs::write(contents.join("Info.plist"), info_plist())?;
     }

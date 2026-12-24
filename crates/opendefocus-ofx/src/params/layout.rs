@@ -1,6 +1,8 @@
 //! Page and group layout of the parameter set: the pages, the groups nested under them, and
 //! the page order written to the host. The tables here decide where each parameter appears in the UI.
 
+use crate::layers::PluginKind;
+
 use super::{OFX_PLUGIN_PROP_PARAM_PAGE_ORDER, Props, Result, c_int, c_string};
 
 /// A parameter page: the tab a host shows its children on.
@@ -187,6 +189,20 @@ pub const GROUPS: &[GroupDef] = &[
         parent: None,
     },
 ];
+
+/// The group with the depths of the layers, which only OpenDefocus Layered has.
+pub const LAYER_GROUP: GroupDef = GroupDef {
+    name: "layers",
+    label: "Layers",
+    page: "pageDefocus",
+    parent: None,
+};
+
+/// The groups of a plugin, in display order.
+pub fn groups(kind: PluginKind) -> impl Iterator<Item = &'static GroupDef> {
+    let layers = (kind == PluginKind::Layered).then_some(&LAYER_GROUP);
+    GROUPS.iter().chain(layers)
+}
 
 /// Returns the page that lists the parameters of `group`, or `None` if no group in [`GROUPS`] has
 /// that name.
