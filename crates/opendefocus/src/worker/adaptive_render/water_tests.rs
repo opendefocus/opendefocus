@@ -5,6 +5,7 @@ use super::post_tests::{
 };
 use super::*;
 use crate::datamodel::{IVector4, UVector2, render::Quality};
+use crate::post::water;
 use ndarray::s;
 
 /// Radius in pixels of the blur in the tests of drops that are out of focus.
@@ -16,10 +17,11 @@ const FLAT_TOLERANCE: f32 = 2.0e-3;
 /// sample to 1/256 of a texel, and rounds it differently in a window of another size.
 const ROI_TOLERANCE: f32 = 1.0e-4;
 
-/// Settings at `quality` with drops whose blur is `blur` pixels.
+/// Settings at `quality` with drops whose blur is `blur` pixels, set by hand.
 fn with_drops(quality: Quality, blur: f32) -> Settings {
     let mut settings = settings(quality);
     settings.post.water_drops.enable = true;
+    settings.post.water_drops.auto_blur = false;
     settings.post.water_drops.blur = blur;
     settings
 }
@@ -210,6 +212,36 @@ async fn hardware_drops_look_the_same_in_a_proxy() {
         error < 0.25 * effect,
         "the proxy differs by {error}, and the drops change the frame by {effect}"
     );
+}
+
+#[tokio::test]
+#[ignore = "requires an available hardware GPU"]
+/// The automatic blur renders like the same radius set by hand, and a ROI matches the full frame with it.
+async fn hardware_drops_with_automatic_blur() {
+    for quality in [Quality::Accurate, Quality::Unified] {
+        let mut automatic = with_drops(quality, 0.0);
+        automatic.post.water_drops.auto_blur = true;
+        automatic.post.water_drops.refraction = 0.15;
+        // In 2D the drops are soft by what the Size leaves of a 48th of the width.
+        automatic.defocus.circle_of_confusion.size = WIDTH as f32 / 48.0 - BLUR;
+        let radius = water::blur_radius(&automatic);
+        assert!((radius - BLUR).abs() < 1.0e-3, "radius {radius}");
+        let mut manual = automatic.clone();
+        manual.post.water_drops.auto_blur = false;
+        manual.post.water_drops.blur = radius;
+        assert_eq!(
+            render_full(&automatic, &scene()).await,
+            render_full(&manual, &scene()).await,
+            "{quality:?}: the automatic blur differs from the same blur set by hand"
+        );
+        let requested = IVector4 {
+            x: 301,
+            y: 277,
+            z: 611,
+            w: 413,
+        };
+        check_roi_matches_full_frame(&automatic, quality, &scene(), requested, ROI_TOLERANCE).await;
+    }
 }
 
 /// Returns the share of the pixels of `a` that differ from `b` by more than `limit` in some channel.

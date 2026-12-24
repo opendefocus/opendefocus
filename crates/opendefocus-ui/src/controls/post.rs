@@ -29,7 +29,15 @@ impl Viewer {
             changed |= slider(ui, &mut water.refraction, 0.0..=1.0, "refraction");
             changed |= slider(ui, &mut water.dispersion, 0.0..=0.25, "color fringes");
             changed |= slider(ui, &mut water.edges, 0.0..=1.0, "dark edges");
-            changed |= slider(ui, &mut water.blur, 0.0..=100.0, "drop blur");
+            changed |= ui
+                .checkbox(&mut water.auto_blur, "automatic drop blur")
+                .changed();
+            ui.add_enabled_ui(water.auto_blur, |ui| {
+                changed |= slider_unclamped(ui, &mut water.distance, 0.01..=10.0, "drop distance");
+            });
+            ui.add_enabled_ui(!water.auto_blur, |ui| {
+                changed |= slider(ui, &mut water.blur, 0.0..=100.0, "drop blur");
+            });
             changed |= slider(ui, &mut water.brightness, 0.0..=50.0, "drop brightness");
             changed |= ui
                 .add(egui::DragValue::new(&mut water.seed).prefix("drop seed "))

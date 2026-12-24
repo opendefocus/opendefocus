@@ -151,11 +151,35 @@ pub(super) const EDGES: ParamDef = ParamDef {
     apply: |s, v| s.post.water_drops.edges = float(v),
 };
 
-/// Focus on the glass.
+/// Whether the blur of the drops follows the focus.
+pub(super) const AUTO_BLUR: ParamDef = ParamDef {
+    name: "waterDropsAutoBlur",
+    label: "Automatic Blur",
+    hint: "Blur the drops as the focus would blur glass in front of the lens, so they follow a focus pull by themselves. Turn it off to set Blur by hand",
+    kind: ParamKind::Bool { default: true },
+    group: "waterDrops",
+    apply: |s, v| s.post.water_drops.auto_blur = boolean(v),
+};
+
+/// Distance of the glass from the camera.
+pub(super) const DISTANCE: ParamDef = ParamDef {
+    name: "waterDropsDistance",
+    label: "Distance",
+    hint: "How far the wet glass is from the camera, in the same units as your depth. Used with depth: the drops are sharp when the focal plane is this close",
+    kind: ParamKind::Double {
+        min: 0.001,
+        max: 100000.0,
+        default: 0.1,
+    },
+    group: "waterDrops",
+    apply: |s, v| s.post.water_drops.distance = float(v),
+};
+
+/// Focus on the glass, set by hand.
 pub(super) const BLUR: ParamDef = ParamDef {
     name: "waterDropsBlur",
     label: "Blur",
-    hint: "How far the drops are out of focus: the radius of their blur in pixels, like Size on the Defocus tab. At 0 the drops are sharp; at high values lights in them become discs in the shape of the bokeh",
+    hint: "With Automatic Blur off, how far the drops are out of focus: the radius of their blur in pixels, like Size on the Defocus tab. At 0 the drops are sharp; at high values lights in them become discs in the shape of the bokeh",
     kind: ParamKind::Double {
         min: 0.0,
         max: 1000.0,

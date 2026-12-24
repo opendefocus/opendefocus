@@ -281,6 +281,32 @@ fn clip_preferences_without_out_args_fails() {
     );
 }
 
+/// Checks that Automatic Blur enables Distance, and turning it off enables Blur, both only with the drops on.
+#[test]
+fn the_blur_of_water_drops_is_automatic_or_by_hand() {
+    let session = ready_session();
+    let states = |enable, automatic| {
+        session.set_param_value("waterDropsEnable", Value::Int(enable));
+        session.set_param_value("waterDropsAutoBlur", Value::Int(automatic));
+        assert_eq!(
+            session.action(
+                OFX_ACTION_INSTANCE_CHANGED,
+                session.effect(),
+                parameter_changed_args()
+            ),
+            OFX_STAT_OK
+        );
+        (
+            enabled_prop(&session, "waterDropsDistance"),
+            enabled_prop(&session, "waterDropsBlur"),
+        )
+    };
+    assert_eq!(states(0, 1), (Some(0), Some(0)));
+    assert_eq!(states(0, 0), (Some(0), Some(0)));
+    assert_eq!(states(1, 1), (Some(1), Some(0)));
+    assert_eq!(states(1, 0), (Some(0), Some(1)));
+}
+
 /// Checks that settings read through the mock host equal the defaults.
 #[test]
 fn read_settings_through_the_mock_host_matches_defaults() {

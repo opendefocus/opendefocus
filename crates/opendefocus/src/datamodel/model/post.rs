@@ -102,6 +102,9 @@ const DEFAULT_WATER_SIZE: f32 = 0.015;
 /// How far the edge of a drop looks by default, as a share of half the frame diagonal.
 const DEFAULT_WATER_REFRACTION: f32 = 0.35;
 
+/// Distance of the glass of the water drops from the camera by default, in the units of the scene.
+const DEFAULT_WATER_DISTANCE: f32 = 0.1;
+
 /// Water drops on glass in front of the lens. Each shows a small, bent view of the image before the defocus, and
 /// turns into a disc in the shape of the bokeh when the glass is out of focus. Alpha does not change.
 #[derive(Clone, Debug, Copy, PartialEq)]
@@ -133,7 +136,13 @@ pub struct WaterDrops {
     pub dispersion: f32,
     /// How dark the rims of the drops are, from 0 to 1. 1 is real: only a faint reflection is left.
     pub edges: f32,
-    /// How far the drops are out of focus: the radius of their blur in pixels, like the size of the defocus.
+    /// Whether the blur of the drops follows the focus of the defocus, in place of [`Self::blur`].
+    pub auto_blur: bool,
+    /// Distance of the glass from the camera in the units of the scene, above 0. Only the automatic blur of Depth mode
+    /// uses it.
+    pub distance: f32,
+    /// Without the automatic blur, how far the drops are out of focus: the radius of their blur in pixels, like the size
+    /// of the defocus.
     pub blur: f32,
     /// Gain on the light in the drops, from 0 up. 1 is real; more helps where the footage clips the lights.
     pub brightness: f32,
@@ -156,6 +165,8 @@ impl Default for WaterDrops {
             refraction: DEFAULT_WATER_REFRACTION,
             dispersion: 0.08,
             edges: 0.4,
+            auto_blur: true,
+            distance: DEFAULT_WATER_DISTANCE,
             blur: 0.0,
             brightness: 1.0,
             seed: 0,

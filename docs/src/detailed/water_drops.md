@@ -13,7 +13,7 @@ Drops that run down the glass, land and dry up:
 
 <video src="../assets/water_drops.mp4" controls="controls" width="100%" loop muted playsinline></video>
 
-Drops while the focus moves from the lights to the glass. **Size** goes up while **Blur** of the drops goes down to 0:
+Drops while the focus moves from the lights to the glass. The scene gets more blurred while the drops get sharp:
 
 <video src="../assets/water_drops_focus_pull.mp4" controls="controls" width="100%" loop muted playsinline></video>
 
@@ -29,7 +29,9 @@ A drop of water is a tiny, strong lens. It shows its own small, upside-down view
 How this looks depends on where the lens focuses:
 
 * **Focus on the glass.** The drops are sharp, and the world behind them is a blur of lights. This is the look of a rainy window at night.
-* **Focus on the scene.** The drops are so close to the lens that they are far out of focus. You no longer see the drops themselves. But the small image of the sun or a lamp in each drop spreads into a full disc, in the shape of the aperture. This is the look of spray on the lens in a shot against the light.
+* **Focus on the scene.** The drops are so close to the lens that they are far out of focus. You no longer see the drops themselves. But the small image of the sun or a lamp in each drop spreads into a full disc, in the shape of the aperture. This is the look of spray on the lens in a shot against the light. Without bright lights in the shot you hardly see anything, as with a real lens.
+
+The drops follow the focus of your shot by themselves, so you do not have to animate them. To set their blur by hand, turn **Automatic Blur** off.
 
 ---
 
@@ -80,8 +82,18 @@ How dark the rims of the drops are. 1 is a real drop, whose rim only shows a fai
 
 ![Dark edges at 0, 0.4 and 1](../assets/water_drops_edges.jpg)
 
+### Automatic Blur
+On by default. The drops are blurred as much as the focus would blur a pane of glass in front of the lens. The drops take the shape and the lens effects of your bokeh.
+
+* **With depth**, the drops get the same blur as anything in your scene at **Distance** would get, limited by **Max Size**. When you focus closer, they get sharper.
+* **With depth that holds blur sizes** (math set to Direct), the focus is not known, so the drops get **Max Size**.
+* **Without depth (2D)**, there is no focal plane. A sharp scene gives soft drops, with a blur of 1/48 of the frame width (40 pixels at 1920). The blur of the drops goes down as **Size** goes up, and they are sharp from a Size of 1/48 of the frame width.
+
+### Distance
+How far the wet glass is from the camera, in the same units as your depth. The default is 0.1, which is 10 cm when your scene is in metres; use 10 for a scene in centimetres. Only used with depth and **Automatic Blur**.
+
 ### Blur
-How far the drops are out of focus, as a radius in pixels like **Size** on the Defocus tab. The drops take the shape and the lens effects of your bokeh. Here 3, 10 and 40:
+With **Automatic Blur** off, you set how far the drops are out of focus, as a radius in pixels like **Size** on the Defocus tab. Here 3, 10 and 40:
 
 ![Blur at 3, 10 and 40](../assets/water_drops_blur.jpg)
 
@@ -97,11 +109,13 @@ Every seed gives other drops.
 
 ## Recipes
 
-| Look | Size (Defocus tab) | Blur | Drop size | Amount | Running drops |
-| --- | --- | --- | --- | --- | --- |
-| Rainy window at night | 40 or more | 0 to 3 | 0.015 | 0.4 | 0.3 |
-| Spray on the lens against the sun | 0, or your own | 30 or more | 0.012 | 0.1 | 0 |
-| Fog of fine droplets | 40 or more | 0 to 3 | 0.005 | 1 | 0 |
+| Look | Size (Defocus tab) | Automatic Blur | Blur | Drop size | Amount | Running drops |
+| --- | --- | --- | --- | --- | --- | --- |
+| Rainy window at night | 40 or more | off | 0 to 3 | 0.015 | 0.4 | 0.3 |
+| Spray on the lens against the sun | 0, or your own | on | (automatic) | 0.012 | 0.1 | 0 |
+| Fog of fine droplets | 40 or more | off | 0 to 3 | 0.005 | 1 | 0 |
+
+The rainy window and the fog put the focus on the glass, so they set the blur by hand. Spray on the lens is far out of focus by itself when the focus is on the scene: with depth and a **Max Size** of 30 or more, or in 2D at a **Size** of 0. In 2D with a **Size** of your own, turn **Automatic Blur** off and set **Blur** to 30 or more.
 
 ---
 
@@ -113,4 +127,4 @@ Every seed gives other drops.
 * The drops look the same in a proxy as in the full frame.
 * Sharp drops take about 20 ms in a 1080p frame on an M1 Max. Drops that are out of focus are rendered a second time, which takes about as long as a blur of that size.
 
-Python: `settings.post.water_drops`. Command line: the same name in the `--settings` JSON, for example `{"post": {"water_drops": {"enable": true, "blur": 40}}}`.
+Python: `settings.post.water_drops`. Command line: the same name in the `--settings` JSON, for example `{"post": {"water_drops": {"enable": true, "auto_blur": false, "blur": 40}}}`.

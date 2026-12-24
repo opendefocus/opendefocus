@@ -38,6 +38,7 @@ pub const DISPLAY_RANGES: &[(&str, f64, f64)] = &[
     ("waterDropsSize", 0.0, 0.05),
     ("waterDropsSpeed", 0.0, 5.0),
     ("waterDropsAngle", -90.0, 90.0),
+    ("waterDropsDistance", 0.001, 10.0),
     ("waterDropsBlur", 0.0, 100.0),
     ("waterDropsBrightness", 0.0, 50.0),
     ("wetLensThreshold", 0.0, 50.0),
