@@ -102,8 +102,8 @@ const DEFAULT_WATER_SIZE: f32 = 0.015;
 /// How far the edge of a drop looks by default, as a share of half the frame diagonal.
 const DEFAULT_WATER_REFRACTION: f32 = 0.35;
 
-/// Water drops on glass in front of the lens. Each shows a small, bent view of the defocused image, and turns into a
-/// disc in the shape of the bokeh when the glass is out of focus. Alpha does not change.
+/// Water drops on glass in front of the lens. Each shows a small, bent view of the image before the defocus, and
+/// turns into a disc in the shape of the bokeh when the glass is out of focus. Alpha does not change.
 #[derive(Clone, Debug, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
@@ -131,7 +131,7 @@ pub struct WaterDrops {
     pub refraction: f32,
     /// How far the drops spread the colours: the share by which blue bends more than green, from 0 to 0.25. Water has 0.02.
     pub dispersion: f32,
-    /// How dark the edges of the drops are, from 0 to 1.
+    /// How dark the rims of the drops are, from 0 to 1. 1 is real: only a faint reflection is left.
     pub edges: f32,
     /// How far the drops are out of focus: the radius of their blur in pixels, like the size of the defocus.
     pub blur: f32,

@@ -141,7 +141,7 @@ pub(super) const DISPERSION: ParamDef = ParamDef {
 pub(super) const EDGES: ParamDef = ParamDef {
     name: "waterDropsEdges",
     label: "Dark edges",
-    hint: "How dark the edges of the drops are. Real drops show the dark surroundings there, which are outside the picture",
+    hint: "How dark the rims of the drops are. At 1 only a faint reflection is left, as in real drops",
     kind: ParamKind::Double {
         min: 0.0,
         max: 1.0,
