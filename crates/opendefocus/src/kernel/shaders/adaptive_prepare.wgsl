@@ -252,6 +252,157 @@ fn edge_mixture(pixel: vec2<i32>) -> EdgeMixture {
     return result;
 }
 
+// Difference between the colours of both surfaces, relative to the brighter one, from which the colour of a pixel tells its
+// share of them, and from which it does so entirely.
+const SHARE_MIN_CONTRAST: f32 = 0.1;
+const SHARE_FULL_CONTRAST: f32 = 0.3;
+// Largest CoC of a surface in front whose steps are smoothed, in pixels. More blur reaches the pixels beside the silhouette and
+// smooths the steps by itself; a share on top of that, which is drawn sharp, stood out as a dot.
+const SHAPE_MAX_BLUR: f32 = 0.5;
+// How far the share by colour may lie from the one by the shape of the silhouette.
+const SHAPE_MARGIN: f32 = 0.25;
+// An antialiased picture has mixed pixels on the front side of a slanted silhouette. Share of the back up to which the colours
+// there count as pure, and area by the shape from which pure colours mean that the picture has the stair steps of the depth.
+const PURE_SHARE: f32 = 0.02;
+const PURE_AREA: f32 = 0.1;
+// Pixels along a silhouette within which the ends of its stair steps are searched. Flatter edges keep their steps.
+const STAIR_REACH: i32 = 16;
+
+// How far the silhouette between `pixel` and its neighbour in direction `across` has moved at the end of its stair step in
+// direction `along`: half a pixel into `pixel` (0.5) or away from it (-0.5). Zero when no end is within reach. `steps` is
+// the number of pixels to the end. Both sides are told apart by `threshold`, a CoC between theirs.
+fn stair_end(pixel: vec2<i32>, across: vec2<i32>, along: vec2<i32>, threshold: f32, steps: ptr<function, f32>) -> f32 {
+    var inside = true;
+    let own = coc_at(pixel, &inside) > threshold;
+    for (var step = 1; step <= STAIR_REACH; step += 1) {
+        let here = coc_at(pixel + along * step, &inside) > threshold;
+        let beside = coc_at(pixel + across + along * step, &inside) > threshold;
+        if (!inside) { return 0.0; }
+        if (here == own && beside != own) { continue; }
+        *steps = f32(step) - 0.5;
+        // A line of one pixel wide moves over whole: both sides swap, and the surface in front has moved towards the other.
+        if (here != own && beside == own) { return select(0.5, -0.5, own); }
+        return select(-0.5, 0.5, here != own);
+    }
+    return 0.0;
+}
+
+// Area of `pixel`, up to a half, that the surface on the other side of the silhouette towards `across` covers when the
+// stair steps of the silhouette are drawn as the line through their middles. Only steps that go the same way at both ends
+// lie on a line: corners, bumps and straight edges keep their shape.
+fn stair_area(pixel: vec2<i32>, across: vec2<i32>, threshold: f32) -> f32 {
+    let along = across.yx;
+    var before = 0.0;
+    var after = 0.0;
+    let start = stair_end(pixel, across, -along, threshold, &before);
+    if (start == 0.0) { return 0.0; }
+    let end = stair_end(pixel, across, along, threshold, &after);
+    if (start * end >= 0.0) { return 0.0; }
+    let slope = (end - start) / (before + after);
+    let middle = start + slope * before;
+    let low = middle - 0.5 * abs(slope);
+    let high = middle + 0.5 * abs(slope);
+    if (high <= 0.0) { return 0.0; }
+    if (low >= 0.0) { return middle; }
+    return 0.5 * high * high / abs(slope);
+}
+
+// The part of a pixel beside a sharp silhouette that the surface on the other side covers, by the shape of the
+// silhouette, with the direction to that surface. The area is zero for a pixel without one.
+struct EdgeShape { area: f32, across: vec2<i32> };
+
+// Finds the `EdgeShape` of `pixel`.
+fn edge_shape(pixel: vec2<i32>) -> EdgeShape {
+    var result = EdgeShape(0.0, vec2<i32>(0));
+    var inside = true;
+    let own = coc_at(pixel, &inside);
+    var most = 0.0;
+    // Both sides of a thin line add up. A step to the side and one up or down are the same corner of the same line.
+    var areas = vec2<f32>(0.0);
+    for (var k = 0; k < 4; k += 1) {
+        inside = true;
+        let other = coc_at(pixel + EDGE_DIRECTIONS[k], &inside);
+        let front = max(own, other);
+        if (!inside || abs(own - other) < EDGE_COC_STEP || abs(front) > SHAPE_MAX_BLUR) { continue; }
+        let area = stair_area(pixel, EDGE_DIRECTIONS[k], 0.5 * (own + other));
+        areas += area * vec2<f32>(abs(EDGE_DIRECTIONS[k]));
+        if (area > most) {
+            most = area;
+            result.across = EDGE_DIRECTIONS[k];
+        }
+    }
+    result.area = min(max(areas.x, areas.y), 0.5);
+    return result;
+}
+
+// Position on the surface that lies `towards` from `pixel`, a pixel further from the silhouette where that is still on it,
+// as the first one may be mixed.
+fn past_edge(pixel: vec2<i32>, towards: vec2<i32>, threshold: f32) -> vec2<i32> {
+    var inside = true;
+    let first = coc_at(pixel + towards, &inside) > threshold;
+    let second = coc_at(pixel + 2 * towards, &inside) > threshold;
+    return pixel + towards * select(1, 2, inside && first == second);
+}
+
+// Splits the pixel at `pixel` between both surfaces of the silhouette it lies on by the shape of the silhouette, where the
+// colour did not already tell its share.
+fn compose_edge_shape(pixel: vec2<i32>, output_i: u32) {
+    let edge = edge_shape(pixel);
+    if (edge.area <= 0.0) { return; }
+    var inside = true;
+    let own_coc = coc_at(pixel, &inside);
+    let other_coc = coc_at(pixel + edge.across, &inside);
+    let threshold = 0.5 * (own_coc + other_coc);
+    let is_front = own_coc > other_coc;
+    let other = past_edge(pixel, edge.across, threshold);
+    let same = past_edge(pixel, -edge.across, threshold);
+    let front_at = select(other, same, is_front);
+    let back_at = select(same, other, is_front);
+    let own = source_at(pixel);
+    let front = source_at(front_at);
+    let back = source_at(back_at);
+    // The colour tells the share exactly where both surfaces differ and the pixel is a mixture of them; the shape is off by
+    // a tenth, so it only decides where the colour does not, and bounds what the colour may say.
+    let line = front - back;
+    let share = mixture_share(own, front, back);
+    let residual = own - back - line * share;
+    let scale = max(dot(line, line), 1e-6);
+    let largest = max(max(dot(front, front), dot(back, back)), 1e-6);
+    let told = smoothstep(SHARE_MIN_CONTRAST, SHARE_FULL_CONTRAST, sqrt(dot(line, line) / largest))
+        * (1.0 - smoothstep(EDGE_MIN_RESIDUAL, EDGE_MAX_RESIDUAL, dot(residual, residual) / scale));
+    let shape = select(edge.area, 1.0 - edge.area, is_front);
+    let edge_front = select(pixel + edge.across, pixel, is_front);
+    let outward = select(-edge.across, edge.across, is_front);
+    var mixed = 0.0;
+    for (var step = -1; step <= 1; step += 1) {
+        let at = edge_front + step * edge.across.yx;
+        if (coc_at(at, &inside) > threshold && coc_at(at + outward, &inside) <= threshold) {
+            // Where the depth misses the edge of the colour, the pixel across still shows the surface in front.
+            let missed = smoothstep(0.5, 0.75, mixture_share(source_at(at + outward), front, back));
+            mixed = max(mixed, max(missed, 1.0 - mixture_share(source_at(at), front, back)));
+        }
+    }
+    let antialiased = max(smoothstep(PURE_SHARE, 3.0 * PURE_SHARE, mixed), 1.0 - smoothstep(0.5 * PURE_AREA, PURE_AREA, edge.area));
+    // On the far side `edge_mixture` already took the share that the colour tells, and left out what is background.
+    let by_color = select(0.0, clamp(share, shape - SHAPE_MARGIN, shape + SHAPE_MARGIN), is_front);
+    // Rounding may take it past one, which the gather refuses.
+    let coverage = saturate(mix(shape, by_color, told * antialiased));
+    // A mixed colour holds the other surface as well.
+    let near_color = select(front, mix(own, front, told), is_front) * coverage;
+    let far_color = select(own, back, is_front);
+    if (is_front && foreground(own_coc)) {
+        for (var c = 0u; c < 4u; c += 1u) { prepared[output_i + c] = near_color[c]; }
+        prepared[output_i + 10u] = coverage;
+        return;
+    }
+    for (var c = 0u; c < 4u; c += 1u) {
+        prepared[output_i + c] = near_color[c];
+        prepared[output_i + 4u + c] = far_color[c];
+    }
+    prepared[output_i + 9u] = select(own_coc, coc_at(back_at, &inside), is_front);
+    prepared[output_i + 10u] = coverage;
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn initialize(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= params.width || gid.y >= params.height) { return; }
@@ -768,9 +919,11 @@ fn compose_layers(@builtin(global_invocation_id) gid: vec3<u32>) {
         prepared[output_i + 9u] = coc[pixel];
         prepared[output_i + 11u] = 1.0;
         compose_edge_mixture(vec2<i32>(gid.xy), output_i);
+        if (prepared[output_i + 10u] <= 0.0) { compose_edge_shape(vec2<i32>(gid.xy), output_i); }
         return;
     }
     continue_hidden(vec2<i32>(gid.xy), output_i);
+    if (near_coverage >= 1.0) { compose_edge_shape(vec2<i32>(gid.xy), output_i); }
     let behind = beside_silhouette(vec2<i32>(gid.xy));
     if (behind <= 0.0) { return; }
     // Behind, the surface reaches further than where it leaves the front: a disc over the end of one part would

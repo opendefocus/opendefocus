@@ -356,3 +356,75 @@ async fn hardware_three_near_surfaces_leave_no_odd_pixels() {
         }
     }
 }
+
+/// Share of pixel `(x, y)` that `inside` holds for, from 16 by 16 samples.
+fn sampled_share(x: usize, y: usize, inside: impl Fn(f32, f32) -> bool) -> f32 {
+    const SAMPLES: usize = 16;
+    let at = |pixel: usize, sample: usize| pixel as f32 + (sample as f32 + 0.5) / SAMPLES as f32;
+    let hits = (0..SAMPLES * SAMPLES)
+        .filter(|sample| inside(at(x, sample % SAMPLES), at(y, sample / SAMPLES)))
+        .count();
+    hits as f32 / (SAMPLES * SAMPLES) as f32
+}
+
+/// Renders a black subject before a background with one light and returns how much of the disc of that light it hides per
+/// pixel. `share` is the part of a pixel that the subject covers. Its colour is antialiased or, like its depth, `jagged`.
+async fn hidden_share(
+    share: impl Fn(usize, usize) -> f32,
+    jagged: bool,
+    quality: Quality,
+) -> Array2<f32> {
+    const LIGHT: (usize, usize) = (78, 64);
+    let frame = (SIDE, SIDE);
+    let subject = Array2::from_shape_fn(frame, |(y, x)| share(x, y));
+    let depth = subject.mapv(|share| f32::from(share >= 0.5));
+    let light = |x: usize, y: usize| x.abs_diff(LIGHT.0) <= 1 && y.abs_diff(LIGHT.1) <= 1;
+    let picture = |covered: &Array2<f32>| {
+        Array3::from_shape_fn((SIDE, SIDE, 4), |(y, x, channel)| match channel {
+            3 => 1.0,
+            _ if light(x, y) => 50.0,
+            _ => 0.02 * (1.0 - covered[[y, x]]),
+        })
+    };
+    let coc = depth.mapv(|subject| BACKGROUND_COC * (1.0 - subject));
+    let front = render(
+        picture(if jagged { &depth } else { &subject }),
+        coc,
+        quality,
+    )
+    .await;
+    let open = Array2::from_elem(frame, BACKGROUND_COC);
+    let behind = render(picture(&Array2::zeros(frame)), open, quality).await;
+    Array2::from_shape_fn(frame, |(y, x)| 1.0 - front[[y, x, 0]] / behind[[y, x, 0]])
+}
+
+#[tokio::test]
+#[ignore = "requires a hardware GPU"]
+/// The slanted edge of a sharp subject covers the disc of a light behind it by the share of each pixel that it covers, also
+/// where neither the depth nor the colour is antialiased. Its corners stay square.
+async fn hardware_a_slanted_silhouette_shows_no_stair_steps_before_a_light() {
+    for quality in [Quality::Accurate, Quality::Unified] {
+        let share = |x, y| sampled_share(x, y, |x, y| x < 41.3 + 0.4 * y);
+        for jagged in [false, true] {
+            let hidden = hidden_share(share, jagged, quality).await;
+            for y in 58..71 {
+                for x in 60..75 {
+                    let (hidden, share) = (hidden[[y, x]], share(x, y));
+                    assert!(
+                        (hidden - share).abs() < 0.3,
+                        "{quality:?}, jagged {jagged}: {hidden} for {share} at ({x}, {y})"
+                    );
+                }
+            }
+        }
+        let corner = |x: usize, y: usize| f32::from(x < 70 && y < 64);
+        let hidden = hidden_share(corner, true, quality).await;
+        for (y, x) in (58..71).flat_map(|y| (66..75).map(move |x| (y, x))) {
+            let (hidden, share) = (hidden[[y, x]], corner(x, y));
+            assert!(
+                (hidden - share).abs() < 0.02,
+                "{quality:?}, corner: {hidden} for {share} at ({x}, {y})"
+            );
+        }
+    }
+}
