@@ -16,13 +16,15 @@ const STATUS_MARGIN: (i8, i8) = (12, 6);
 ///
 /// The first line shows a dot for the state (red error, blue busy, grey changed, green up to
 /// date) and `status` with its full text on hover. The second line shows the error in red if
-/// there is one, otherwise a busy or dirty-state message, otherwise blank.
+/// there is one, otherwise a busy or dirty-state message, otherwise a link to the `newer` release,
+/// if any.
 pub(crate) fn status_bar(
     ui: &mut egui::Ui,
     status: &str,
     dirty: bool,
     busy: bool,
     error: Option<&str>,
+    newer: Option<&str>,
 ) {
     let ctx = ui.ctx().clone();
     let style = Arc::clone(ui.style());
@@ -53,6 +55,17 @@ pub(crate) fn status_bar(
                 ui.add(egui::Label::new(status).truncate())
                     .on_hover_text(status);
             });
+            #[cfg(not(target_arch = "wasm32"))]
+            if let (Some(version), None, false, false) = (newer, error, busy, dirty) {
+                ui.hyperlink_to(
+                    format!("OpenDefocus {version} is available"),
+                    opendefocus_update::RELEASES_URL,
+                );
+                return;
+            }
+            // The web viewer is always the version that is online.
+            #[cfg(target_arch = "wasm32")]
+            let _ = newer;
             let detail = error.unwrap_or(if busy {
                 "Processing…"
             } else if dirty {

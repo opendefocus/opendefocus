@@ -342,7 +342,7 @@ fn status_changes_preserve_viewer_area() {
         ),
         ("512 × 512", false, None),
     ] {
-        for busy in [false, true] {
+        for (busy, newer) in [(false, None), (false, Some("99.0.0")), (true, None)] {
             let mut viewer_area = egui::Rect::ZERO;
             let mut output = ctx.run_ui(
                 egui::RawInput {
@@ -353,7 +353,7 @@ fn status_changes_preserve_viewer_area() {
                     ..Default::default()
                 },
                 |ui| {
-                    status_bar(ui, status, dirty, busy, error);
+                    status_bar(ui, status, dirty, busy, error, newer);
                     viewer_area = ui.available_rect_before_wrap();
                 },
             );

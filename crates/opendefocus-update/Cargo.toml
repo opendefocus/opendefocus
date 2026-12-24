@@ -1,0 +1,16 @@
+[package]
+name = "opendefocus-update"
+description = "Looks for a newer OpenDefocus release"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
+
+[dev-dependencies]
+tempfile = { version = "3", default-features = false }
+
+[lints]
+workspace = true

@@ -188,6 +188,7 @@ Pass `depth=` for per-pixel blur and `bokeh=` for an aperture image. The setting
 | [opendefocus-ofx](crates/opendefocus-ofx) | OpenFX plugin |
 | [opendefocus-cli](crates/opendefocus-cli) | Command-line renderer |
 | [opendefocus-ui](crates/opendefocus-ui) | Image viewer, native and in the browser |
+| [opendefocus-update](crates/opendefocus-update) | Looks for a newer release |
 | [opendefocus-python](crates/opendefocus-python) | The `opendefocus` Python package |
 | [circle-of-confusion](crates/circle-of-confusion) | Blur size from depth and camera data, also for Python |
 | [bokeh-creator](crates/bokeh-creator) | Bokeh shape generator |

@@ -134,6 +134,7 @@ Rust 2024 workspace, stable Rust 1.95+. No Protoc, C++ compiler or CMake.
 | --- | --- |
 | `crates/opendefocus` | Public API, settings (`src/datamodel/`, GPU struct in `src/convolve_settings.rs`), WGPU orchestration, WGSL in `src/kernel/shaders/`. f32 RGBA only. Features: `wgpu` (default), `serde`. |
 | `crates/opendefocus-ofx` | OpenFX plugin (`cdylib`). OFX API hand-declared in `src/ofx_sys.rs`; no bindgen. |
+| `crates/opendefocus-update` | Looks for a newer release, for the plugin, the CLI and the viewer. |
 | `crates/opendefocus-cli`, `crates/opendefocus-ui` | Standalone renderer and measurements; viewer. |
 | `crates/opendefocus-python` | The `opendefocus` Python package on PyPI (PyO3, maturin): renders NumPy arrays. Not published to crates.io. |
 | `crates/circle-of-confusion`, `bokeh-creator`, `image-ndarray` | Independently versioned support libraries. |
