@@ -94,6 +94,7 @@ fn light(y: usize, x: usize, coc: f32) -> Highlight {
         radius: coc.abs(),
         coc,
         rgba: [40.0, 40.0, 40.0, 0.0],
+        ..Highlight::default()
     }
 }
 

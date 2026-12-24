@@ -9,6 +9,10 @@ use std::f32::consts::FRAC_PI_4;
 /// entirely. Up to the first number a frame is drawn as before.
 const CROWD: [f32; 2] = [64.0, 128.0];
 
+/// What a highlight counts for, in quarters: one of a light of several pixels draws one disc, where a point draws up to
+/// four.
+const QUARTERS: [u32; 2] = [4, 1];
+
 /// Weights of the pixels up to one away along an axis, over which the light left to the gather is spread. The gather
 /// samples a disc, and samples that hit or miss single bright pixels gave it a fine texture.
 const SPREAD: [f32; 3] = [0.25, 0.5, 0.25];
@@ -27,10 +31,10 @@ pub(super) fn thin_out(
     if highlights.len() as f32 <= CROWD[0] {
         return highlights;
     }
-    // Entry (y, x) counts the highlights above row y and left of column x.
+    // Entry (y, x) counts the highlights, in quarters, above row y and left of column x.
     let mut counts = Array2::<u32>::zeros((height + 1, width + 1));
     for highlight in &highlights {
-        counts[[highlight.y + 1, highlight.x + 1]] = 1;
+        counts[[highlight.y + 1, highlight.x + 1]] = QUARTERS[usize::from(highlight.wide)];
     }
     for y in 1..=height {
         let mut row = 0;
@@ -51,7 +55,12 @@ pub(super) fn thin_out(
             let right = (highlight.x + reach + 1).min(width);
             let square = (counts[[bottom, right]] + counts[[top, left]])
                 - (counts[[top, right]] + counts[[bottom, left]]);
-            let kept = 1.0 - smoothstep(CROWD[0], CROWD[1], FRAC_PI_4 * square as f32);
+            let kept = 1.0
+                - smoothstep(
+                    CROWD[0],
+                    CROWD[1],
+                    FRAC_PI_4 * square as f32 / QUARTERS[0] as f32,
+                );
             if kept < 1.0 {
                 spread(&highlight, 1.0 - kept, rgba, coc);
             }
