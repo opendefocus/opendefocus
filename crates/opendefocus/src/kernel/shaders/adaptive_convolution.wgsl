@@ -179,6 +179,7 @@ override LENS_FLAGS: u32 = 0u;
 override NON_UNIFORM_FLAGS: u32 = 0u;
 
 const CHANNEL_MASK: u32 = 0x0fu;
+const GLOBAL_IS_2D: u32 = 0x01u;
 const GLOBAL_SIMPLE_DISC: u32 = 0x02u;
 const GLOBAL_USE_NON_UNIFORM: u32 = 0x08u;
 const GLOBAL_INVERSE_FOREGROUND: u32 = 0x10u;
@@ -902,6 +903,13 @@ fn aperture_texel(uv: vec2<f32>, level: u32, lod: f32) -> vec4<f32> {
     return texel;
 }
 
+// Direction in which the image of the aperture runs against the distance to a source on `side` of the focus: a light
+// behind the focus shows it upright, and one in front of it (above zero) turned by half a turn with the inverted
+// foreground, as its rays have not crossed yet. A 2D frame lies on no side, and keeps the bokeh as it was drawn.
+fn aperture_turn(side: f32) -> f32 {
+    return select(-1.0, 1.0, side > 0.0 && (lens_flags() & (GLOBAL_INVERSE_FOREGROUND | GLOBAL_IS_2D)) == GLOBAL_INVERSE_FOREGROUND);
+}
+
 fn aperture_sample(radius: f32, distance: vec2<f32>, footprint: f32) -> vec4<f32> {
     if PLAIN_CIRCLE || (lens_flags() & GLOBAL_SIMPLE_DISC) != 0u {
         var sample_distance = distance * pixel_aspect_scale();
@@ -920,11 +928,7 @@ fn aperture_sample(radius: f32, distance: vec2<f32>, footprint: f32) -> vec4<f32
     let resolution = vec2<f32>(lens.filter_resolution);
     let diameter = max(abs(radius) * 2.0, 1.0) * aperture_extent();
     let scale = pixel_aspect_scale();
-    var coordinates = -(distance * scale) * (resolution / diameter) + resolution * 0.5;
-    if radius > 0.0 && (lens_flags() & GLOBAL_INVERSE_FOREGROUND) != 0u {
-        coordinates -= vec2<f32>(1.0);
-    }
-    let uv = coordinates / resolution;
+    let uv = vec2<f32>(0.5) + aperture_turn(radius) * (distance * scale) / diameter;
     let normalized = (uv - vec2<f32>(0.5)) * 2.0;
     if dot(normalized, normalized) >= 1.0 { return vec4<f32>(0.0); }
     let max_scale = max(diameter.x / (resolution.x * scale.x), diameter.y / (resolution.y * scale.y));
@@ -1554,11 +1558,6 @@ fn aperture_node_class_unweighted(
         let uy = ratio_interval(source_y, scale_interval(diameter, extent.y));
         var uv_min = vec2<f32>(0.5 - ux.hi, 0.5 - uy.hi);
         var uv_max = vec2<f32>(0.5 - ux.lo, 0.5 - uy.lo);
-        if (lens_flags() & GLOBAL_INVERSE_FOREGROUND) != 0u && sign_value > 0.0 {
-            let shift = 1.0 / vec2<f32>(lens.filter_resolution);
-            uv_min -= shift;
-            uv_max -= shift;
-        }
         let uv_padding = max(max(abs(uv_min), abs(uv_max)), vec2<f32>(1.0)) * (16.0 * 1.1920929e-7);
         uv_min -= uv_padding;
         uv_max += uv_padding;
@@ -1591,12 +1590,6 @@ fn aperture_node_class_unweighted(
         var uy = ratio_interval(source_y, scale_interval(diameter, extent.y));
         var uv_min = vec2<f32>(0.5 - ux.hi, 0.5 - uy.hi);
         var uv_max = vec2<f32>(0.5 - ux.lo, 0.5 - uy.lo);
-        if (lens_flags() & GLOBAL_INVERSE_FOREGROUND) != 0u && sign_value * scale > 0.0 {
-            if lens.filter_resolution.x == 0u || lens.filter_resolution.y == 0u { continue; }
-            let shift = 1.0 / vec2<f32>(lens.filter_resolution);
-            uv_min -= shift;
-            uv_max -= shift;
-        }
         let uv_padding = max(max(abs(uv_min), abs(uv_max)), vec2<f32>(1.0)) * (16.0 * 1.1920929e-7);
         uv_min -= uv_padding;
         uv_max += uv_padding;
@@ -1838,9 +1831,9 @@ fn quad_color(node: IntegralNode, weights: vec4<f32>, near_front: bool) -> vec4<
     return quad_color_channels(node, mat4x4<f32>(weights, weights, weights, weights), near_front);
 }
 
-// Aperture phase of a disc source per pixel of radius.
+// Phase of a disc source per pixel of radius. A bokeh image has none.
 fn disc_phase(sign_value: f32) -> vec2<f32> {
-    if sign_value <= 0.0 { return vec2<f32>(0.0); }
+    if sign_value <= 0.0 || (!PLAIN_CIRCLE && (lens_flags() & GLOBAL_SIMPLE_DISC) == 0u) { return vec2<f32>(0.0); }
     if (lens_flags() & GLOBAL_INVERSE_FOREGROUND) != 0u && lens.filter_resolution.x > 0u && lens.filter_resolution.y > 0u {
         return 2.0 / vec2<f32>(lens.filter_resolution);
     }
@@ -2604,15 +2597,15 @@ fn is_image_edge(node: IntegralNode, index: u32, near_tree: bool, potential_radi
 // Mean aperture weight of the pixels of a square node of `side` pixels whose
 // centre lies at `middle` from the destination, through a disc of `radius`:
 // the samples the exact walk takes, in one loop that every pixel of a tile
-// runs alike.
-fn image_edge_weight(middle: vec2<f32>, side: u32, radius: f32, texels: f32) -> vec4<f32> {
+// runs alike. `turn` is the `aperture_turn`.
+fn image_edge_weight(middle: vec2<f32>, side: u32, radius: f32, texels: f32, turn: f32) -> vec4<f32> {
     var sum = vec4<f32>(0.0);
     let lod = max(log2(texels), 0.0);
-    let step = 1.0 / (2.0 * radius);
-    let first = vec2<f32>(0.5) - (middle - 0.5 * f32(side - 1u)) * step;
+    // Whole pixels, so that a sample does not depend on the node that holds it.
+    let first = middle - 0.5 * f32(side - 1u);
     for (var y = 0u; y < side; y++) {
         for (var x = 0u; x < side; x++) {
-            let uv = first - vec2<f32>(f32(x), f32(y)) * step;
+            let uv = vec2<f32>(0.5) + turn * (first + vec2<f32>(f32(x), f32(y))) / (2.0 * radius);
             let normalized = 2.0 * uv - vec2<f32>(1.0);
             // The exact walk clips its samples to the disc; the aperture texture is not.
             if dot(normalized, normalized) < 1.0 { sum += aperture_texel(uv, 0u, lod); }
@@ -2667,16 +2660,15 @@ fn image_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potentia
     let tile_center = 0.5 * (tile_low + tile_high);
     let groups = image_groups(tile, near_tree, potential);
     let share = GROUP_TOLERANCE * PI * groups.mean_weight * select(1.0, potential_radius * potential_radius, potential) * scale * scale;
-    var shift = vec2<f32>(0.0);
-    if sign_value > 0.0 && (lens_flags() & GLOBAL_INVERSE_FOREGROUND) != 0u { shift = 2.0 * aperture_extent() / (vec2<f32>(lens.filter_resolution) * pixel_aspect_scale()); }
+    let turn = aperture_turn(sign_value);
     let count = tree_length();
     var reference = 0u;
     while reference < count {
         let node = load_node(reference, near_tree);
         let coc_min = select(node.coc_min, potential_radius, potential) * scale;
         let coc_max = select(node.coc_max, potential_radius, potential) * scale;
-        let node_low = vec2<f32>(node.bounds.xy) + shift * coc_min;
-        let node_high = vec2<f32>(node.bounds.zw - vec2<u32>(1u)) + shift * coc_max;
+        let node_low = vec2<f32>(node.bounds.xy);
+        let node_high = vec2<f32>(node.bounds.zw - vec2<u32>(1u));
         let lo = node_low - tile_high;
         let hi = node_high - tile_low;
         let closest = max(max(lo, vec2<f32>(0.0)), -hi);
@@ -2695,7 +2687,7 @@ fn image_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potentia
             let offset = node_center - tile_center;
             let skew = length(offset) * (coc_max - coc_min) / coc_min;
             let deviation = image_weight_deviation(
-                vec2<f32>(0.5) - offset / (2.0 * radius), f32(extent.x),
+                vec2<f32>(0.5) + turn * offset / (2.0 * radius), f32(extent.x),
                 skew, texels, groups.last_lod,
             );
             if skew <= GROUP_MAX_SKEW && deviation >= 0.0 && (extent.x == 2u || deviation <= GROUP_MAX_DEVIATION * groups.mean_weight) {
@@ -2713,7 +2705,7 @@ fn image_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potentia
                 }
                 if deviation * spread <= share {
                     let middle = node_center - vec2<f32>(destination);
-                    let weight = image_mean_weight(vec2<f32>(0.5) - middle / (2.0 * radius), extent.x, radius, texels) * channels;
+                    let weight = image_mean_weight(vec2<f32>(0.5) + turn * middle / (2.0 * radius), extent.x, radius, texels) * channels;
                     if potential {
                         let inverse = 1.0 / (radius * radius);
                         result.premul += node.occupied_area * inverse * weight;
@@ -2732,7 +2724,7 @@ fn image_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potentia
             var radius = potential_radius * scale;
             if !potential { radius = clamp(sqrt(node.occupied_area / node.weighted_valid) * scale, coc_min, coc_max); }
             let middle = 0.5 * (node_low + node_high) - vec2<f32>(destination);
-            let weight = image_edge_weight(middle, extent.x, radius, resolution / (2.0 * radius)) * channels;
+            let weight = image_edge_weight(middle, extent.x, radius, resolution / (2.0 * radius), turn) * channels;
             if potential {
                 let inverse = 1.0 / (radius * radius);
                 result.premul += node.occupied_area * inverse * weight;
@@ -2980,9 +2972,6 @@ fn integrate_local(destination: vec2<u32>, origin: vec2<u32>, extent: vec2<u32>)
         } else {
             local_support_radius += length(settings.radius.zw * 2.0);
         }
-    } else if (lens_flags() & GLOBAL_INVERSE_FOREGROUND) != 0u &&
-              lens.filter_resolution.x > 0u && lens.filter_resolution.y > 0u {
-        local_support_radius += length(4.0 / vec2<f32>(lens.filter_resolution));
     }
     if frame.x == 1u && frame.y == 1u { return local_leaf(vec2<u32>(0u), destination, origin); }
     let node_count = tree_length();
@@ -3763,8 +3752,7 @@ fn far_tile_reach(x: u32, y: u32) -> f32 {
 }
 
 // The tile radii ignore the aperture phase, which shifts a near source by its
-// radius times this scale: the inverse-foreground phase of the disc, or one
-// filter texel of an image aperture.
+// radius times this scale.
 fn near_phase_scale() -> f32 {
     var scale = length(settings.radius.zw);
     if lens.filter_resolution.x > 0u && lens.filter_resolution.y > 0u {
