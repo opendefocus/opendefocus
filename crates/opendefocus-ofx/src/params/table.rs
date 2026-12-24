@@ -20,6 +20,8 @@ mod input_encoding;
 mod iris;
 mod onion_rings;
 mod shimmer;
+/// Rows that choose what the output shows.
+mod view;
 mod vignetting;
 /// Rows of the water drops group.
 mod water_drops;
@@ -32,6 +34,8 @@ pub use input_encoding::INPUT_ENCODING_PARAM;
 ///
 /// Defaults must equal the matching fields of `Settings::default()`.
 pub const PARAMS: &[ParamDef] = &[
+    view::VIEW,
+    view::SIDE,
     ParamDef {
         name: "defocusMode",
         label: "Defocus Mode",

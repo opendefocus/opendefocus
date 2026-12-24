@@ -108,11 +108,20 @@ fn filter_mode_conversions_skip_two() {
 
 #[test]
 /// Verifies result mode raw values, names and conversions.
-fn result_mode_conversions_cover_both_modes() {
-    assert_eq!(ResultMode::try_from(1), Ok(ResultMode::FocalPlaneSetup));
-    assert_eq!(ResultMode::try_from(2), Err(UnknownEnumValue(2)));
-    assert!(ResultMode::is_valid(0));
-    assert!(!ResultMode::is_valid(2));
+fn result_mode_conversions_cover_every_mode() {
+    for (value, mode) in [
+        (0, ResultMode::Result),
+        (1, ResultMode::FocalPlaneSetup),
+        (2, ResultMode::Bokeh),
+        (3, ResultMode::BokehGrid),
+    ] {
+        assert_eq!(ResultMode::try_from(value), Ok(mode));
+        assert_eq!(i32::from(mode), value);
+        assert!(ResultMode::is_valid(value));
+        assert_eq!(ResultMode::from_str_name(mode.as_str_name()), Some(mode));
+    }
+    assert_eq!(ResultMode::try_from(4), Err(UnknownEnumValue(4)));
+    assert!(!ResultMode::is_valid(4));
     assert_eq!(
         ResultMode::FocalPlaneSetup.as_str_name(),
         "FOCAL_PLANE_SETUP"

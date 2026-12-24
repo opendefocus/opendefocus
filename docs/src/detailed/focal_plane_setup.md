@@ -9,4 +9,4 @@ The **Protect** parameter sets the width of an in-focus band around the focal pl
 ---
 
 ## Setting the focal plane
-Set **Focal Plane** to the depth you want in focus. With Use Camera on, it must be a positive distance in the **World Unit**. The plugin has no focal plane preview, so the output always shows the defocus.
+Set **Focal Plane** to the depth you want in focus. With Use Camera on, it must be a positive distance in the **World Unit**. To see which parts are in focus, set **View** to [Focus](views.md#focus).

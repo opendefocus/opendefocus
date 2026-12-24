@@ -12,8 +12,8 @@ use std::ffi::CString;
 use ndarray::{Array2, Array3, Axis, s};
 use opendefocus::OpenDefocusRenderer;
 use opendefocus::datamodel::defocus::DefocusMode;
-use opendefocus::datamodel::render::FilterMode;
 use opendefocus::datamodel::render::RenderSpecs;
+use opendefocus::datamodel::render::{FilterMode, ResultMode};
 use opendefocus::datamodel::{IVector4, Settings, UVector2, Vector2};
 
 use crate::camera::read_connected_camera;

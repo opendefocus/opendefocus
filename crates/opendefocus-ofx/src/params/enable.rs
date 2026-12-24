@@ -154,6 +154,12 @@ pub unsafe fn sync_enabled(param_set: OfxParamSetHandle) -> Result<()> {
         // SAFETY: as above.
         unsafe { set_enabled(&suites, param_set, name, custom) }?;
     }
+    // The side applies to the bokeh grid (choice index 2) only.
+    // SAFETY: as above.
+    let view = unsafe { param_handle(&suites, param_set, "view") }?;
+    let shows_grid = param_get_i32(view, 0.0)? == 2;
+    // SAFETY: as above.
+    unsafe { set_enabled(&suites, param_set, "viewSide", shows_grid) }?;
     // The bokeh shape knobs apply to the Disc and Blade filters (choice index 1 and 2), and
     // the blade count only to Blade (index 2). The Simple filter (index 0) and the Image filter
     // (index 3) ignore them all.

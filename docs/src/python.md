@@ -73,6 +73,7 @@ The [user guide](./user_guide.md) names the plugin parameters. These are the mat
 
 | Parameter | Setting |
 | --- | --- |
+| View | `render.result_mode`, `render.bokeh_grid_in_front` |
 | Defocus Mode | Set by passing `depth` |
 | Size, Max Size | `defocus.circle_of_confusion.size`, `.max_size` |
 | Focal Plane, Protect | `defocus.circle_of_confusion.focal_plane`, `.protect` |
