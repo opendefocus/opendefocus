@@ -22,8 +22,12 @@ use opendefocus::{
 use serde_json::json;
 use std::{
     path::{Path, PathBuf},
-    time::Instant,
+    time::{Duration, Instant},
 };
+
+/// Time that shaders compile before the user is told, so that shaders that the driver kept print nothing.
+#[cfg(feature = "gpu")]
+const COMPILE_PATIENCE: Duration = Duration::from_millis(300);
 
 /// Runs the CLI without GPU support: prints settings for `--dump-settings`, otherwise fails.
 ///
@@ -87,6 +91,18 @@ fn load_layers(args: &Args, size: (usize, usize)) -> Result<Vec<Layer>> {
         .collect()
 }
 
+/// Says on standard error that shaders compile, if they still do after [`COMPILE_PATIENCE`], as that holds up the first
+/// frame.
+#[cfg(feature = "gpu")]
+fn tell_of_long_compilation() {
+    std::thread::spawn(|| {
+        std::thread::sleep(COMPILE_PATIENCE);
+        if opendefocus::is_compiling_shaders() {
+            eprintln!("Compiling shaders; the first render takes longer");
+        }
+    });
+}
+
 /// Runs one render from validated arguments: loads inputs, renders `--repeat` frames,
 /// writes the output, optional preview and classifier overlay, and prints the JSON report.
 ///
@@ -148,6 +164,7 @@ pub async fn run(args: Args) -> Result<()> {
     }
     let load_ms = load_start.elapsed().as_secs_f64() * 1000.0;
     let init_start = Instant::now();
+    tell_of_long_compilation();
     let mut renderer = OpenDefocusRenderer::new(&mut settings).await?;
     if let Some(dirt) = &dirt {
         renderer = renderer.with_lens_dirt(dirt)?;

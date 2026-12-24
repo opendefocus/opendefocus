@@ -334,6 +334,36 @@ fn message_error_passes_its_text_through_the_message_suite() {
     );
 }
 
+/// Checks that a message stays on the effect until it is cleared, and that a host without the suite is no harm.
+#[test]
+fn persistent_message_stays_until_it_is_cleared() {
+    use opendefocus_ofx::ofx_sys::{OFX_MESSAGE_MESSAGE, OfxImageEffectHandle};
+    use opendefocus_ofx::suites::{
+        clear_persistent_message, set_persistent_message, stored_suites,
+    };
+
+    let set = |session: &Session| {
+        assert_eq!(session.load(), OFX_STAT_OK);
+        let effect = session.effect() as OfxImageEffectHandle;
+        let suites = stored_suites().expect("suites");
+        let set = set_persistent_message(&suites, effect, OFX_MESSAGE_MESSAGE, c"compiling");
+        (suites, effect, set)
+    };
+    {
+        let session = Session::new(&[]);
+        let (suites, effect, result) = set(&session);
+        assert_eq!(result, Ok(()));
+        assert_eq!(
+            session.persistent_message(),
+            Some(("OfxMessageMessage".to_string(), "compiling".to_string()))
+        );
+        assert_eq!(clear_persistent_message(&suites, effect), Ok(()));
+        assert_eq!(session.persistent_message(), None);
+    }
+    let session = Session::new(&["OfxMessageSuite"]);
+    assert!(set(&session).2.is_err());
+}
+
 /// Checks that an image stored on a clip is returned by the image-effect suite with its bounds and pixels.
 #[test]
 fn clip_image_round_trip_through_the_image_effect_suite() {

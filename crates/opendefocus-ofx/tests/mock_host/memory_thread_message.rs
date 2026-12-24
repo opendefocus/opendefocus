@@ -82,16 +82,16 @@ pub(super) fn multi_thread_suite() -> &'static OfxMultiThreadSuiteV1 {
     })
 }
 
-/// Records one message: the format is what the caller passed, and for `%s` the text.
+/// Returns the kind and the text of one message: the format is what the caller passed, and for `%s` the text.
 ///
 /// # Safety
 ///
 /// `format` must be a valid NUL-terminated string; `text` a valid string when the format is `%s`.
-pub(super) unsafe fn record_message(
+pub(super) unsafe fn message_parts(
     kind: *const c_char,
     format: *const c_char,
     text: *const c_char,
-) -> OfxStatus {
+) -> (String, String) {
     // SAFETY: forwarded from this function's contract.
     let (kind, format) = unsafe {
         (
@@ -107,38 +107,70 @@ pub(super) unsafe fn record_message(
     } else {
         format
     };
-    with(|s| s.last_message = Some((kind, body)));
+    (kind, body)
+}
+
+/// Defines the host function `$name` for a variadic message slot, which hands its kind and text to `$record`.
+///
+/// The variadic text is the fifth argument, except on Apple arm64, where it is the first stack argument after `x0..x3`
+/// and `x4..x7`.
+macro_rules! message_receiver {
+    ($name:ident, $record:expr) => {
+        #[cfg(not(all(target_vendor = "apple", target_arch = "aarch64")))]
+        pub(super) unsafe extern "C" fn $name(
+            _handle: *mut c_void,
+            kind: *const c_char,
+            _id: *const c_char,
+            format: *const c_char,
+            text: *const c_char,
+        ) -> OfxStatus {
+            // SAFETY: forwarded from the host contract.
+            with(|s| $record(s, unsafe { message_parts(kind, format, text) }));
+            OFX_STAT_OK
+        }
+
+        #[cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
+        pub(super) unsafe extern "C" fn $name(
+            _handle: *mut c_void,
+            kind: *const c_char,
+            _id: *const c_char,
+            format: *const c_char,
+            _x4: usize,
+            _x5: usize,
+            _x6: usize,
+            _x7: usize,
+            text: *const c_char,
+        ) -> OfxStatus {
+            // SAFETY: forwarded from the host contract.
+            with(|s| $record(s, unsafe { message_parts(kind, format, text) }));
+            OFX_STAT_OK
+        }
+    };
+}
+
+message_receiver!(message_receiver, |s: &mut State, message| s.last_message =
+    Some(message));
+message_receiver!(persistent_receiver, |s: &mut State, message| s
+    .persistent_message =
+    Some(message));
+
+/// Host function `clearPersistentMessage`.
+pub(super) unsafe extern "C" fn clear_persistent(_handle: *mut c_void) -> OfxStatus {
+    with(|s| s.persistent_message = None);
     OFX_STAT_OK
 }
 
-/// Message receiver. The variadic text is the fifth argument.
-#[cfg(not(all(target_vendor = "apple", target_arch = "aarch64")))]
-pub(super) unsafe extern "C" fn message_receiver(
-    _handle: *mut c_void,
-    kind: *const c_char,
-    _id: *const c_char,
-    format: *const c_char,
-    text: *const c_char,
-) -> OfxStatus {
-    // SAFETY: forwarded from the host contract.
-    unsafe { record_message(kind, format, text) }
-}
-
-/// Apple arm64 receiver: `text` is the first stack argument after `x0..x3` and `x4..x7`.
-#[cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
-pub(super) unsafe extern "C" fn message_receiver(
-    _handle: *mut c_void,
-    kind: *const c_char,
-    _id: *const c_char,
-    format: *const c_char,
-    _x4: usize,
-    _x5: usize,
-    _x6: usize,
-    _x7: usize,
-    text: *const c_char,
-) -> OfxStatus {
-    // SAFETY: forwarded from the host contract.
-    unsafe { record_message(kind, format, text) }
+/// Returns version 2 of the mock message suite, built once and shared.
+pub(super) fn message_suite_v2() -> &'static OfxMessageSuiteV2 {
+    static SUITE: OnceLock<OfxMessageSuiteV2> = OnceLock::new();
+    SUITE.get_or_init(|| OfxMessageSuiteV2 {
+        message: message_suite().message,
+        // SAFETY: as in `message_suite`.
+        setPersistentMessage: unsafe {
+            transmute::<*const (), _>(persistent_receiver as *const ())
+        },
+        clearPersistentMessage: clear_persistent,
+    })
 }
 
 /// Returns the mock message suite table, built once and shared.

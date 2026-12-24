@@ -2,6 +2,7 @@
 //! and the flares over the finished picture.
 use super::water::WaterParams;
 use super::{Bindable, WgpuRunner, buffer_entry, view_entry};
+use crate::compiling::Compilation;
 use crate::error::Result;
 use crate::post::water::ALIGNMENT;
 use crate::post::wet_lens::{CaughtLight, Light, WetLens};
@@ -102,6 +103,12 @@ fn share_grains(lights: &mut [Light], total: u32) -> (u32, f32) {
 }
 
 impl WgpuRunner {
+    /// Returns the pipelines of this effect, compiling them on first use.
+    pub(super) fn wet_lens_pipelines(&self) -> &WetLensPipelines {
+        self.wet_lens
+            .get_or_init(|| Compilation::during(|| WetLensPipelines::new(&self.device)))
+    }
+
     /// Puts the water of `wet` in front of `picture`, a window of the finished frame whose first texel is at the
     /// full-frame pixel `origin`. `caught` is the light of the whole frame, which about `grains` grains carry.
     ///
@@ -145,9 +152,7 @@ impl WgpuRunner {
             counts: [count, planes.len() as u32, smudges.len() as u32, texels[0]],
             mean: [red, green, blue, wet.film()],
         };
-        let pipelines = self
-            .wet_lens
-            .get_or_init(|| WetLensPipelines::new(&self.device));
+        let pipelines = self.wet_lens_pipelines();
         let uniform = self.uniform_buffer("Wet lens parameters", bytemuck::bytes_of(&params));
         let water = WaterParams::of_picture(size);
         let water = self.uniform_buffer("Wet lens picture", bytemuck::bytes_of(&water));

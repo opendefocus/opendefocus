@@ -71,6 +71,8 @@ pub(super) struct State {
     pub(super) clips: Vec<Clip>,
     pub(super) omitted: Vec<String>,
     pub(super) last_message: Option<(String, String)>,
+    /// The message that stays on the effect, if any.
+    pub(super) persistent_message: Option<(String, String)>,
     pub(super) images_released: usize,
     pub(super) images_fetched: usize,
     /// The mock Nuke camera, when the session was started with one. Its suite is offered only then.

@@ -3,6 +3,7 @@
 
 use opendefocus::Layer;
 
+use super::compiling::compile_notice;
 use super::{
     Array3, CLIP_BOKEH, CLIP_LENS_DIRT, CLIP_OUTPUT, COMPONENTS_ALPHA, COMPONENTS_RGBA,
     DefocusMode, Failure, FetchedPicture, FilterMode, HostSuites, Image, InputEncoding, Instance,
@@ -318,9 +319,13 @@ pub(super) fn draw(
         render_region: top_down(window, origin),
     };
     let empty = (request.height(), request.width(), 4);
+    let notice = compile_notice(suites, effect);
     let result = run_until_aborted(
         &turn,
-        || check_abort(suites, effect),
+        || {
+            notice.update(opendefocus::is_compiling_shaders());
+            check_abort(suites, effect)
+        },
         || {
             pollster::block_on(render_pictures(
                 renderer,
@@ -333,6 +338,7 @@ pub(super) fn draw(
     )?
     .map_err(|error| Failure::Message(format!("OpenDefocus render failed: {error} {context}")))?
     .unwrap_or_else(|| Array3::zeros(empty));
+    drop(notice);
     drop(turn);
     check_abort(suites, effect)?;
 

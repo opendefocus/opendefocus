@@ -9,6 +9,7 @@ use super::{
     disc_shift, near_map::array_view, view_entry,
 };
 use crate::abort::get_aborted;
+use crate::compiling::Compilation;
 use crate::convolve_settings::ConvolveSettings;
 use crate::error::{Error, Result};
 use crate::renders::resize::MipmapBuffer;
@@ -437,16 +438,18 @@ impl WgpuRunner {
     }
 
     /// Returns the disc pipelines for `lens`, or for `plain` discs without one, creating them on first use.
-    fn disc_pipelines(&self, lens: LensSpecialization, plain: bool) -> DiscPipelines {
+    pub(super) fn disc_pipelines(&self, lens: LensSpecialization, plain: bool) -> DiscPipelines {
         // A poisoned lock still holds a valid cache: entries are inserted whole.
         self.discs
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entry((lens, plain))
             .or_insert_with(|| {
-                let [measure, draw] = ["measure_discs", "draw_discs"]
-                    .map(|entry| Self::create_disc_pipeline(&self.device, entry, lens, plain));
-                DiscPipelines { measure, draw }
+                Compilation::during(|| {
+                    let [measure, draw] = ["measure_discs", "draw_discs"]
+                        .map(|entry| Self::create_disc_pipeline(&self.device, entry, lens, plain));
+                    DiscPipelines { measure, draw }
+                })
             })
             .clone()
     }

@@ -524,6 +524,12 @@ impl Session {
         with(|s| s.last_message.clone())
     }
 
+    /// Returns the message that stays on the effect as its (type, text) pair, if there is one.
+    #[must_use]
+    pub fn persistent_message(&self) -> Option<(String, String)> {
+        with(|s| s.persistent_message.clone())
+    }
+
     /// Returns how many clip images the plugin has released in this session.
     #[must_use]
     pub fn images_released(&self) -> usize {

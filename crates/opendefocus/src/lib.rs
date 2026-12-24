@@ -8,6 +8,8 @@
 pub mod abort;
 /// Map of the rays of a disc under coma.
 mod coma;
+/// Count of the shaders that compile.
+mod compiling;
 /// Error type and `Result` alias returned by the public API.
 mod error;
 /// Bend of the plane of focus towards the corners.
@@ -54,6 +56,7 @@ mod view;
 /// Background workers that execute adaptive blocks and previews.
 mod worker;
 
+pub use compiling::is_compiling_shaders;
 pub use error::{Error, Result};
 pub use layer::{Layer, MAX_LAYERS};
 pub use lens_presets::{LENS_PRESETS, LensPreset};

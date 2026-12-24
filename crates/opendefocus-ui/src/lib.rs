@@ -51,6 +51,8 @@ use std::{
 
 use web_time::Instant;
 
+/// Time between two looks at what a render does, for the status bar.
+const ACTIVITY_INTERVAL: Duration = Duration::from_millis(100);
 /// Quiet time after a keyboard or typed edit before it renders automatically or cancels a stale render.
 const EDIT_DEBOUNCE: Duration = Duration::from_millis(150);
 
@@ -678,6 +680,19 @@ impl Viewer {
             && self.settings.render.filter.mode() == FilterMode::BokehCreator
     }
 
+    /// Returns what the worker does now, or `None` when it waits.
+    fn activity(&self) -> Option<&'static str> {
+        // A browser compiles in the background without telling, so there the first render counts as compiling.
+        let first_in_browser = cfg!(target_arch = "wasm32") && self.rendered.is_none();
+        self.busy.then(|| {
+            if self.rendering && (first_in_browser || opendefocus::is_compiling_shaders()) {
+                "Compiling shaders. The first render takes longer."
+            } else {
+                "Processing…"
+            }
+        })
+    }
+
     /// Returns true when an image is loaded or the filter preview can run.
     fn can_render(&self) -> bool {
         self.original.is_some() || self.filter_preview_only()
@@ -694,7 +709,7 @@ impl eframe::App for Viewer {
             ui,
             &self.status,
             self.dirty,
-            self.busy,
+            self.activity(),
             self.error.as_deref(),
             self.newer.get().map(String::as_str),
         );
@@ -762,6 +777,10 @@ impl eframe::App for Viewer {
         let dragging = ctx.input(|i| i.pointer.any_down());
         if let Some(wait) = self.schedule_auto_render(dragging) {
             ctx.request_repaint_after(wait);
+        }
+        if self.rendering {
+            // Compiling starts and ends without a result to wake the viewer.
+            ctx.request_repaint_after(ACTIVITY_INTERVAL);
         }
     }
 }

@@ -2,6 +2,7 @@
 //! bloom scatter passes, in one submission.
 use super::{PostParams, WgpuRunner};
 use crate::abort::get_aborted;
+use crate::compiling::Compilation;
 use crate::error::{Error, Result};
 use crate::post::{Aberration, BLOOM_KNEE, Scatter, ScatterPass};
 use crate::runners::wgpu::recorder::PassRecorder;
@@ -132,6 +133,12 @@ struct Step<'a> {
 }
 
 impl WgpuRunner {
+    /// Returns the pipelines of this effect, compiling them on first use.
+    pub(super) fn post_pipelines(&self) -> &PostPipelines {
+        self.post
+            .get_or_init(|| Compilation::during(|| PostPipelines::new(&self.device)))
+    }
+
     /// Runs the post pass on `image`, a window of the frame: first the lateral chromatic aberration `lateral`, given
     /// with the full-frame position of the window's first texel, then the scatter `passes`, which move a share of the light into the halo of each in turn; only RGB changes, and light
     /// beyond the window is not scattered into it. Texels beyond the window
@@ -161,7 +168,7 @@ impl WgpuRunner {
         if get_aborted() {
             return Err(Error::AdaptiveCancelled);
         }
-        let pipelines = self.post.get_or_init(|| PostPipelines::new(&self.device));
+        let pipelines = self.post_pipelines();
         let view = image.view();
         let rgba = rgba_from_view(&view);
         let frame_buffer = || {

@@ -1,5 +1,6 @@
 //! Dispatches the water drops: a mip chain of the picture before the blur, and what every drop shows of it.
 use super::{Bindable, WgpuRunner, buffer_entry, recorder::PassRecorder, view_entry};
+use crate::compiling::Compilation;
 use crate::error::{Error, Result};
 use crate::post::water::{ALIGNMENT, LEVELS, WaterDrops};
 use ndarray::{Array3, ArrayView3};
@@ -77,6 +78,12 @@ impl WaterPipelines {
 }
 
 impl WgpuRunner {
+    /// Returns the pipelines of this effect, compiling them on first use.
+    pub(super) fn water_pipelines(&self) -> &WaterPipelines {
+        self.water
+            .get_or_init(|| Compilation::during(|| WaterPipelines::new(&self.device)))
+    }
+
     /// Returns what the drops of `water` show of `picture`, a window of the finished frame whose first texel is at the
     /// full-frame pixel `origin`: RGB times the share of the pixel under water, and that share as alpha.
     ///
@@ -93,7 +100,7 @@ impl WgpuRunner {
         let size = [width, height].map(|side| u32::try_from(side).unwrap_or(u32::MAX));
         let bytes = self.picture_bytes(size)?;
         let rounded = size.map(|side| side.next_multiple_of(ALIGNMENT));
-        let pipelines = self.water.get_or_init(|| WaterPipelines::new(&self.device));
+        let pipelines = self.water_pipelines();
         let params = WaterParams {
             window: [size[0], size[1], water.seed, 0],
             place: [
@@ -175,7 +182,7 @@ impl WgpuRunner {
         frame: &wgpu::Buffer,
         rounded: [u32; 2],
     ) -> (wgpu::Texture, wgpu::Sampler) {
-        let pipelines = self.water.get_or_init(|| WaterPipelines::new(&self.device));
+        let pipelines = self.water_pipelines();
         let texture = self.picture_texture(rounded);
         let level_view = |level| {
             texture.create_view(&wgpu::TextureViewDescriptor {

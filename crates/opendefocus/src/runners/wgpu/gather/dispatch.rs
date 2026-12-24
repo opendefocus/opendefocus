@@ -5,6 +5,7 @@ use super::super::{
     view_entry,
 };
 use super::completion;
+use crate::compiling::Compilation;
 use crate::error::Result;
 use ndarray::Array3;
 use std::time::{Duration, Instant};
@@ -179,12 +180,33 @@ impl WgpuRunner {
             return specialized
                 .entry(lens)
                 .or_insert_with(|| {
-                    Self::create_gather_pipelines(&self.device, use_integrals, false, false, lens)
+                    if !use_integrals {
+                        // Fast also draws highlights as discs, and gathers the pixels near the focus exactly.
+                        self.compile_ahead(move |runner| {
+                            runner.disc_pipelines(lens, plain_circle);
+                        });
+                        self.compile_ahead(move |runner| {
+                            runner.gather_pipeline(true, plain_circle, false, lens);
+                        });
+                    }
+                    Compilation::during(|| {
+                        Self::create_gather_pipelines(
+                            &self.device,
+                            use_integrals,
+                            false,
+                            false,
+                            lens,
+                        )
+                    })
                 })
                 .clone();
         };
         cell[usize::from(lens.eclipsed) + usize::from(lens.layered)]
-            .get_or_init(|| Self::create_gather_pipelines(&self.device, high, plain, fused, lens))
+            .get_or_init(|| {
+                Compilation::during(|| {
+                    Self::create_gather_pipelines(&self.device, high, plain, fused, lens)
+                })
+            })
             .clone()
     }
 
@@ -198,7 +220,11 @@ impl WgpuRunner {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entry(lens)
-            .or_insert_with(|| Self::create_adaptive_streaming_convolution(&self.device, lens))
+            .or_insert_with(|| {
+                Compilation::during(|| {
+                    Self::create_adaptive_streaming_convolution(&self.device, lens)
+                })
+            })
             .clone()
     }
 
