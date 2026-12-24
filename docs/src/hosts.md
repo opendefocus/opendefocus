@@ -8,9 +8,12 @@ OpenDefocus runs as an OpenFX plugin, so any host that loads OpenFX can use it. 
 | Defocus modes | 2D and Depth | 2D and Depth | 2D (Depth needs a second input, see [below](#depth-in-resolve)) |
 | Where it appears | Node menu, **OpenDefocus** | Node menu, **OpenDefocus** | Effects, **Open FX > OpenDefocus** |
 | Checked on | Not run yet | Natron 2.6 alpha, macOS arm64 | Resolve Free 21.1.1, macOS arm64 |
+| How does it work for you? | [Tell us](https://github.com/opendefocus/opendefocus/issues/504) | [Tell us](https://github.com/opendefocus/opendefocus/issues/505) | [Tell us](https://github.com/opendefocus/opendefocus/issues/506) |
 
 > [!NOTE]
-> Only these combinations have been run. Nuke, Linux, Windows, Resolve Studio and other versions should work, but are untested. Do you use one of them? [Tell us](https://github.com/opendefocus/opendefocus/issues/new/choose) how it goes. Nuke Indie loads OpenFX plugins [since 12.2v3](https://www.foundry.com/products/nuke-family/nuke-indie/faq); Nuke Non-Commercial does not.
+> Only these combinations have been run. Nuke, Linux, Windows, Resolve Studio and other versions should work, but are untested. Please tell us how it goes in the last row of the table. Nuke Indie loads OpenFX plugins [since 12.2v3](https://www.foundry.com/products/nuke-family/nuke-indie/faq); Nuke Non-Commercial does not.
+>
+> For any other OpenFX host, [tell us here](https://github.com/opendefocus/opendefocus/issues/507).
 
 ---
 

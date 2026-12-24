@@ -212,6 +212,7 @@ The [building guide](https://opendefocus.github.io/opendefocus/developer/buildin
 The best way to support OpenDefocus is to help make it better:
 
 * **[Open an issue](https://github.com/opendefocus/opendefocus/issues/new/choose)** when something looks wrong, or when you miss an effect or a control on your shots. You do not have to write code for that, and pictures help a lot.
+* **Tell us how it works in your host**, also when all is well: [Nuke](https://github.com/opendefocus/opendefocus/issues/504), [Natron](https://github.com/opendefocus/opendefocus/issues/505), [DaVinci Resolve](https://github.com/opendefocus/opendefocus/issues/506) or [another OpenFX host](https://github.com/opendefocus/opendefocus/issues/507). We cannot test every version and system ourselves.
 * **Open a pull request.** Fixes, features, documentation and example pictures are welcome, small ones too. [CONTRIBUTING.md](https://github.com/opendefocus/opendefocus/blob/main/CONTRIBUTING.md) explains how to start.
 
 A star helps others find it:
