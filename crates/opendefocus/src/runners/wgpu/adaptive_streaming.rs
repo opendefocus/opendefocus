@@ -184,7 +184,7 @@ struct StreamAperture {
 }
 
 impl WgpuRunner {
-    /// Records a compute pass that compacts the accumulated output (74 floats per pixel) into 4 RGBA floats per pixel.
+    /// Records a compute pass that compacts the accumulated output (79 floats per pixel) into 4 RGBA floats per pixel.
     /// # Errors
     /// Returns `InvalidDimensions` when `pixels` is zero or a buffer has the wrong size, and `SizeLimitExceeded` when the dispatch exceeds the workgroup limit.
     fn encode_stream_compaction(
