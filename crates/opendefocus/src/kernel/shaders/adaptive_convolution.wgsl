@@ -5221,11 +5221,14 @@ struct DiscParams {
     front_reach: f32,
     // Size of a pixel of the sampled gather in the discs' pixels: the thresholds of its occlusion are in its pixels.
     unit: f32,
+    // CoC between two depths at which surfaces can hide lights.
+    depth_step: f32,
 };
 
 @group(0) @binding(22) var<uniform> disc_params: DiscParams;
 @group(0) @binding(23) var<storage, read_write> discs: array<Disc>;
-// Where the list of each tile starts, and of one more, so that each ends where the next one starts; then the lists.
+// Where the list of each tile starts, and of one more, so that each ends where the next one starts; then the lists,
+// and one mask per tile of the depths at which a surface behind the focus can hide a light.
 @group(0) @binding(24) var<storage, read> disc_tiles: array<u32>;
 @group(0) @binding(25) var disc_coc: texture_2d<f32>;
 @group(0) @binding(26) var<storage, read> disc_transmittance: array<f32>;
@@ -5312,46 +5315,81 @@ fn disc_sharp_hidden(pixel: vec2<i32>, coc: f32) -> f32 {
     return sum / count;
 }
 
-// How much the far surface at `pixel` hides of a background light of CoC `coc` at `distance`: the far occlusion of the
-// gather, tested on the light's own ray. The surface probes a disc of `FAR_PROBE_SCALE` times its CoC, and the ray
-// crosses the probe depth at `probe / -coc` of the way to the light, where the pixel there blocks it unless it is more
-// blurred than the probe radius. A second probe, `FAR_DEEPER_SCALE` times deeper, finds a farther surface that the ray
-// meets later. Lights that do not lie behind the surface are never hidden.
-fn disc_far_hidden(pixel: vec2<i32>, distance: vec2<f32>, coc: f32) -> f32 {
-    let surface = disc_coc_at(pixel);
-    if surface >= 0.0 { return 0.0; }
-    let probe = FAR_PROBE_SCALE * max(-surface, GATHER_MIN_COC * disc_params.unit);
-    let hidden = disc_probe_hides(pixel, distance, coc, probe);
-    if hidden >= 1.0 { return hidden; }
-    return max(hidden, disc_probe_hides(pixel, distance, coc, FAR_DEEPER_SCALE * probe));
+// How much a surface of background CoC `here` blocks rays at the depth of CoC `depth`, of lights in front of which surfaces
+// lie up to the CoC `deepest`: one over the depth's own range of CoCs, and zero half a range away.
+fn disc_depth_blocks(here: f32, depth: f32, deepest: f32) -> f32 {
+    return saturate(2.0 - 2.0 * abs(here - depth) / disc_params.depth_step) * far_blocking_weight(here, deepest);
 }
 
-// How much the pixel where the ray to the light crosses the depth of CoC `probe` hides of it; see `disc_far_hidden`.
-fn disc_probe_hides(pixel: vec2<i32>, distance: vec2<f32>, coc: f32, probe: f32) -> f32 {
-    let behind = far_behind_weight(-coc, probe);
-    if behind <= 0.0 { return 0.0; }
-    let crossing = vec2<f32>(pixel) + distance * (probe / -coc);
-    let corner = floor(crossing);
-    let share = crossing - corner;
-    var blocked = vec4<f32>(0.0);
-    for (var index = 0; index < 4; index++) {
-        let here = disc_coc_at(vec2<i32>(corner) + vec2<i32>(index & 1, index >> 1u));
-        blocked[index] = select(far_blocking_weight(-here, probe), 1.0, here >= 0.0);
+// Largest difference in position, in pixels, and in CoC of two discs that share one ray: a lamp is drawn as a disc for each
+// block of its pixels, and following all their rays took most of the time.
+const DISC_SAME_LIGHT: vec3<f32> = vec3<f32>(4.0, 2.0, 1.0);
+
+// Side in pixels of the cells whose depths `disc_tiles` holds before the masks of the tiles: `CELL` on the host.
+const DEPTH_CELL: i32 = 16;
+
+// Distance in pixels at which the surface behind a narrow one is looked up. At most half a cell, so that one of both sides lies
+// in the cell of the ray.
+const DISC_BEHIND_REACH: i32 = 8;
+
+// How much the surface at the depth of CoC `depth` blocks behind a nearer one that hides it at `pixel`: as much as on both
+// sides of it. Without this, light came through a reed along the stem of another one in front.
+fn disc_blocked_behind(pixel: vec2<i32>, depth: f32, deepest: f32) -> f32 {
+    var most = 0.0;
+    for (var axis = 0; axis < 2; axis++) {
+        let away = vec2<i32>(1 - axis, axis) * DISC_BEHIND_REACH;
+        let side = disc_depth_blocks(-disc_coc_at(pixel - away), depth, deepest);
+        if side > most { most = max(most, min(side, disc_depth_blocks(-disc_coc_at(pixel + away), depth, deepest))); }
     }
-    return behind * mix(mix(blocked.x, blocked.y, share.x), mix(blocked.z, blocked.w, share.x), share.y);
+    return most;
 }
 
-// Largest background CoC whose lights no sharp or far surface hides at `pixel`: zero where a sharp surface may. Most
-// of a disc lies on blurred background, where nothing needs testing.
-fn disc_open_up_to(pixel: vec2<i32>) -> f32 {
+// How much of a background light of CoC `coc` at `distance` the surfaces hide that lie between the focus and the light. The
+// ray to the light crosses the depth of CoC `c` at `c / -coc` of the way, and a surface hides the light where its CoC is
+// that of the depth. Only the `depths` of the tile's mask hold any surface. A ray that comes out from behind a surface has
+// passed it, so nearer pixels do not count. Starting from the CoC of `pixel` itself cut the disc along the sharp outline of
+// a blurred surface.
+fn disc_far_hidden(pixel: vec2<i32>, distance: vec2<f32>, coc: f32, depths: u32) -> f32 {
+    let deepest = -coc / FAR_BEHIND_SCALE;
+    let step = disc_params.depth_step;
+    let size = vec2<i32>(textureDimensions(disc_coc));
+    let columns = (size.x + DEPTH_CELL - 1) / DEPTH_CELL;
+    let first = arrayLength(&disc_tiles) + 1u - disc_tiles[0] - u32(columns * ((size.y + DEPTH_CELL - 1) / DEPTH_CELL));
+    var hidden = 0.0;
+    for (var left = depths; left != 0u && hidden < 1.0; left &= left - 1u) {
+        let start = f32(firstTrailingBit(left)) * step;
+        if start >= deepest { break; }
+        let depth = start + 0.5 * step;
+        let crossing = vec2<f32>(pixel) + distance * (depth / -coc);
+        let corner = floor(crossing);
+        // Most rays cross a depth where no surface is near.
+        let cell = clamp(vec2<i32>(corner), vec2<i32>(0), size - 1) / DEPTH_CELL;
+        if (disc_tiles[first + u32(cell.y * columns + cell.x)] & left & (~left + 1u)) == 0u { continue; }
+        let share = crossing - corner;
+        var blocked = vec4<f32>(0.0);
+        var passed = vec4<bool>(false);
+        for (var index = 0; index < 4; index++) {
+            let here = -disc_coc_at(vec2<i32>(corner) + vec2<i32>(index & 1, index >> 1u));
+            blocked[index] = disc_depth_blocks(here, depth, deepest);
+            passed[index] = here < depth - step;
+        }
+        if any(passed) {
+            blocked = select(blocked, vec4<f32>(disc_blocked_behind(vec2<i32>(crossing), depth, deepest)), passed);
+        }
+        hidden = max(hidden, mix(mix(blocked.x, blocked.y, share.x), mix(blocked.z, blocked.w, share.x), share.y));
+    }
+    return hidden;
+}
+
+// Whether a surface at or beside `pixel` can hide a background light by itself. Most of a disc lies on blurred
+// background, where nothing needs testing.
+fn disc_beside_sharp(pixel: vec2<i32>) -> bool {
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
-            if disc_surface_hides(disc_coc_at(pixel + vec2<i32>(x, y))) { return 0.0; }
+            if disc_surface_hides(disc_coc_at(pixel + vec2<i32>(x, y))) { return true; }
         }
     }
-    let surface = disc_coc_at(pixel);
-    if surface >= 0.0 { return 3.402823e38; }
-    return FAR_PROBE_SCALE * max(-surface, GATHER_MIN_COC * disc_params.unit);
+    return false;
 }
 
 // A foreground light belongs to the front layer, one normalised gather in which no near source hides another, so it is
@@ -5367,7 +5405,8 @@ fn draw_discs(@builtin(global_invocation_id) global: vec3<u32>) {
     let pixel = disc_params.band.xy + global.xy;
     let index = global.y * size.x + global.x;
     let tile = disc_params.first + (global.y / DISC_TILE) * disc_params.tiles_x + global.x / DISC_TILE;
-    let open = disc_open_up_to(vec2<i32>(pixel));
+    let sharp = disc_beside_sharp(vec2<i32>(pixel));
+    let depths = disc_tiles[arrayLength(&disc_tiles) + 1u - disc_tiles[0] + tile];
     var front = select(saturate(disc_transmittance[index]), 1.0, ECLIPSED);
     var layers = vec2<f32>(0.0);
     var gain = 1.0;
@@ -5376,6 +5415,9 @@ fn draw_discs(@builtin(global_invocation_id) global: vec3<u32>) {
         front = saturate(disc_transmittance[index]) * gain;
         layers = front_layer_ranges(vec2<f32>(pixel), disc_params.front_reach, false);
     }
+    // Source and CoC of the light whose ray was followed last, and how much of it was hidden.
+    var followed = vec3<f32>(0.0);
+    var far_hidden = 0.0;
     var sum = vec3<f32>(0.0);
     for (var entry = disc_tiles[tile]; entry < disc_tiles[tile + 1u]; entry++) {
         let disc = discs[disc_tiles[entry]];
@@ -5386,8 +5428,14 @@ fn draw_discs(@builtin(global_invocation_id) global: vec3<u32>) {
         var seen = 1.0;
         if disc.coc < 0.0 {
             seen = front;
-            if -disc.coc > open {
-                seen *= (1.0 - disc_sharp_hidden(vec2<i32>(pixel), disc.coc)) * (1.0 - disc_far_hidden(vec2<i32>(pixel), distance, disc.coc));
+            if sharp { seen *= 1.0 - disc_sharp_hidden(vec2<i32>(pixel), disc.coc); }
+            if depths != 0u && seen > 0.0 {
+                let light = vec3<f32>(disc.source, disc.coc);
+                if any(abs(light - followed) > DISC_SAME_LIGHT) {
+                    far_hidden = disc_far_hidden(vec2<i32>(pixel), distance, disc.coc, depths);
+                    followed = light;
+                }
+                seen *= 1.0 - far_hidden;
             }
             if seen > 0.0 { seen *= 1.0 - near_eclipse(pixel, distance, abs(disc.radius), select(disc.front, layers, LAYERED), disc.width); }
         } else if LAYERED {
