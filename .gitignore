@@ -216,6 +216,8 @@ downloads.md
 result.png
 # Local before/after benchmark reports and rendered outputs
 /benchmark-results/
+# Frames of the `header` example
+/header-frames/
 # Personal agent preferences; shared instructions stay version-controlled.
 /CLAUDE.local.md
 /.claude/settings.local.json

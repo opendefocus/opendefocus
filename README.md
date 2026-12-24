@@ -7,7 +7,7 @@
     <img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/resources/header.avif" alt="OpenDefocus: a wizard on a pier in a thunderstorm, with the focus moving from the logo to the wizard and to the village behind" style="width: 100%;">
   </picture>
   <br></br>
-  <p>Besides the colour grading and the falling rain, every effect on this 3D scene is OpenDefocus: the focus, the bokeh, the water on the lens, the colour fringes and the glow.</p>
+  <p>Besides the colour grading and the falling rain, every effect on this 3D scene is OpenDefocus: the focus, the bokeh, the water on the lens, the colour fringes and the glow. <a href="https://opendefocus.github.io/opendefocus/developer/header_film.html">Render it yourself</a>.</p>
   <p>Logo thanks to <a href="https://www.instagram.com/welmaakt/">Welmoed Boersma</a>!</p>
 </h6>
 

@@ -48,6 +48,7 @@
     - [opendefocus](./developer/opendefocus.md)
     - [xtask](./developer/xtask.md)
   - [Building](./developer/building.md)
+  - [The header film](./developer/header_film.md)
 
 ---
 
