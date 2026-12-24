@@ -373,11 +373,16 @@ const RAMP_PROBE: f32 = 3.0;
 // plane has a CoC that is linear in screen space; a step has a ratio near one.
 const RAMP_RATIO: f32 = 0.25;
 const SILHOUETTE_RATIO: f32 = 0.5;
+// Largest change of the CoC between two pixels across a seed, relative to the change across all of them, up to which
+// it is one surface, and from which it is a silhouette. A plane makes six equal steps.
+const RAMP_STEP: f32 = 0.35;
+const SILHOUETTE_STEP: f32 = 0.45;
 
 // One where the surface at `seed` runs on through the focal plane as the
 // foreground at `pixel`, zero where `pixel` belongs to a silhouette in front of
 // it: the CoC is linear across the seed and extrapolates to the pixel's own, and past the seed it reaches the focal
-// plane. Three surfaces at even steps in depth are as linear, but all in front of the focus.
+// plane. Three surfaces at even steps in depth are as linear, but all in front of the focus, or, where the middle one is
+// a sliver in focus, with a jump from one pixel to the next.
 fn ramp_weight(seed: vec2<i32>, pixel: vec2<i32>) -> f32 {
     let direction = vec2<f32>(pixel - seed);
     let distance = length(direction);
@@ -393,7 +398,15 @@ fn ramp_weight(seed: vec2<i32>, pixel: vec2<i32>) -> f32 {
     let pixel_coc = coc[pixel_index(u32(pixel.x), u32(pixel.y))];
     let expected = min(center + (ahead - behind) * (0.5 * distance / length(vec2<f32>(step))), params.max_radius);
     let mismatch = abs(pixel_coc - expected) / max(max(pixel_coc, expected), 1.0);
-    return 1.0 - smoothstep(RAMP_RATIO, SILHOUETTE_RATIO, max(max(curvature, mismatch), behind / change));
+    var jump = 0.0;
+    var previous = behind;
+    for (var k = 1.0 - RAMP_PROBE; k <= RAMP_PROBE; k += 1.0) {
+        let next = coc_at(seed + vec2<i32>(round(direction * (k / distance))), &inside);
+        jump = max(jump, abs(next - previous));
+        previous = next;
+    }
+    let one_surface = 1.0 - smoothstep(RAMP_STEP, SILHOUETTE_STEP, jump / change);
+    return one_surface * (1.0 - smoothstep(RAMP_RATIO, SILHOUETTE_RATIO, max(max(curvature, mismatch), behind / change)));
 }
 
 // Colour with which a ramp continues as itself at `pixel`: its own, without
