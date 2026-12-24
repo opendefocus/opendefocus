@@ -435,7 +435,6 @@ pub(super) async fn render_half(
         aperture_resolution(aperture.as_deref(), &half_settings),
         0,
     );
-    let lens = scatter::Lens::new(convolve, aperture.as_deref().map(scatter::Aperture::new));
     let mut gather_rgba = half_rgba.clone();
     let highlights = scatter::extract(
         &mut gather_rgba,
@@ -477,20 +476,19 @@ pub(super) async fn render_half(
         i64::from(2 * half_full.x - frame.full.x),
     ];
     scatter::splat(
-        target,
+        runner,
+        &mut target,
         &transmittance.view(),
         &scatter::Canvas {
             coc: &source.coc,
             origin: [rows.start, columns.start],
             unit: 2.0,
-            eclipsed: settings.non_uniform.eclipsed_bokeh,
-            scale: scatter::pixel_aspect_scale(settings.defocus.circle_of_confusion.pixel_aspect),
-            lens: lens.as_ref(),
-            phase: crate::runners::disc_shift(Some(&convolve)).to_array(),
+            lens: &convolve,
+            aperture: aperture.as_deref(),
         },
         &scatter::at_full_size(highlights, source, offset, validated_max_radius(settings)?),
-    );
-    Ok(())
+    )
+    .await
 }
 
 #[cfg(test)]

@@ -5,7 +5,7 @@ use crate::renders::resize::MipmapBuffer;
 
 /// Builds the lens settings the shader reads: the caller's lens, or a neutral one covering the frame.
 /// Without an aperture texture the shader gathers a simple disc.
-pub(super) fn native_lens(
+pub(in crate::runners::wgpu) fn native_lens(
     lens: Option<&ConvolveSettings>,
     width: u32,
     height: u32,
@@ -35,7 +35,11 @@ pub(super) fn native_lens(
 
 impl WgpuRunner {
     /// Creates the clamped linear sampler of the gather. Aperture lookups filter between mips; layer lookups do not.
-    pub(super) fn gather_sampler(&self, use_aperture: bool, max_lod: f32) -> wgpu::Sampler {
+    pub(in crate::runners::wgpu) fn gather_sampler(
+        &self,
+        use_aperture: bool,
+        max_lod: f32,
+    ) -> wgpu::Sampler {
         self.device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Adaptive gather linear sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,

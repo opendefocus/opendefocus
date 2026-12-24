@@ -32,37 +32,6 @@ pub(crate) fn run_all<R: Send, F: FnOnce() -> R + Send>(tasks: Vec<F>) -> Vec<R>
 }
 
 #[cfg(feature = "wgpu")]
-/// Runs `tasks` on all threads and returns their results in order. A thread that is done takes the next task, so tasks
-/// of uneven length, and cores of uneven speed, do not keep the others waiting.
-pub(crate) fn run_queue<R: Send, F: FnOnce() -> R + Send>(tasks: Vec<F>) -> Vec<R> {
-    let threads = thread_count().min(tasks.len());
-    let queue = std::sync::Mutex::new(tasks.into_iter().enumerate());
-    let next = || {
-        let mut queue = queue
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        queue.next()
-    };
-    let next = &next;
-    let mut results: Vec<(usize, R)> = run_all(
-        (0..threads)
-            .map(|_| {
-                move || {
-                    std::iter::from_fn(next)
-                        .map(|(index, task)| (index, task()))
-                        .collect::<Vec<_>>()
-                }
-            })
-            .collect(),
-    )
-    .into_iter()
-    .flatten()
-    .collect();
-    results.sort_unstable_by_key(|&(index, _)| index);
-    results.into_iter().map(|(_, result)| result).collect()
-}
-
-#[cfg(feature = "wgpu")]
 /// Splits `0..count` into one range per thread, each a multiple of `unit` items long except the last, runs `work` on
 /// them at the same time and returns the results in order.
 pub(crate) fn map_bands<R: Send>(
@@ -126,16 +95,6 @@ fn band_length(count: usize, unit: usize) -> usize {
 /// Tests for the band helpers.
 mod tests {
     use super::*;
-
-    #[cfg(feature = "wgpu")]
-    #[test]
-    /// Verifies that a queue runs every task once and returns the results in order.
-    fn a_queue_keeps_the_order_of_its_results() {
-        for count in [0, 1, 100] {
-            let results = run_queue((0..count).map(|index| move || index * 2).collect());
-            assert!(results.into_iter().eq((0..count).map(|index| index * 2)));
-        }
-    }
 
     #[test]
     /// Verifies that bands cover every item once, in order and in whole units.

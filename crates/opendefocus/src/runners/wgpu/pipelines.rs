@@ -250,6 +250,40 @@ impl WgpuRunner {
         })
     }
 
+    /// Creates the pipeline of the disc pass `entry_point` for `lens`, or for `plain` discs without one.
+    pub(super) fn create_disc_pipeline(
+        device: &wgpu::Device,
+        entry_point: &str,
+        lens: LensSpecialization,
+        plain: bool,
+    ) -> wgpu::ComputePipeline {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Native adaptive discs"),
+            source: wgpu::ShaderSource::Wgsl(crate::kernel::wgsl(
+                crate::kernel::ADAPTIVE_CONVOLUTION_WGSL,
+                "adaptive_convolution.wgsl",
+            )),
+        });
+        let switch = |on: bool| if on { 1.0 } else { 0.0 };
+        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some(entry_point),
+            layout: None,
+            module: &shader,
+            entry_point: Some(entry_point),
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants: &[
+                    ("PLAIN_CIRCLE", switch(plain)),
+                    ("LENS_SPECIALIZED", switch(!plain)),
+                    ("ECLIPSED", switch(lens.eclipsed)),
+                    ("LENS_FLAGS", f64::from(lens.flags)),
+                    ("NON_UNIFORM_FLAGS", f64::from(lens.non_uniform_flags)),
+                ],
+                ..Default::default()
+            },
+            cache: None,
+        })
+    }
+
     /// Creates the pipeline that compacts streamed output into 16 bytes per pixel.
     pub(super) fn create_adaptive_stream_compact(device: &wgpu::Device) -> wgpu::ComputePipeline {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {

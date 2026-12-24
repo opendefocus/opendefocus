@@ -9,6 +9,8 @@ mod adaptive_streaming;
 mod aperture_cache;
 /// Tile classifier dispatch.
 mod classify;
+/// Dispatch of the bright discs of Unified.
+mod discs;
 /// Adaptive gather dispatch and integral-tree subtree ends.
 mod gather;
 /// Integral tree construction on the GPU.
@@ -46,6 +48,7 @@ mod working;
 
 pub(crate) use adaptive_streaming::{StreamGather, StreamSource};
 use aperture_cache::CachedAperture;
+pub(crate) use discs::{Disc, DiscScene};
 pub(crate) use gather::GATHER_OUTPUT_CHANNELS;
 use gather::GatherPipelines;
 use pipelines::{
@@ -253,6 +256,12 @@ pub struct WgpuRunner {
     adaptive_stream_compact: std::sync::Arc<std::sync::OnceLock<wgpu::ComputePipeline>>,
     /// Focal and bokeh preview pipeline, built on first use.
     adaptive_preview: std::sync::Arc<std::sync::OnceLock<wgpu::ComputePipeline>>,
+    /// Pipelines of the bright discs, one pair per lens flag combination and one for plain discs, built on first use.
+    discs: std::sync::Arc<
+        std::sync::Mutex<
+            std::collections::HashMap<(LensSpecialization, bool), discs::DiscPipelines>,
+        >,
+    >,
     /// Diffusion and bloom pipelines, built on first use.
     post: std::sync::Arc<std::sync::OnceLock<post::PostPipelines>>,
     /// Water drop pipelines, built on first use.
@@ -539,6 +548,7 @@ impl WgpuRunner {
             adaptive_convolution_stream_high: std::sync::Arc::default(),
             adaptive_stream_compact: std::sync::Arc::default(),
             adaptive_preview: std::sync::Arc::default(),
+            discs: std::sync::Arc::default(),
             post: std::sync::Arc::default(),
             water: std::sync::Arc::default(),
             wet_lens: std::sync::Arc::default(),

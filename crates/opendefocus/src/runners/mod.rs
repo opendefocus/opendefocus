@@ -9,6 +9,10 @@ pub(crate) mod adaptive_streaming;
 /// WGPU device, pipelines and dispatch.
 mod wgpu;
 #[cfg(feature = "wgpu")]
-pub(crate) use wgpu::{GATHER_OUTPUT_CHANNELS, StreamGather, StreamSource, Turn, disc_shift};
+pub(crate) use adaptive::to_half;
+#[cfg(feature = "wgpu")]
+pub(crate) use wgpu::{
+    Disc, DiscScene, GATHER_OUTPUT_CHANNELS, StreamGather, StreamSource, Turn, disc_shift,
+};
 #[cfg(feature = "wgpu")]
 pub use wgpu::{TileFeatures, WgpuRunner};

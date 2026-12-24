@@ -30,7 +30,7 @@ use aperture::aperture_is_grouped;
 use dispatch::GatherBindings;
 pub(super) use dispatch::GatherPipelines;
 use ndarray::Array3;
-use resources::native_lens;
+pub(super) use resources::native_lens;
 use validation::{capped_pixels_dominate, needs_node_deviations};
 
 /// Channels of every gathered pixel: premultiplied RGBA, then the front-layer transmittance of the sampled gather (the
@@ -488,7 +488,7 @@ impl WgpuRunner {
 
 /// Returns whether a gather with `lens` is a plain round disc, which selects the plain-circle pipelines: no aperture
 /// image (`has_aperture`), square pixels, and no non-uniform effect or axial aberration.
-fn is_plain_circle(lens: Option<&ConvolveSettings>, has_aperture: bool) -> bool {
+pub(super) fn is_plain_circle(lens: Option<&ConvolveSettings>, has_aperture: bool) -> bool {
     !has_aperture
         && lens.is_none_or(|lens| {
             crate::convolve_settings::is_square_pixel_aspect(lens.pixel_aspect)

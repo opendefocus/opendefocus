@@ -4767,3 +4767,191 @@ fn adaptive_stream_compact(@builtin(global_invocation_id) gid: vec3<u32>) {
     compact[destination + 2u] = output[source + 2u];
     compact[destination + 3u] = output[source + 3u];
 }
+
+// Bright discs of Unified (`scatter.rs`): small pixels much brighter than their surroundings are drawn as exact discs
+// with the weights of the gather, because a sampled gather only hits them with a few samples and shows spiral ribs.
+// `measure_discs` sums the weights of each disc, and `draw_discs` adds up, per pixel, the discs of its tile.
+
+struct Disc {
+    // Frame pixel (x, y) of the light.
+    source: vec2<f32>,
+    // Signed radius of the disc and signed CoC of the light, in pixels.
+    radius: f32,
+    coc: f32,
+    // Light to spread over the disc; `measure_discs` divides it by the sum of the disc's weights.
+    light: vec3<f32>,
+    // Pixels that the disc reaches from the light.
+    reach: f32,
+    // Smallest and largest foreground CoC that can cut the disc, zero without any.
+    front: vec2<f32>,
+    padding: vec2<f32>,
+};
+
+struct DiscParams {
+    // First frame pixel (x, y) of the band, and its size.
+    band: vec4<u32>,
+    // Tile columns, and the index of the band's first tile or of the first disc to measure.
+    tiles_x: u32,
+    first: u32,
+    padding: u32,
+    // Size of a pixel of the sampled gather in the discs' pixels: the thresholds of its occlusion are in its pixels.
+    unit: f32,
+};
+
+@group(0) @binding(22) var<uniform> disc_params: DiscParams;
+@group(0) @binding(23) var<storage, read_write> discs: array<Disc>;
+// Where the list of each tile starts, and of one more, so that each ends where the next one starts; then the lists.
+@group(0) @binding(24) var<storage, read> disc_tiles: array<u32>;
+@group(0) @binding(25) var disc_coc: texture_2d<f32>;
+@group(0) @binding(26) var<storage, read> disc_transmittance: array<f32>;
+@group(0) @binding(27) var<storage, read_write> disc_layer: array<f32>;
+
+// Added to frame pixels, and taken from the lens's frame region by the host, so that a disc can be weighed where it
+// leaves the frame.
+const DISC_MARGIN: f32 = 65536.0;
+// Side in pixels of the tiles that list their discs.
+const DISC_TILE: u32 = 32u;
+// Samples across a disc whose weights are summed; smaller discs are summed pixel by pixel.
+const DISC_SAMPLES: i32 = 256;
+// Share of a sample by which each row is shifted from the one before, so that a line of light is not missed.
+const DISC_ROW_SHIFT: f32 = 0.61803399;
+const DISC_MEASURERS: u32 = 64u;
+// Background CoC of the gather at which a surface is too blurred to hide a light, and the range over which it stops.
+const DISC_BLUR_LIMIT: f32 = 2.0;
+const DISC_BLUR_RAMP: f32 = 1.5;
+// CoC difference of the gather from which a nearer surface hides a light, and the range over which it does so.
+const DISC_OCCLUDE_FROM: f32 = 1.0;
+const DISC_OCCLUDE_RAMP: f32 = 2.0;
+
+// Weights of `disc` for the pixel at `distance` from its light, over a square of `footprint` pixels.
+fn disc_weight(disc: Disc, distance: vec2<f32>, footprint: f32) -> vec3<f32> {
+    let pixel = vec2<u32>(disc.source - distance + vec2<f32>(DISC_MARGIN));
+    return aperture_weight_with_footprint(pixel, distance, disc.radius, 1.0, footprint).xyz;
+}
+
+var<workgroup> disc_sums: array<vec3<f32>, 64>;
+
+// The weights outside the frame count too: a disc that the frame edge cuts is no brighter inside.
+@compute @workgroup_size(64)
+fn measure_discs(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) part: u32) {
+    let index = disc_params.first + group.x;
+    let disc = discs[index];
+    let side = 2 * i32(disc.reach) + 1;
+    let step = (side + DISC_SAMPLES - 1) / DISC_SAMPLES;
+    let samples = (side + step - 1) / step;
+    let first = -(samples - 1) * step / 2;
+    var sum = vec3<f32>(0.0);
+    for (var at = i32(part); at < samples * samples; at += i32(DISC_MEASURERS)) {
+        let row = at / samples;
+        let offset = vec2<f32>(vec2<i32>(at % samples, row) * step + first);
+        let shift = (fract(f32(row) * DISC_ROW_SHIFT) - 0.5) * f32(step - 1);
+        sum += disc_weight(disc, offset + vec2<f32>(shift, 0.0), f32(step));
+    }
+    disc_sums[part] = sum * f32(step * step);
+    workgroupBarrier();
+    if part != 0u { return; }
+    var total = vec3<f32>(0.0);
+    for (var measurer = 0u; measurer < DISC_MEASURERS; measurer++) { total += disc_sums[measurer]; }
+    // A channel without weight gets no light.
+    discs[index].light = select(vec3<f32>(0.0), discs[index].light / max(total, vec3<f32>(1.0e-20)), total > vec3<f32>(0.0));
+}
+
+fn disc_coc_at(pixel: vec2<i32>) -> f32 {
+    return textureLoad(disc_coc, clamp(pixel, vec2<i32>(0), vec2<i32>(textureDimensions(disc_coc)) - 1), 0).x;
+}
+
+// Whether a surface of CoC `here` can hide a background light by itself (`disc_sharp_hidden`).
+fn disc_surface_hides(here: f32) -> bool {
+    return here > -DISC_BLUR_LIMIT * disc_params.unit && here < FRONT_FULL_COC * disc_params.unit;
+}
+
+// How much of a background light of CoC `coc` the surfaces at `pixel` hide that are in focus or in front of it. A
+// blurred foreground surface belongs to the front layer and is left to its transmittance or the eclipse: hiding the
+// light there drew a hard cut through its disc along the silhouette. The hiding is averaged over 3x3 pixels to soften
+// the silhouette; averaging the CoC instead made the seam between a near and a far surface read as in focus and drew a
+// dark line through discs behind it.
+fn disc_sharp_hidden(pixel: vec2<i32>, coc: f32) -> f32 {
+    let unit = disc_params.unit;
+    let size = vec2<i32>(textureDimensions(disc_coc));
+    var sum = 0.0;
+    var count = 0.0;
+    for (var y = max(pixel.y - 1, 0); y <= min(pixel.y + 1, size.y - 1); y++) {
+        for (var x = max(pixel.x - 1, 0); x <= min(pixel.x + 1, size.x - 1); x++) {
+            count += 1.0;
+            let here = textureLoad(disc_coc, vec2<i32>(x, y), 0).x;
+            let sharp = saturate((here + DISC_BLUR_LIMIT * unit) / (DISC_BLUR_RAMP * unit));
+            let nearer = saturate((here - coc - DISC_OCCLUDE_FROM * unit) / (DISC_OCCLUDE_RAMP * unit));
+            sum += nearer * sharp * (1.0 - smoothstep(FRONT_MIN_COC * unit, FRONT_FULL_COC * unit, here));
+        }
+    }
+    return sum / count;
+}
+
+// How much the far surface at `pixel` hides of a background light of CoC `coc` at `distance`: the far occlusion of the
+// gather, tested on the light's own ray. The surface probes a disc of `FAR_PROBE_SCALE` times its CoC, and the ray
+// crosses the probe depth at `probe / -coc` of the way to the light, where the pixel there blocks it unless it is more
+// blurred than the probe radius. Lights that do not lie behind the surface are never hidden.
+fn disc_far_hidden(pixel: vec2<i32>, distance: vec2<f32>, coc: f32) -> f32 {
+    let surface = disc_coc_at(pixel);
+    if surface >= 0.0 { return 0.0; }
+    let probe = FAR_PROBE_SCALE * max(-surface, GATHER_MIN_COC * disc_params.unit);
+    let behind = smoothstep(probe, probe * FAR_BEHIND_SCALE, -coc);
+    if behind <= 0.0 { return 0.0; }
+    let crossing = vec2<f32>(pixel) + distance * (probe / -coc);
+    let corner = floor(crossing);
+    let share = crossing - corner;
+    var blocked = vec4<f32>(0.0);
+    for (var index = 0; index < 4; index++) {
+        let here = disc_coc_at(vec2<i32>(corner) + vec2<i32>(index & 1, index >> 1u));
+        blocked[index] = select(1.0 - smoothstep(probe * FAR_BLOCKED_SCALE, probe, -here), 1.0, here >= 0.0);
+    }
+    return behind * mix(mix(blocked.x, blocked.y, share.x), mix(blocked.z, blocked.w, share.x), share.y);
+}
+
+// Largest background CoC whose lights no sharp or far surface hides at `pixel`: zero where a sharp surface may. Most
+// of a disc lies on blurred background, where nothing needs testing.
+fn disc_open_up_to(pixel: vec2<i32>) -> f32 {
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            if disc_surface_hides(disc_coc_at(pixel + vec2<i32>(x, y))) { return 0.0; }
+        }
+    }
+    let surface = disc_coc_at(pixel);
+    if surface >= 0.0 { return 3.402823e38; }
+    return FAR_PROBE_SCALE * max(-surface, GATHER_MIN_COC * disc_params.unit);
+}
+
+// A foreground light belongs to the front layer, one normalised gather in which no near source hides another, so it is
+// always seen. A background light is hidden by nearer surfaces. Behind a blurred foreground it is dimmed by that
+// foreground's transmittance, as the gather composites the front layer over the far one, unless the foreground eclipses
+// its bokeh, which cuts its rays instead.
+@compute @workgroup_size(8, 8)
+fn draw_discs(@builtin(global_invocation_id) global: vec3<u32>) {
+    let size = disc_params.band.zw;
+    if any(global.xy >= size) { return; }
+    let pixel = disc_params.band.xy + global.xy;
+    let index = global.y * size.x + global.x;
+    let tile = disc_params.first + (global.y / DISC_TILE) * disc_params.tiles_x + global.x / DISC_TILE;
+    let open = disc_open_up_to(vec2<i32>(pixel));
+    let front = select(saturate(disc_transmittance[index]), 1.0, ECLIPSED);
+    var sum = vec3<f32>(0.0);
+    for (var entry = disc_tiles[tile]; entry < disc_tiles[tile + 1u]; entry++) {
+        let disc = discs[disc_tiles[entry]];
+        let distance = disc.source - vec2<f32>(pixel);
+        if dot(distance, distance) > disc.reach * disc.reach { continue; }
+        let weight = disc_weight(disc, distance, 1.0);
+        if all(weight <= vec3<f32>(0.0)) { continue; }
+        var seen = 1.0;
+        if disc.coc < 0.0 {
+            seen = front;
+            if -disc.coc > open {
+                seen *= (1.0 - disc_sharp_hidden(vec2<i32>(pixel), disc.coc)) * (1.0 - disc_far_hidden(vec2<i32>(pixel), distance, disc.coc));
+            }
+            if seen > 0.0 { seen *= 1.0 - near_eclipse(pixel, distance, abs(disc.radius), disc.front, 0.0); }
+        }
+        sum += disc.light * weight * seen;
+    }
+    disc_layer[index * 3u] = sum.x;
+    disc_layer[index * 3u + 1u] = sum.y;
+    disc_layer[index * 3u + 2u] = sum.z;
+}

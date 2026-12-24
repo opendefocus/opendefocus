@@ -295,26 +295,20 @@ impl ConvolveSettings {
         if (self.pixel_aspect - 1.0).abs() > f32::EPSILON {
             return f32::INFINITY;
         }
-        let normalizer = Vec2::new(
-            if self.center.x == 0.0 {
-                self.resolution.x as f32 * 0.5
-            } else {
-                self.center.x
-            },
-            if self.center.y == 0.0 {
-                self.resolution.y as f32 * 0.5
-            } else {
-                self.center.y
-            },
-        );
-        let screen = ((low - self.center).abs().max((high - self.center).abs()) / normalizer)
-            .powf(1.0 / self.astigmatism_gamma);
+        let from_centre = (low - self.center).abs().max((high - self.center).abs());
+        let screen = (from_centre / self.screen_normalizer()).powf(1.0 / self.astigmatism_gamma);
         let squeeze = 1.0 - ASTIGMATIC_WARP * self.astigmatism_amount.abs() * screen.length();
         if squeeze < MIN_ASTIGMATIC_SQUEEZE {
             f32::INFINITY
         } else {
             1.0 / squeeze
         }
+    }
+
+    /// Returns the pixels from the lens centre to the edge of the screen per axis.
+    pub(crate) fn screen_normalizer(&self) -> Vec2 {
+        let half = self.resolution.as_vec2() * 0.5;
+        Vec2::select(self.center.cmpeq(Vec2::ZERO), half, self.center)
     }
 
     /// Returns half the diagonal of the frame in pixels of the round lens space, over which coma grows.
@@ -386,18 +380,6 @@ impl ConvolveSettings {
             self.non_uniform_flags |= NonUniformFlags::CATSEYE_VARIES.bits();
         }
         self
-    }
-
-    /// Returns the share of the catseye that a source at the frame position `real` (x, y) has, as the gather's
-    /// `catseye_share`.
-    #[cfg(feature = "wgpu")]
-    pub(crate) fn catseye_share(&self, real: Vec2) -> f32 {
-        if self.catseye_slope == 0.0 {
-            return 1.0;
-        }
-        let scale = Vec2::from_array(pixel_aspect_scale(self.pixel_aspect));
-        let height = ((real - self.center) * scale).length() / self.half_diagonal().max(1.0);
-        ((height - self.catseye_start) * self.catseye_slope).clamp(0.0, 1.0)
     }
 
     /// Whether axial aberration is on.

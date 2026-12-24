@@ -1,25 +1,16 @@
-//! Shimmer: the pattern that gives every defocused disc its own soft, tinted bands, in the form the gather shader and the
-//! highlight scatter share. The shader's `shimmer_weight` repeats the maths of [`Pattern::weight`].
+//! Shimmer: the pattern that gives every defocused disc its own soft, tinted bands. The shader's `shimmer_weight` reads
+//! it.
 mod glass;
 
-use crate::convolve_settings::{ConvolveSettings, pixel_aspect_scale};
 pub(crate) use crate::datamodel::SHIMMER_TILE_SIZE as TILE_SIZE;
-use crate::{parallel, spherical};
+use crate::parallel;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-/// How far the pattern is read from the source per pixel of the disc: at 1 it would stand still on the screen while a
-/// light moves through it; at 2 it follows the light at half its speed.
-const SHIMMER_MAGNIFICATION: f32 = 2.0;
 /// Radius in texels of the discs that the first layer of the pattern is for; every further layer doubles it.
 const FIRST_RADIUS: f32 = 16.0;
 /// Layers of the pattern. Patches wider than a disc would change its brightness as a whole, and with it the total
 /// light, so each layer is evened out over the surroundings of its own size of disc.
 pub(crate) const LAYERS: usize = 5;
-/// What the tint adds to red, green, blue and alpha.
-const TINT: [f32; 4] = [1.0, 0.0, -1.0, 0.0];
-/// Odd multipliers that turn a seed into the texel (x, y) at which the pattern starts.
-const SEED_STEPS: [u32; 2] = [0x9e37_79b1, 0x85eb_ca77];
-
 /// Both looks of the finest level of the pattern, `LAYERS` layers one after the other. Built once, on first use.
 static LOOKS: LazyLock<Vec<glass::Texel>> = LazyLock::new(|| {
     glass::tiles::<LAYERS>(std::array::from_fn(|layer| {
@@ -82,111 +73,11 @@ impl Pattern {
         }
         Self { softness, levels }
     }
-
-    /// Returns the layer `layer` at `point` (x, y) in texels of level `level`, between the four nearest texels.
-    fn bilinear(&self, layer: usize, level: usize, point: [f32; 2]) -> Texel {
-        let side = TILE_SIZE >> level;
-        let base = point.map(|value| (value - 0.5).floor());
-        let part = [point[0] - 0.5 - base[0], point[1] - 0.5 - base[1]];
-        // The side is a power of two, so the mask repeats the tile, also below zero, without a slow division.
-        let wrapped = |value: usize| value & (side - 1);
-        let [x, y] = base.map(|value| wrapped(value as i32 as usize));
-        let texels = &self.levels[level][layer * side * side..][..side * side];
-        let row = |y: usize| {
-            let row = &texels[wrapped(y) * side..][..side];
-            mixed(row[x], row[wrapped(x + 1)], part[0])
-        };
-        mixed(row(y), row(y + 1), part[1])
-    }
-
-    /// Returns the pattern between the layers around `layer` at `point` (x, y) in texels of the finest level, filtered at
-    /// the mip `lod`, as the repeating trilinear sampler of the shader does.
-    fn at(&self, layer: f32, point: [f32; 2], lod: f32) -> Texel {
-        between(layer, LAYERS - 1, |layer| {
-            between(lod, self.levels.len() - 1, |level| {
-                self.bilinear(layer, level, point.map(|value| value / (1 << level) as f32))
-            })
-        })
-    }
-
-    /// Returns the pattern as the discs of signed CoC `coc` show it under `lens`, or `None` where they are too small.
-    pub(crate) fn of_disc(&self, lens: &ConvolveSettings, coc: f32) -> Option<DiscPattern<'_>> {
-        let strength = lens.shimmer_amount * spherical::fade(coc, lens.full_size_scale);
-        if strength <= 0.0 {
-            return None;
-        }
-        let aspect = pixel_aspect_scale(lens.pixel_aspect);
-        let reach = SHIMMER_MAGNIFICATION - 1.0;
-        // The pattern moves by the magnification per pixel of the disc and by `reach` per pixel of the source. The squared
-        // sides of these two boxes add up; a trilinear level widens as much as a box of the side `sqrt(3) * 2^lod`.
-        let side2 = (SHIMMER_MAGNIFICATION * SHIMMER_MAGNIFICATION + reach * reach)
-            * lens.shimmer_axis.length_squared()
-            * aspect[0]
-            * aspect[1];
-        let radius = coc.abs() * lens.shimmer_axis.length();
-        Some(DiscPattern {
-            pattern: self,
-            strength,
-            color: lens.shimmer_color,
-            axis: lens.shimmer_axis,
-            aspect,
-            start: SEED_STEPS.map(|step| (lens.shimmer_seed.wrapping_mul(step) >> 22) as f32),
-            layer: (radius / FIRST_RADIUS).log2(),
-            lod: 0.5 * (side2 / 3.0).log2(),
-        })
-    }
-}
-
-/// The pattern as the discs of one size show it.
-pub(crate) struct DiscPattern<'a> {
-    /// The pattern.
-    pattern: &'a Pattern,
-    /// Strength of the effect, above zero.
-    strength: f32,
-    /// Share of the tint.
-    color: f32,
-    /// Direction and scale of the pattern, in texels per pixel.
-    axis: glam::Vec2,
-    /// Factors (x, y) from pixel offsets to the round lens space.
-    aspect: [f32; 2],
-    /// Texel (x, y) at which the seed starts the pattern.
-    start: [f32; 2],
-    /// Position between the layers, which hold the discs of doubling radii.
-    layer: f32,
-    /// Mip level that filters the pattern.
-    lod: f32,
-}
-
-impl DiscPattern<'_> {
-    /// Returns the RGBA weights of a source at the offset `distance` (x, y) from the pixel at the frame position `real`
-    /// (x, y).
-    pub(crate) fn weight(&self, real: [f32; 2], distance: [f32; 2]) -> [f32; 4] {
-        let reach = SHIMMER_MAGNIFICATION - 1.0;
-        let [x, y] =
-            [0, 1].map(|index| (real[index] + 0.5 - reach * distance[index]) * self.aspect[index]);
-        let point = [
-            x * self.axis.x + y * self.axis.y + self.start[0],
-            y * self.axis.x - x * self.axis.y + self.start[1],
-        ];
-        let [light, tint] = self.pattern.at(self.layer, point, self.lod);
-        TINT.map(|share| 1.0 + self.strength * (light - 1.0 + self.color * tint * share))
-    }
 }
 
 /// Returns the texel at the share `part` of the way from `a` to `b`.
 fn mixed(a: Texel, b: Texel, part: f32) -> Texel {
     [0, 1].map(|index| a[index] * (1.0 - part) + b[index] * part)
-}
-
-/// Returns `at` between the two whole numbers around `position`, held in `0..=last`.
-fn between(position: f32, last: usize, at: impl Fn(usize) -> Texel) -> Texel {
-    let position = position.clamp(0.0, last as f32);
-    let lower = position as usize;
-    let part = position - lower as f32;
-    if part <= 0.0 {
-        return at(lower);
-    }
-    mixed(at(lower), at(lower + 1), part)
 }
 
 #[cfg(test)]
@@ -239,38 +130,5 @@ mod tests {
         let sharp = Pattern::shared(0.2);
         assert_eq!(sharp.levels[0], Pattern::new(0.2).levels[0]);
         assert_ne!(soft.levels[0], sharp.levels[0]);
-    }
-
-    #[test]
-    /// The pattern repeats without a seam, runs through its texels and is even at the coarsest level.
-    fn the_pattern_repeats_and_interpolates() {
-        /// A position between two layers.
-        const LAYER: f32 = 1.4;
-        let side = TILE_SIZE as f32;
-        let pattern = Pattern::new(0.5);
-        let near =
-            |a: Texel, b: Texel, limit: f32| (0..2).all(|part| (a[part] - b[part]).abs() < limit);
-        for step in 0..400 {
-            let point = [step as f32 * 0.61, step as f32 * 0.37 - 70.0];
-            for lod in [0.0, 1.3, 6.5] {
-                let value = pattern.at(LAYER, point, lod);
-                let repeated = pattern.at(LAYER, [point[0] - side, point[1] + 2.0 * side], lod);
-                assert!(near(value, repeated, 1.0e-2), "{point:?} {lod}");
-            }
-            let edge = pattern.at(LAYER, [step as f32 * 0.01 - 2.0, 9.0], 0.0);
-            let next = pattern.at(LAYER, [step as f32 * 0.01 - 1.99, 9.0], 0.0);
-            assert!(near(edge, next, 0.05), "seam at {step}");
-        }
-        let texel = 7 * TILE_SIZE + 3;
-        assert_eq!(pattern.at(0.0, [3.5, 7.5], 0.0), pattern.levels[0][texel]);
-        assert_eq!(
-            pattern.at(1.0, [3.5, 7.5], 0.0),
-            pattern.levels[0][TILE_SIZE * TILE_SIZE + texel]
-        );
-        assert!(near(
-            pattern.at(LAYER, [3.0, 7.0], 20.0),
-            [1.0, 0.0],
-            1.0e-4
-        ));
     }
 }
