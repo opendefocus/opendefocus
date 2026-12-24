@@ -2,7 +2,7 @@
 
 use super::super::*;
 
-/// Checks that a full-frame GPU render through the processor matches running the adaptive pipeline directly.
+/// Checks that a full-frame GPU render through the processor matches a render by the library.
 #[test]
 #[ignore = "requires serialized Metal hardware access"]
 fn adaptive_processor_renders_the_full_frame_on_gpu() -> Result<()> {
@@ -20,7 +20,6 @@ fn adaptive_processor_renders_the_full_frame_on_gpu() -> Result<()> {
         settings.render.center.x = dimensions.1 as f32 * 0.5;
         settings.render.center.y = dimensions.0 as f32 * 0.5;
         settings.non_uniform.catseye.enable = true;
-        // Fast renders through a half-size path that the direct gather below does not take.
         settings
             .render
             .set_quality(opendefocus::datamodel::render::Quality::Accurate);
@@ -58,21 +57,10 @@ fn adaptive_processor_renders_the_full_frame_on_gpu() -> Result<()> {
             initialization.as_secs_f64() * 1000.0
         );
 
-        let coc = opendefocus::adaptive_coc_from_depth(depth, &settings);
-        let renderer = &processor.renderer.as_ref().unwrap().1;
-        let features = renderer
-            .classify_adaptive_tiles(image, &coc, [0, 0], 24.0)
-            .await?;
-        let prepared = renderer
-            .prepare_adaptive_layers(
-                image,
-                &coc,
-                24.0,
-                opendefocus::CocPolarity::PositiveForeground,
-            )
-            .await?;
-        let expected = renderer
-            .gather_adaptive_frame_with_settings(image, &prepared, &features, &settings)
+        let mut expected = image.clone();
+        OpenDefocusRenderer::new(&mut settings)
+            .await?
+            .render(settings, expected.view_mut(), Some(depth.clone()), None)
             .await?;
         assert_eq!(actual.pixels(), preview(&expected)?.pixels());
         Ok(())
