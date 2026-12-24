@@ -4,7 +4,7 @@ Water drops puts rain on the glass in front of the lens. Each drop shows its own
 ---
 
 ## Example of effect
-Blurred lights without water drops (first image) and with them (second image).
+A village on a rainy night, with the focus on the glass: without water drops (first image) and with them (second image).
 
 ![Water drops off](../assets/water_drops_off.jpg)
 ![Water drops on](../assets/water_drops_on.jpg)
@@ -17,9 +17,9 @@ Drops while the focus moves from the lights to the glass. The scene gets more bl
 
 <video src="../assets/water_drops_focus_pull.mp4" controls="controls" width="100%" loop muted playsinline></video>
 
-A sharp shot against the sun, with drops far out of focus and a bokeh with eight blades:
+The same night with the focus on the wizard. The drops are now far out of focus, and each spreads the lights it catches into a disc:
 
-![Drops out of focus around the sun](../assets/water_drops_out_of_focus.jpg)
+![Drops out of focus in front of the wizard](../assets/water_drops_out_of_focus.jpg)
 
 ---
 
