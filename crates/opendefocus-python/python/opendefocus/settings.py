@@ -99,10 +99,15 @@ class ResultMode(IntEnum):
         RESULT: The defocused image.
         FOCAL_PLANE_SETUP: An overlay that shows which depths are in focus, in front
             of and behind it.
+        BOKEH: The bokeh shape alone, as large as fits the image.
+        BOKEH_GRID: Points of light over the image, each as the disc that the lens
+            effects make of it there. Like BOKEH it only uses the size of the image.
     """
 
     RESULT = 0
     FOCAL_PLANE_SETUP = 1
+    BOKEH = 2
+    BOKEH_GRID = 3
 
 
 class Quality(IntEnum):
@@ -853,7 +858,9 @@ class Render:
     """How the render runs.
 
     Attributes:
-        result_mode: Output the result or the focal plane setup overlay.
+        result_mode: Output the result or a view of the lens or the focus.
+        bokeh_grid_in_front: Show the discs of the bokeh grid in front of focus instead
+            of behind it.
         resolution: Set by `render` to the image size.
         center: Optical centre of the lens effects in pixels; `render` sets the
             image centre when it is (0, 0).
@@ -868,6 +875,7 @@ class Render:
     """
 
     result_mode: ResultMode = ResultMode.RESULT
+    bokeh_grid_in_front: bool = False
     resolution: UVector2 = field(default_factory=UVector2)
     center: Vector2 = field(default_factory=Vector2)
     quality: Quality = Quality.UNIFIED

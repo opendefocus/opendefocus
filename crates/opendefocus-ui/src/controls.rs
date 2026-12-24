@@ -1,7 +1,7 @@
 //! Control panel of the viewer: a side panel on wide windows or a bottom sheet on phones, with
 //! the defocus, bokeh, non-uniform and post settings tabs and the render row.
 
-use super::{DefocusMode, FilterMode, FilterType, Quality, ResultMode, Viewer, choose, egui};
+use super::{DefocusMode, FilterMode, FilterType, Quality, Viewer, choose, egui};
 use crate::{
     theme::{self, MUTED, TEXT},
     widgets::{logo, primary_button, section, tabs},
@@ -13,6 +13,7 @@ mod iris;
 
 /// The controls of the post effects.
 mod post;
+mod view;
 
 /// Size of the logo in the panel header, in points.
 const HEADER_LOGO: f32 = 26.0;
@@ -159,7 +160,7 @@ impl Viewer {
     ///
     /// Returns true if any setting changed.
     fn defocus_controls(&mut self, ui: &mut egui::Ui) -> bool {
-        let mut changed = false;
+        let mut changed = view::controls(ui, &mut self.settings);
         section(ui, "Mode");
         let mut mode = self.settings.defocus.defocus_mode();
         let modes = if self.depth_name.is_some() {
@@ -201,28 +202,12 @@ impl Viewer {
         changed
     }
 
-    /// Draws the focal-plane overlay switch and, in depth mode, the CoC math and world unit choices.
+    /// Draws the CoC math and world unit choices in depth mode.
     ///
     /// Returns true if any setting changed.
     fn math_controls(&mut self, ui: &mut egui::Ui, mode: DefocusMode) -> bool {
         let mut changed = false;
         let defocus = &mut self.settings.defocus;
-        if mode == DefocusMode::Depth {
-            let mut overlay = self.settings.render.result_mode() == ResultMode::FocalPlaneSetup;
-            changed |= ui.checkbox(&mut overlay, "Focal-plane setup").changed();
-            self.settings.render.set_result_mode(if overlay {
-                ResultMode::FocalPlaneSetup
-            } else {
-                ResultMode::Result
-            });
-            if overlay {
-                changed |= ui
-                    .checkbox(&mut defocus.show_image, "Overlay on image")
-                    .changed();
-            }
-        } else {
-            self.settings.render.set_result_mode(ResultMode::Result);
-        }
         if mode == DefocusMode::Depth {
             let mut math = if defocus.use_direct_math {
                 2

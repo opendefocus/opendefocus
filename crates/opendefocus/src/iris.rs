@@ -2,7 +2,7 @@
 //! out of the way and the barrel cuts the discs; stopped down the blades show and turn, and the barrel no longer matters.
 #[cfg(feature = "wgpu")]
 use crate::datamodel::bokeh_creator;
-use crate::datamodel::{Settings, defocus::DefocusMode};
+use crate::datamodel::{Settings, defocus::DefocusMode, render::ResultMode};
 
 /// Stops below wide open at which the blades have their full shape.
 #[cfg(feature = "wgpu")]
@@ -13,7 +13,9 @@ const BLADE_STOPS: f32 = 1.0;
 fn narrowing(settings: &Settings) -> Option<f32> {
     let defocus = &settings.defocus;
     let camera = defocus.circle_of_confusion.camera_data.as_ref()?;
-    let measured = defocus.defocus_mode() == DefocusMode::Depth && !defocus.use_direct_math;
+    // The bokeh grid comes with its blur sizes in place of a depth map, but shows the lens at the f-stop of the camera.
+    let measured = defocus.defocus_mode() == DefocusMode::Depth
+        && (!defocus.use_direct_math || settings.render.result_mode() == ResultMode::BokehGrid);
     (defocus.iris.enable && measured)
         .then(|| (camera.f_stop / defocus.iris.wide_open_f_stop).max(1.0))
 }

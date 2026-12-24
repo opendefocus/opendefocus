@@ -107,6 +107,7 @@ mod render_guards;
 pub mod session;
 mod state;
 mod tiles;
+mod views;
 
 use camera_suite::*;
 use hardware::*;

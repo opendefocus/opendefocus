@@ -4,6 +4,7 @@ The Defocus tab is responsible for the defocus settings: how the defocus is appl
 
 The most important parameters are:
 
+* **View**: `Result`, or a look at the bokeh, a bokeh grid or the focus. ([<i class="fa-solid fa-eye"></i> Views](../detailed/views.md))
 * **Defocus Mode**: `2D` (the defocus is set by Size only) or `Depth` (the defocus is computed from the Depth input).
 * **Math**: only in Depth mode, defines the type of depth map being used. Either `Real` or `1/Z` (default). ([<i class="fa-solid fa-subscript"></i> Depth math](../detailed/depth_math.md))
 * **Size**: the size of the defocus in pixels (default 5).

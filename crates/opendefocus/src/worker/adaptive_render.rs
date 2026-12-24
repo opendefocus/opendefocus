@@ -48,6 +48,11 @@ mod lateral_tests;
 #[cfg(test)]
 /// Hardware tests of the centre of the lens effects.
 mod lens_centre_tests;
+/// The bokeh alone and the bokeh grid.
+mod lens_view;
+#[cfg(test)]
+/// Hardware tests of the views that show the lens.
+mod lens_view_tests;
 #[cfg(test)]
 /// Hardware test of the cuts on the other side of focus.
 mod mirror_tests;
@@ -91,7 +96,10 @@ mod water_tests;
 /// Hardware tests of the wet lens.
 mod wet_lens_tests;
 
-use crate::datamodel::{Settings, render::RenderSpecs};
+use crate::datamodel::{
+    Settings,
+    render::{RenderSpecs, ResultMode},
+};
 use crate::{
     error::Result,
     is_bokeh_filter_preview,
@@ -187,6 +195,7 @@ async fn render_with_block_limit(
     filter: Option<Array3<f32>>,
     max_block_pixels: usize,
 ) -> Result<()> {
+    let settings = &*crate::view::resolved(settings);
     render_effects(
         runner,
         render_specs,
@@ -271,8 +280,17 @@ async fn render_region(
     }
     validate_adaptive_settings(settings)?;
     let frame = FrameGeometry::new(render_specs, image.dim())?;
-    let rgba = rgba_from_image(&image.view())?;
-    let coc = coc_from_depth(depth, settings, &frame)?;
+    if settings.render.result_mode() == ResultMode::Bokeh {
+        return lens_view::render_bokeh(runner, settings, &frame, &mut image, filter).await;
+    }
+    let (rgba, coc) = if settings.render.result_mode() == ResultMode::BokehGrid {
+        lens_view::grid_source(settings, &frame)?
+    } else {
+        (
+            rgba_from_image(&image.view())?,
+            coc_from_depth(depth, settings, &frame)?,
+        )
+    };
     if render_adaptive_preview(runner, settings, image.view_mut(), Some(coc.view())).await? {
         return Ok(());
     }

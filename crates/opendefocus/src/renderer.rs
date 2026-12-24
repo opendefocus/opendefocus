@@ -235,6 +235,10 @@ impl OpenDefocusRenderer {
         {
             return 0;
         }
+        if settings.render.result_mode() == datamodel::render::ResultMode::Bokeh {
+            return 0;
+        }
+        let settings = &*crate::view::resolved(settings);
         adaptive_source_padding(settings)
             + crate::post::extra_padding(settings)
             + crate::highlight_boost_padding(settings)
@@ -245,6 +249,10 @@ impl OpenDefocusRenderer {
     pub fn stripe_height(&self, settings: &datamodel::Settings) -> u32 {
         if settings.render.result_mode() == datamodel::render::ResultMode::FocalPlaneSetup {
             return 32;
+        }
+        if settings.render.result_mode() == datamodel::render::ResultMode::Bokeh {
+            // Every stripe draws the whole shape.
+            return settings.render.resolution.y.max(1);
         }
         if crate::post::wet_lens::WetLens::new(settings).is_some() {
             // Every stripe would gather the lights of the whole frame again.
@@ -480,7 +488,10 @@ impl OpenDefocusRenderer {
             return Err(Error::NoFilterProvided);
         }
 
-        if settings.defocus.defocus_mode() != DefocusMode::Twod && depth.is_none() {
+        if settings.defocus.defocus_mode() != DefocusMode::Twod
+            && depth.is_none()
+            && !crate::view::shows_lens_only(settings)
+        {
             return Err(Error::DepthNotFound);
         }
 

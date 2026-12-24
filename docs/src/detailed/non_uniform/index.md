@@ -14,6 +14,8 @@ Non uniform is a broader term describing defocus artifacts that occur not at an 
 * focal distance
 * distance of point to camera
 
+To see what these effects do to the bokeh in every part of the frame, set **View** to [Bokeh Grid](../views.md#bokeh-grid).
+
 ---
 
 ## OpenDefocus included non uniform lens effects

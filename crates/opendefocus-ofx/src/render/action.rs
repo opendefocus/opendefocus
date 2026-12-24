@@ -6,12 +6,12 @@ use super::{
     COMPONENTS_RGBA, DefocusMode, Failure, FilterMode, HostSuites, Image, InputEncoding, Instance,
     OFX_IMAGE_CLIP_PROP_CONNECTED, OFX_PROP_TIME, OFX_STAT_FAILED, OFX_STAT_OK, OfxImageClipHandle,
     OfxImageEffectHandle, OfxPropertySetHandle, OfxStatus, OfxTime, Outcome, PixelMap, Props, Rect,
-    RenderSpecs, Settings, check_abort, check_format, check_image, clear_window, clip_handles,
-    clip_pixel_aspect, fail, fetch_image, instance_mut, intersect, is_unpremultiplied, lens_frame,
-    read_effect_settings, read_input_encoding, read_window, read_window_padded,
-    reads_remote_source, rect_text, render_scale, render_window, report, run_until_aborted, s,
-    set_frame, source_padding, source_request, stored_suites, take_turn, top_down, with_context,
-    write_window,
+    RenderSpecs, ResultMode, Settings, check_abort, check_format, check_image, clear_window,
+    clip_handles, clip_pixel_aspect, fail, fetch_image, instance_mut, intersect,
+    is_unpremultiplied, lens_frame, read_effect_settings, read_input_encoding, read_window,
+    read_window_padded, reads_remote_source, rect_text, render_scale, render_window, report,
+    run_until_aborted, s, set_frame, source_padding, source_request, stored_suites, take_turn,
+    top_down, with_context, write_window,
 };
 
 /// The Render action. Returns `kOfxStatFailed` on any error; never unwinds.
@@ -25,6 +25,15 @@ pub fn render(effect: OfxImageEffectHandle, in_args: OfxPropertySetHandle) -> Of
         }
     }
 }
+/// Whether the render reads the Depth clip: in Depth mode, but not to show the bokeh or the bokeh grid.
+fn reads_depth(settings: &Settings) -> bool {
+    settings.defocus.defocus_mode() == DefocusMode::Depth
+        && !matches!(
+            settings.render.result_mode(),
+            ResultMode::Bokeh | ResultMode::BokehGrid
+        )
+}
+
 /// Performs one Render call and returns the first failure. Checks the in-args, the window and the
 /// connected Depth clip, then draws the window. On failure the output window is cleared.
 pub(super) fn try_render(
@@ -47,7 +56,7 @@ pub(super) fn try_render(
     let mut settings = unsafe { read_effect_settings(&suites, effect, &in_props, time) }?;
     // SAFETY: as above.
     let encoding = unsafe { read_input_encoding(&suites, effect, time) }?;
-    let depth_mode = settings.defocus.defocus_mode() == DefocusMode::Depth;
+    let depth_mode = reads_depth(&settings);
 
     let (depth_clip, depth_props) = clip_handles(&suites, effect, CLIP_DEPTH)?;
     let depth_connected =

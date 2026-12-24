@@ -217,11 +217,18 @@ pub mod render {
     }
 
     /// Rendering settings
+    #[allow(
+        clippy::struct_excessive_bools,
+        reason = "independent switches of the public settings, serialized by name"
+    )]
     #[derive(Clone, Debug, PartialEq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct Settings {
         /// Render mode to use as output
         pub result_mode: i32,
+        /// Whether the bokeh grid shows discs in front of focus instead of behind it
+        #[cfg_attr(feature = "serde", serde(default))]
+        pub bokeh_grid_in_front: bool,
         /// Resolution of the render (width, height)
         pub resolution: super::UVector2,
         /// Centre of the lens effects in pixels of the frame. At (0, 0) a render of a whole image uses its middle; a
@@ -249,6 +256,7 @@ pub mod render {
         fn default() -> Self {
             Self {
                 result_mode: ResultMode::Result as i32,
+                bokeh_grid_in_front: false,
                 resolution: super::UVector2::default(),
                 center: super::Vector2::default(),
                 quality: Quality::Unified as i32,
@@ -459,13 +467,18 @@ pub mod render {
         Result = 0,
         /// Focal plane setup visualization
         FocalPlaneSetup = 1,
+        /// The bokeh shape alone, as large as fits the frame. Reads neither the image nor the depth
+        Bokeh = 2,
+        /// A grid of points of light over the frame, each as the disc that the lens effects make of it there. Reads neither
+        /// the image nor the depth
+        BokehGrid = 3,
     }
 
     impl ResultMode {
         /// Returns `true` if `value` is a variant of `ResultMode`.
         #[must_use]
         pub const fn is_valid(value: i32) -> bool {
-            matches!(value, 0 | 1)
+            matches!(value, 0..=3)
         }
 
         /// String value of the enum field names used in the settings definition.
@@ -477,6 +490,8 @@ pub mod render {
             match self {
                 Self::Result => "RESULT",
                 Self::FocalPlaneSetup => "FOCAL_PLANE_SETUP",
+                Self::Bokeh => "BOKEH",
+                Self::BokehGrid => "BOKEH_GRID",
             }
         }
 
@@ -486,6 +501,8 @@ pub mod render {
             match value {
                 "RESULT" => Some(Self::Result),
                 "FOCAL_PLANE_SETUP" => Some(Self::FocalPlaneSetup),
+                "BOKEH" => Some(Self::Bokeh),
+                "BOKEH_GRID" => Some(Self::BokehGrid),
                 _ => None,
             }
         }
@@ -504,6 +521,8 @@ pub mod render {
             match value {
                 0 => Ok(Self::Result),
                 1 => Ok(Self::FocalPlaneSetup),
+                2 => Ok(Self::Bokeh),
+                3 => Ok(Self::BokehGrid),
                 _ => Err(UnknownEnumValue(value)),
             }
         }

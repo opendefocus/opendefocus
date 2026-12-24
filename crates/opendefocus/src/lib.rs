@@ -42,6 +42,8 @@ mod tests;
 #[cfg(feature = "wgpu")]
 /// Settings validation for the adaptive renderer.
 mod validation;
+/// The views that show the lens in place of the shot.
+mod view;
 /// Background workers that execute adaptive blocks and previews.
 mod worker;
 
