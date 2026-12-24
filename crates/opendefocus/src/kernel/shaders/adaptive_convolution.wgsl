@@ -165,8 +165,9 @@ struct Interval {
 @group(0) @binding(13) var<storage, read> far_nodes: array<NodeSums>;
 @group(0) @binding(14) var aperture: texture_2d_array<f32>;
 @group(0) @binding(15) var<storage, read> topology: array<vec4<u32>>;
-// Foreground map of the whole frame, or a placeholder without ECLIPSED.
-@group(0) @binding(19) var near_map: texture_2d<f32>;
+// Foreground map of the whole frame, or with LAYERED one of every picture layer in front, or a placeholder without
+// ECLIPSED.
+@group(0) @binding(19) var near_map: texture_2d_array<f32>;
 // Mip chains of the shimmer pattern at the softness of the frame, a layer per size of disc, and its repeating sampler, or placeholders without shimmer.
 @group(0) @binding(20) var shimmer_pattern: texture_2d_array<f32>;
 @group(0) @binding(21) var shimmer_sampler: sampler;
@@ -186,6 +187,9 @@ override STREAMED: bool = false;
 override LENS_SPECIALIZED: bool = false;
 // Blurred foreground surfaces cut into the bokeh of far sources (`near_eclipse`).
 override ECLIPSED: bool = false;
+// With ECLIPSED: the near map holds the picture layers in front of this one, on either side of focus, in place of this
+// frame's own blurred foreground.
+override LAYERED: bool = false;
 override LENS_FLAGS: u32 = 0u;
 override NON_UNIFORM_FLAGS: u32 = 0u;
 
@@ -3479,7 +3483,7 @@ fn far_node_blocked(node: IntegralNode, probe: f32) -> f32 {
 //
 // The near map holds, per texel of the frame and of its mips, the mean front
 // occupancy, the mean CoC times occupancy, and the smallest and largest CoC of
-// the occupied pixels (zero without any).
+// the occupied pixels (the smallest above the largest without any).
 
 // Fixed-point steps of one ray search, and the relative CoC difference between
 // a step and the surface it finds up to which they agree, and from which the
@@ -3505,7 +3509,7 @@ const ECLIPSE_FOUND_FULL: f32 = 0.5;
 // map over the pixel positions from `lower` to `upper`, widened by the
 // bilinear filter. The last component is zero when the box is larger than a
 // texel of the coarsest mip and the others are unknown.
-fn near_map_range(lower: vec2<f32>, upper: vec2<f32>) -> vec4<f32> {
+fn near_map_range(lower: vec2<f32>, upper: vec2<f32>, layer: u32) -> vec4<f32> {
     let last = vec2<f32>(textureDimensions(near_map)) - vec2<f32>(1.0);
     let start = vec2<u32>(clamp(floor(lower), vec2<f32>(0.0), last));
     let end = vec2<u32>(clamp(ceil(upper), vec2<f32>(0.0), last));
@@ -3513,17 +3517,38 @@ fn near_map_range(lower: vec2<f32>, upper: vec2<f32>) -> vec4<f32> {
     if level >= textureNumLevels(near_map) { return vec4<f32>(0.0); }
     let first = start >> vec2<u32>(level);
     let second = end >> vec2<u32>(level);
-    var range = vec4<f32>(1.0, 1.0e9, 0.0, 1.0);
+    var range = vec4<f32>(1.0, 1.0e9, -1.0e9, 1.0);
     for (var corner = 0u; corner < 4u; corner++) {
         let texel = select(first, second, vec2<bool>((corner & 1u) != 0u, (corner & 2u) != 0u));
-        let value = textureLoad(near_map, texel, level);
+        let value = textureLoad(near_map, texel, layer, level);
         range.x = min(range.x, value.x);
-        if value.w > 0.0 {
+        if value.z <= value.w {
             range.y = min(range.y, value.z);
             range.z = max(range.z, value.w);
         }
     }
     return range;
+}
+
+// Most picture layers that can lie in front of another (`MAX_LAYERS` less one).
+const MAX_FRONT_LAYERS: u32 = 7u;
+// With LAYERED: the CoC range of every layer in front that can eclipse far sources at the pixel of this invocation.
+var<private> front_ranges: array<vec2<f32>, MAX_FRONT_LAYERS>;
+
+// Whether `range`, a CoC range of eclipsing surfaces, holds any.
+fn has_eclipse(range: vec2<f32>) -> bool { return range.x != 0.0 || range.y != 0.0; }
+
+// Finds the CoC range of every layer in front, up to `reach`, that can eclipse far sources at the full-frame pixel
+// `position`, and returns the range over all of them. A gather is normalised by what is left, so it can skip the layers
+// that cover the pixel whole (`skip_covered`); the separate light of a disc cannot.
+fn front_layer_ranges(position: vec2<f32>, reach: f32, skip_covered: bool) -> vec2<f32> {
+    var all_layers = vec2<f32>(0.0);
+    for (var layer = 0u; layer < min(textureNumLayers(near_map), MAX_FRONT_LAYERS); layer++) {
+        let range = near_reaching_range(position, vec2<f32>(-reach, reach), layer, skip_covered);
+        front_ranges[layer] = range;
+        if has_eclipse(range) { all_layers = vec2<f32>(min(all_layers.x, range.x), max(all_layers.y, range.y)); }
+    }
+    return all_layers;
 }
 
 // Smallest and largest CoC of the near surfaces that can eclipse far sources at
@@ -3533,17 +3558,18 @@ fn near_map_range(lower: vec2<f32>, upper: vec2<f32>) -> vec4<f32> {
 fn near_eclipse_range(position: vec2<u32>) -> vec2<f32> {
     let none = vec2<f32>(0.0);
     let tile_count = settings.frame.z * settings.frame.w;
+    if LAYERED { return front_layer_ranges(vec2<f32>(position), settings.radius.x, true); }
     if !ECLIPSED || arrayLength(&near_search_radii) < tile_count * 3u { return none; }
     let largest = min(tile_radius(position.x, position.y, 0u), settings.radius.x);
     if largest <= FRONT_MIN_COC { return none; }
     let smallest = clamp(tile_radius(position.x, position.y, 2u * tile_count), FRONT_MIN_COC, largest);
-    return near_reaching_range(vec2<f32>(position), vec2<f32>(smallest, largest));
+    return near_reaching_range(vec2<f32>(position), vec2<f32>(smallest, largest), 0u, true);
 }
 
 // Smallest and largest CoC within `range` of the near surfaces whose blur
-// reaches the full-frame pixel `center`, or zero without any or when they
-// cover the whole reach.
-fn near_reaching_range(center: vec2<f32>, range: vec2<f32>) -> vec2<f32> {
+// reaches the full-frame pixel `center`, or zero without any. With `skip_covered`
+// it is also zero when they cover the whole reach.
+fn near_reaching_range(center: vec2<f32>, range: vec2<f32>, layer: u32, skip_covered: bool) -> vec2<f32> {
     let last = vec2<f32>(textureDimensions(near_map)) - vec2<f32>(1.0);
     let start = vec2<u32>(clamp(floor(center - vec2<f32>(range.y)), vec2<f32>(0.0), last));
     let end = vec2<u32>(clamp(ceil(center + vec2<f32>(range.y)), vec2<f32>(0.0), last));
@@ -3553,63 +3579,88 @@ fn near_reaching_range(center: vec2<f32>, range: vec2<f32>) -> vec2<f32> {
     let first = start >> vec2<u32>(level);
     let final_texel = end >> vec2<u32>(level);
     let texel_size = f32(1u << level);
-    var found = vec2<f32>(1.0e9, 0.0);
+    var found = vec2<f32>(1.0e9, -1.0e9);
     var occupancy = 1.0;
     for (var y = first.y; y <= final_texel.y; y++) {
         for (var x = first.x; x <= final_texel.x; x++) {
-            let value = textureLoad(near_map, vec2<u32>(x, y), level);
+            let value = textureLoad(near_map, vec2<u32>(x, y), layer, level);
             let lower = vec2<f32>(f32(x), f32(y)) * texel_size - vec2<f32>(0.5);
             let offset = max(max(lower - center, center - lower - vec2<f32>(texel_size)), vec2<f32>(0.0));
             // The bilinear filter widens the texels by a pixel.
             let distance = length(offset) - 1.0;
             if distance >= range.y { continue; }
             occupancy = min(occupancy, value.x);
-            if value.w > max(distance, 0.0) {
-                found = vec2<f32>(min(found.x, max(value.z, distance)), max(found.y, value.w));
+            if value.z <= value.w && max(value.w, -value.z) > max(distance, 0.0) {
+                let nearest = select(value.z, max(value.z, distance), value.z >= 0.0);
+                let farthest = select(value.w, min(value.w, -distance), value.w < 0.0);
+                found = vec2<f32>(min(found.x, nearest), max(found.y, farthest));
             }
         }
     }
-    if found.y <= 0.0 || occupancy >= 1.0 { return vec2<f32>(0.0); }
+    if found.x > found.y || (skip_covered && occupancy >= 1.0) { return vec2<f32>(0.0); }
     let largest = min(found.y, range.y);
     return vec2<f32>(min(max(found.x, range.x), largest), largest);
 }
 
 // Part of the ray from `center` along `ray` (pixels per unit of CoC) that the
 // near surface found from the CoC `start` hides, in mip `level` of the map.
-fn near_eclipse_search(center: vec2<f32>, ray: vec2<f32>, start: f32, level: f32) -> f32 {
+fn near_eclipse_search(center: vec2<f32>, ray: vec2<f32>, start: f32, level: f32, layer: u32) -> f32 {
     let size = vec2<f32>(textureDimensions(near_map));
     var coc = start;
     for (var step = 1u; ; step++) {
-        let value = textureSampleLevel(near_map, linear_sampler, (center + ray * coc) / size, level);
+        let value = textureSampleLevel(near_map, linear_sampler, (center + ray * coc) / size, layer, level);
         if value.x <= ECLIPSE_MIN_OCCUPANCY { return 0.0; }
         let found = value.y / value.x;
         if step >= ECLIPSE_STEPS || found == coc {
-            return value.x * (1.0 - smoothstep(ECLIPSE_AGREE_FULL, ECLIPSE_AGREE_NONE, abs(found - coc) / coc));
+            return value.x * (1.0 - smoothstep(ECLIPSE_AGREE_FULL, ECLIPSE_AGREE_NONE, abs(found - coc) / max(abs(coc), 1.0)));
         }
         coc = found;
     }
     return 0.0;
 }
 
+// Part of the ray from `center` along `ray` that the surfaces of CoC `range` in `layer` hide, in mip `level` of the map.
+fn surface_eclipse(center: vec2<f32>, ray: vec2<f32>, range: vec2<f32>, level: f32, layer: u32) -> f32 {
+    var hidden = near_eclipse_search(center, ray, range.y, level, layer);
+    if hidden >= 1.0 || range.x == range.y { return hidden; }
+    hidden = max(hidden, near_eclipse_search(center, ray, range.x, level, layer));
+    if hidden >= 1.0 || (range.x > 0.0 && range.y <= range.x * ECLIPSE_NARROW_RANGE) { return hidden; }
+    let middle = select(0.5 * (range.x + range.y), sqrt(max(range.x * range.y, 0.0)), range.x > 0.0);
+    return max(hidden, near_eclipse_search(center, ray, middle, level, layer));
+}
+
 // Part of a far source of CoC `coc` at `offset` from the full-frame pixel
-// `destination` that the near surfaces of CoC `range` hide, in mip `level` of the map.
-fn near_eclipse(destination: vec2<u32>, offset: vec2<f32>, coc: f32, range: vec2<f32>, level: f32) -> f32 {
-    if !ECLIPSED || range.y <= 0.0 { return 0.0; }
+// `destination` that the near surfaces of CoC `range` hide. With LAYERED those are the layers of `front_ranges`.
+fn near_eclipse(destination: vec2<u32>, offset: vec2<f32>, coc: f32, range: vec2<f32>) -> f32 {
+    if !ECLIPSED || !has_eclipse(range) { return 0.0; }
     let center = vec2<f32>(destination) + vec2<f32>(0.5);
     // Lens effects draw sources from beyond the disc; no ray leaves the aperture.
     let ray = -offset / max(coc, length(offset));
-    var hidden = near_eclipse_search(center, ray, range.y, level);
-    if hidden >= 1.0 || range.x == range.y { return hidden; }
-    hidden = max(hidden, near_eclipse_search(center, ray, range.x, level));
-    if hidden >= 1.0 || range.y <= range.x * ECLIPSE_NARROW_RANGE { return hidden; }
-    return max(hidden, near_eclipse_search(center, ray, sqrt(range.x * range.y), level));
+    if !LAYERED { return surface_eclipse(center, ray, range, 0.0, 0u); }
+    var open = 1.0;
+    for (var layer = 0u; layer < min(textureNumLayers(near_map), MAX_FRONT_LAYERS) && open > 0.0; layer++) {
+        if has_eclipse(front_ranges[layer]) { open *= 1.0 - surface_eclipse(center, ray, front_ranges[layer], 0.0, layer); }
+    }
+    return 1.0 - open;
 }
 
 // Part of every source of a far node that the near surfaces hide, or -1 when
 // it differs within the node. One ray through the centre, filtered over the
 // footprint of the node, stands for small nodes and for those of one colour.
 fn near_eclipse_node(node: IntegralNode, index: u32, bounds: vec4<u32>, destination: vec2<u32>, range: vec2<f32>) -> f32 {
-    if !ECLIPSED || range.y <= 0.0 { return 0.0; }
+    if !ECLIPSED || !has_eclipse(range) { return 0.0; }
+    if !LAYERED { return surface_eclipse_node(node, index, bounds, destination, range, 0u); }
+    var hidden = 0.0;
+    for (var layer = 0u; layer < min(textureNumLayers(near_map), MAX_FRONT_LAYERS) && hidden < 1.0; layer++) {
+        if has_eclipse(front_ranges[layer]) {
+            hidden = combine_hidden(hidden, surface_eclipse_node(node, index, bounds, destination, front_ranges[layer], layer));
+        }
+    }
+    return hidden;
+}
+
+// `near_eclipse_node` for the surfaces of CoC `range` in one `layer`.
+fn surface_eclipse_node(node: IntegralNode, index: u32, bounds: vec4<u32>, destination: vec2<u32>, range: vec2<f32>, layer: u32) -> f32 {
     let center = vec2<f32>(destination);
     let radius = Interval(max(node.coc_min, GATHER_MIN_COC), max(node.coc_max, GATHER_MIN_COC));
     let ray_x = ratio_interval(Interval(f32(destination.x) - f32(bounds.z - 1u), f32(destination.x) - f32(bounds.x)), radius);
@@ -3617,18 +3668,21 @@ fn near_eclipse_node(node: IntegralNode, index: u32, bounds: vec4<u32>, destinat
     let first = vec2<f32>(ray_x.lo, ray_y.lo);
     let last = vec2<f32>(ray_x.hi, ray_y.hi);
     // `near_eclipse` shortens rays to the aperture, by at most the longest one.
-    let shortest = range.x / max(length(max(abs(first), abs(last))), 1.0);
-    let lower = min(first * shortest, first * range.y);
-    let upper = max(last * shortest, last * range.y);
-    let surface = near_map_range(center + lower, center + upper);
+    let shorten = 1.0 / max(length(max(abs(first), abs(last))), 1.0);
+    let low = select(range.x, range.x * shorten, range.x > 0.0);
+    let high = select(range.y, range.y * shorten, range.y < 0.0);
+    let lower = min(min(first * low, first * high), min(last * low, last * high));
+    let upper = max(max(first * low, first * high), max(last * low, last * high));
+    let surface = near_map_range(center + lower, center + upper, layer);
     if surface.w <= 0.0 { return -1.0; }
-    if surface.z <= 0.0 { return 0.0; }
-    if surface.x >= 1.0 && surface.z <= surface.y * (1.0 + ECLIPSE_AGREE_FULL) { return 1.0; }
+    if surface.y > surface.z { return 0.0; }
+    if surface.x >= 1.0 && surface.z - surface.y <= max(abs(surface.y), 1.0) * ECLIPSE_AGREE_FULL { return 1.0; }
     if radius.hi > radius.lo * ECLIPSE_NODE_COC_RANGE { return -1.0; }
-    let footprint = node_side(node) * range.y / radius.lo;
+    let footprint = node_side(node) * max(abs(range.x), abs(range.y)) / radius.lo;
     if footprint > ECLIPSE_NODE_FOOTPRINT && (footprint > ECLIPSE_SMOOTH_FOOTPRINT || !is_smooth_far(node, index)) { return -1.0; }
-    let middle = 0.5 * vec2<f32>(bounds.xy + bounds.zw - vec2<u32>(1u));
-    return near_eclipse(destination, middle - center, 0.5 * (radius.lo + radius.hi), range, max(log2(footprint) - 1.0, 0.0));
+    let offset = 0.5 * vec2<f32>(bounds.xy + bounds.zw - vec2<u32>(1u)) - center;
+    let ray = -offset / max(0.5 * (radius.lo + radius.hi), length(offset));
+    return surface_eclipse(center + vec2<f32>(0.5), ray, range, max(log2(footprint) - 1.0, 0.0), layer);
 }
 
 // Whether the pixels of a far node are valid and have nearly one colour, in a
@@ -3660,7 +3714,7 @@ fn combine_hidden_again(far: f32, near: f32) -> f32 {
 fn far_source_hidden(destination: vec2<u32>, offset: vec2<f32>, coc: f32, occlusion: FarOcclusion) -> vec2<f32> {
     let far = far_pixel_hidden(coc, offset, occlusion);
     if !ECLIPSED || (far >= 1.0 && !occlusion.again) { return vec2<f32>(far); }
-    let near = near_eclipse(destination, offset, coc, occlusion.eclipse, 0.0);
+    let near = near_eclipse(destination, offset, coc, occlusion.eclipse);
     return vec2<f32>(select(combine_hidden(far, near), combine_hidden_again(far, near), occlusion.again), far);
 }
 
@@ -3852,7 +3906,7 @@ fn far_leaf_cover(local: vec2<u32>, destination: vec2<u32>, radius: f32, origin:
 // A node is accepted only when every channel is; mixed channels descend to
 // exact leaves.
 fn far_hidden_integral(destination: vec2<u32>, occlusion: FarOcclusion, origin: vec2<u32>, extent: vec2<u32>) -> LensIntegral {
-    if occlusion.state == FAR_UNOCCLUDED && occlusion.eclipse.y <= 0.0 { return LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0)); }
+    if occlusion.state == FAR_UNOCCLUDED && !has_eclipse(occlusion.eclipse) { return LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0)); }
     let sums = far_walk(FAR_WALK_HIDDEN, destination, occlusion, origin, extent);
     return LensIntegral(sums.premul, sums.valid, sums.cover);
 }
@@ -3925,9 +3979,9 @@ fn far_visible_color(premul: vec4<f32>, valid: vec4<f32>, hidden: f32, surface: 
 // lens sees past a near surface lie behind that surface in the image, where the
 // far layer is a continuation of bounded width. Where less is visible than the
 // front layer leaves open, in any channel, the continuation ended, and the
-// eclipse fades out rather than showing the few sources that are left.
+// eclipse fades out rather than showing the few sources that are left. Behind a picture layer nothing is a continuation.
 fn eclipsed_far_color(color: vec4<f32>, unhidden: vec4<f32>, visible: vec4<f32>, front: f32) -> vec4<f32> {
-    if front <= 0.0 { return color; }
+    if front <= 0.0 || LAYERED { return color; }
     let found = min(min(visible.x, visible.y), min(visible.z, visible.w)) / max(1.0 - front, 1.0e-3);
     let trust = smoothstep(ECLIPSE_FOUND_FROM, ECLIPSE_FOUND_FULL, found);
     return mix(unhidden, color, trust);
@@ -4311,7 +4365,7 @@ fn far_hidden_at(position: vec2<u32>) -> LensIntegral {
     let reach = far_tile_reach(position.x, position.y);
     let behind = far_behind_reachable(reach, probe);
     let eclipse = near_eclipse_range(position);
-    if !behind && eclipse.y <= 0.0 { return none; }
+    if !behind && !has_eclipse(eclipse) { return none; }
     let center_near = sample_layer(center, 1.0, settings.samples.x, true);
     if center_blur_weight(center_near, center_far) <= 0.0 { return none; }
     var occlusion = far_unoccluded();
@@ -4803,7 +4857,7 @@ fn adaptive_convolution_stream_high(@builtin(global_invocation_id) gid: vec3<u32
             far = integrate_disk(destination, -1.0, 1.0, false, stream.source_origin, stream.source_extent);
             let probe = stream_far_probe_radius(base);
             let eclipse = near_eclipse_range(destination);
-            if probe > 0.0 || eclipse.y > 0.0 {
+            if probe > 0.0 || has_eclipse(eclipse) {
                 var occlusion = far_unoccluded();
                 let deeper = FAR_DEEPER_SCALE * probe;
                 var share = 0.0;
@@ -4958,7 +5012,8 @@ struct DiscParams {
     // Tile columns, and the index of the band's first tile or of the first disc to measure.
     tiles_x: u32,
     first: u32,
-    padding: u32,
+    // Largest CoC of the picture layers in front.
+    front_reach: f32,
     // Size of a pixel of the sampled gather in the discs' pixels: the thresholds of its occlusion are in its pixels.
     unit: f32,
 };
@@ -5097,7 +5152,8 @@ fn disc_open_up_to(pixel: vec2<i32>) -> f32 {
 // A foreground light belongs to the front layer, one normalised gather in which no near source hides another, so it is
 // always seen. A background light is hidden by nearer surfaces. Behind a blurred foreground it is dimmed by that
 // foreground's transmittance, as the gather composites the front layer over the far one, unless the foreground eclipses
-// its bokeh, which cuts its rays instead.
+// its bokeh, which cuts its rays instead. Picture layers in front cut its rays too, and `disc_transmittance` is then
+// divided by what they leave open, since they are composited over the result.
 @compute @workgroup_size(8, 8)
 fn draw_discs(@builtin(global_invocation_id) global: vec3<u32>) {
     let size = disc_params.band.zw;
@@ -5106,7 +5162,12 @@ fn draw_discs(@builtin(global_invocation_id) global: vec3<u32>) {
     let index = global.y * size.x + global.x;
     let tile = disc_params.first + (global.y / DISC_TILE) * disc_params.tiles_x + global.x / DISC_TILE;
     let open = disc_open_up_to(vec2<i32>(pixel));
-    let front = select(saturate(disc_transmittance[index]), 1.0, ECLIPSED);
+    var front = select(saturate(disc_transmittance[index]), 1.0, ECLIPSED);
+    var layers = vec2<f32>(0.0);
+    if LAYERED {
+        front = disc_transmittance[index];
+        layers = front_layer_ranges(vec2<f32>(pixel), disc_params.front_reach, false);
+    }
     var sum = vec3<f32>(0.0);
     for (var entry = disc_tiles[tile]; entry < disc_tiles[tile + 1u]; entry++) {
         let disc = discs[disc_tiles[entry]];
@@ -5120,7 +5181,7 @@ fn draw_discs(@builtin(global_invocation_id) global: vec3<u32>) {
             if -disc.coc > open {
                 seen *= (1.0 - disc_sharp_hidden(vec2<i32>(pixel), disc.coc)) * (1.0 - disc_far_hidden(vec2<i32>(pixel), distance, disc.coc));
             }
-            if seen > 0.0 { seen *= 1.0 - near_eclipse(pixel, distance, abs(disc.radius), disc.front, 0.0); }
+            if seen > 0.0 { seen *= 1.0 - near_eclipse(pixel, distance, abs(disc.radius), select(disc.front, layers, LAYERED)); }
         }
         sum += disc.light * weight * seen * dirt_light(pixel + vec2<u32>(u32(DISC_MARGIN)), distance, disc.radius, 1.0).xyz;
     }

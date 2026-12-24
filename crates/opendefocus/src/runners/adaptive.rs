@@ -3,6 +3,8 @@
 #[cfg(test)]
 /// Deviation of the summed colour in the nodes of the integral trees, the host reference of the GPU tree build.
 mod deviation;
+/// Picture layers in front of the one that is rendered.
+mod fronts;
 /// Integral-tree construction for the exact Accurate gather.
 mod integral;
 /// Near map of eclipsed bokeh.
@@ -19,6 +21,7 @@ mod summary;
 /// Tests for the adaptive stage helpers.
 mod tests;
 
+pub(crate) use fronts::{FrontLayer, Fronts, mirrored};
 #[cfg(test)]
 pub(crate) use integral::build_gather_integral_nodes_with_deviations;
 pub(crate) use integral::{EMPTY_TOPOLOGY, build_gather_integral_nodes, gather_integral_topology};

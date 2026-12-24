@@ -7,6 +7,7 @@ use super::{
     scatter::{self, astigmatic_stretch},
 };
 use crate::datamodel::{IVector4, Settings};
+use crate::runners::adaptive::mirrored;
 use ndarray::{Array2, Array3, s};
 use std::ops::Range;
 
@@ -167,13 +168,6 @@ impl Strip {
                 }
         })
     }
-}
-
-/// Returns the line of a frame of `size` lines that lies as far inside its edge as line `at` lies outside, folded back
-/// and forth when the frame has fewer lines. A line inside the frame is its own.
-fn mirrored(at: i64, size: usize) -> usize {
-    let at = at.rem_euclid(2 * size as i64) as usize;
-    at.min(2 * size - 1 - at)
 }
 
 /// Returns `source` with `rows` and `columns` pixels added before and after it: the mirror image of the frame without

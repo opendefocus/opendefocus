@@ -86,8 +86,16 @@ impl WgpuRunner {
         let mut search_radii =
             adaptive_near_far_search_radii(source.features, tiles_x, tiles_y, gather.max_radius_px);
         if eclipses_bokeh(gather.lens) && cache.near_map.is_none() {
-            let map = stream_near_map(source.chunks, full, gather.max_radius_px)?;
-            cache.near_map = Some((self.upload_near_map(&map)?, map.smallest_reach));
+            let size = [full.z - full.x, full.w - full.y].map(|side| side as usize);
+            cache.near_map = Some(
+                if let Some(maps) = self.upload_front_maps(size, gather.lens)? {
+                    (maps, Vec::new())
+                } else {
+                    let map = stream_near_map(source.chunks, full, gather.max_radius_px)?;
+                    let reach = map.smallest_reach.clone();
+                    (self.upload_near_maps(&[map])?, reach)
+                },
+            );
         }
         let near_map = cache.near_map.as_ref().map(|(view, smallest_reach)| {
             search_radii.extend(smallest_reach);

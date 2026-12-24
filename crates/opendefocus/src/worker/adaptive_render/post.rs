@@ -2,11 +2,12 @@
 //! the lateral chromatic aberration and the light scatter run on the GPU, and only the requested region is written back to the
 //! caller's image.
 use super::{
+    Scene,
     blocks::{adaptive_block_pixel_limit, align_down},
     inputs::coc_from_depth,
     plan::FrameGeometry,
     region::{grow_clamped, origin, window},
-    render_region,
+    render_picture, render_region,
 };
 use crate::datamodel::{
     IVector4, Settings,
@@ -70,7 +71,7 @@ pub(super) async fn render_post(
     render_specs: &RenderSpecs,
     settings: &Settings,
     mut image: ArrayViewMut3<'_, f32>,
-    depth: Option<Array2<f32>>,
+    scene: Scene,
     filter: Option<Array3<f32>>,
     max_block_pixels: usize,
     lateral: Option<&Aberration>,
@@ -98,31 +99,37 @@ pub(super) async fn render_post(
     let caught = match &wet {
         Some(wet) => {
             let frame = FrameGeometry::new(render_specs, image.dim())?;
-            Some(caught_light(wet, settings, &image, depth.as_ref(), &frame)?)
+            Some(caught_light(
+                wet,
+                settings,
+                &image,
+                scene.depth.as_ref(),
+                &frame,
+            )?)
         }
         None => None,
     };
     let water = WaterDrops::new(settings).map(|water| {
-        let scene = image
+        let sharp = image
             .slice(s![rows.clone(), columns.clone(), ..])
             .to_owned();
-        (water, scene, filter.clone())
+        (water, sharp, filter.clone())
     });
     render_region(
         runner,
         &specs,
         settings,
         image.view_mut(),
-        depth,
+        scene,
         filter,
         max_block_pixels,
     )
     .await?;
     let mut region = image.slice_mut(s![rows, columns, ..]);
     let window_origin = [widened.x, widened.y];
-    if let Some((water, scene, blur_filter)) = water {
+    if let Some((water, sharp, blur_filter)) = water {
         let layer = runner
-            .water_layer(&scene.view(), &water, window_origin)
+            .water_layer(&sharp.view(), &water, window_origin)
             .await?;
         let layer = blurred_layer(runner, layer, &widened, settings, blur_filter).await?;
         put_over(&mut region, &layer);
@@ -198,7 +205,7 @@ async fn blurred_layer(
             render_region: *region,
         };
         let limit = adaptive_block_pixel_limit(runner);
-        render_region(runner, &specs, &blur, layer.view_mut(), None, filter, limit).await?;
+        render_picture(runner, &specs, &blur, layer.view_mut(), None, filter, limit).await?;
     }
     Ok(layer)
 }

@@ -51,6 +51,8 @@ bitflags! {
         const ECLIPSED_BOKEH                                = 0b10000000;
         /// The aperture image holds the same value in every channel, so it weighs every channel alike
         const MONOCHROME_APERTURE                           = 0b1_00000000;
+        /// Picture layers in front of this one cut into its bokeh; replaces `ECLIPSED_BOKEH`
+        const LAYERED                                       = 0b10_00000000;
 
     }
 

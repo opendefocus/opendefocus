@@ -409,6 +409,52 @@ fn test_lens_dirt_image_dims_the_blur() {
     }
 }
 
+#[cfg(feature = "gpu")]
+#[test]
+#[ignore = "requires a WGPU adapter; run with the shared validation lock"]
+/// Checks that a sharp layer covers the input by its alpha, in one piece and in stripes, and that a layer needs a depth.
+fn test_layers_cover_the_input() {
+    let dir = TempDir::new().unwrap();
+    let [input, layer, output, config] =
+        ["input.exr", "layer.exr", "output.exr", "settings.json"].map(|name| dir.path().join(name));
+    Rgba32FImage::from_pixel(64, 64, Rgba([0.8, 0.4, 0.2, 1.0]))
+        .save(&input)
+        .unwrap();
+    Rgba32FImage::from_pixel(64, 64, Rgba([0.1, 0.2, 0.3, 0.5]))
+        .save(&layer)
+        .unwrap();
+    let settings = json!({"defocus": {"defocus_mode": 1, "use_direct_math": true}});
+    std::fs::write(&config, settings.to_string()).unwrap();
+    let common = [
+        path(&input),
+        "-o",
+        path(&output),
+        "--depth",
+        path(&input),
+        "--settings",
+        path(&config),
+        "--layer",
+        path(&layer),
+    ];
+    fails(&common, "Every --layer requires one --layer-depth");
+    let whole = [&common[..], &["--layer-depth", "0"]].concat();
+    let striped = [
+        &whole[..],
+        &["--render-mode", "striped", "--stripe-height", "20"],
+    ]
+    .concat();
+    for args in [whole, striped] {
+        success(&cli(&args));
+        let picture = image::open(&output).unwrap().to_rgba32f();
+        for y in [0, 25, 63] {
+            let pixel = *picture.get_pixel(32, y);
+            for (value, expected) in pixel.0.into_iter().zip([0.5, 0.4, 0.4, 1.0]) {
+                assert!((value - expected).abs() < 0.01, "{value} != {expected}");
+            }
+        }
+    }
+}
+
 #[cfg(not(feature = "gpu"))]
 #[test]
 /// Checks that rendering in a build without the `gpu` feature reports GPU unavailable.

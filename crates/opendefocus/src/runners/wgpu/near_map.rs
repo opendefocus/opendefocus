@@ -1,26 +1,88 @@
-//! Uploads the near map of eclipsed bokeh, which the block, Fast and streamed gathers read, and other half-float mip
-//! chains.
+//! Uploads the near maps of eclipsed bokeh and of the picture layers in front, which the block, Fast and streamed
+//! gathers read, and other half-float mip chains.
 use super::WgpuRunner;
+use crate::convolve_settings::{ConvolveSettings, GlobalFlags};
 use crate::error::{Error, Result};
-use crate::runners::adaptive::NearMap;
+use crate::runners::adaptive::{Fronts, NearMap};
+use std::sync::Arc;
+
+/// Returns the texture of `view` as an array of layers, which the shader reads the near map as.
+pub(super) fn array_view(view: &wgpu::TextureView) -> wgpu::TextureView {
+    view.texture().create_view(&super::gather::APERTURE_VIEW)
+}
 
 impl WgpuRunner {
-    /// Uploads the levels of `map` as one texture.
+    /// Returns this runner for a picture layer that lies behind `fronts`.
+    pub(crate) fn with_fronts(&self, fronts: Fronts) -> Self {
+        Self {
+            fronts: Some(Arc::new(fronts)),
+            ..self.clone()
+        }
+    }
+
+    /// Returns this runner for a frame at half the size of the picture layers in front of it.
+    pub(crate) fn at_half_size(&self) -> Self {
+        Self {
+            front_scale: 2,
+            ..self.clone()
+        }
+    }
+
+    /// Returns the picture layers in front of the one that is rendered.
+    pub(crate) fn fronts(&self) -> Option<&Fronts> {
+        self.fronts.as_deref()
+    }
+
+    /// Returns the lens flag that lets the layers in front cut into the bokeh, or none without layers.
+    pub(crate) fn front_flags(&self) -> u32 {
+        self.fronts
+            .as_ref()
+            .map_or(0, |_| GlobalFlags::LAYERED.bits())
+    }
+
+    /// Uploads the near maps of the layers in front for the part of the frame of `size` (width and height) whose
+    /// corner `lens` names, or returns `None` when nothing lies in front.
     ///
     /// # Errors
-    /// Returns `SizeLimitExceeded` when the map is larger than the device's textures.
-    pub(super) fn upload_near_map(&self, map: &NearMap) -> Result<wgpu::TextureView> {
-        let levels: Vec<&[u8]> = map
-            .levels
+    /// Returns `SizeLimitExceeded` when the maps are larger than the device's textures.
+    pub(super) fn upload_front_maps(
+        &self,
+        size: [usize; 2],
+        lens: &ConvolveSettings,
+    ) -> Result<Option<wgpu::TextureView>> {
+        let Some(fronts) = &self.fronts else {
+            return Ok(None);
+        };
+        let origin = [lens.full_region.x, lens.full_region.y];
+        self.upload_near_maps(&fronts.near_maps(size, origin, self.front_scale))
+            .map(Some)
+    }
+
+    /// Uploads `maps` of one size as the layers of one texture.
+    ///
+    /// # Errors
+    /// Returns `InvalidDimensions` without a map, and `SizeLimitExceeded` when a map is larger than the device's
+    /// textures.
+    pub(super) fn upload_near_maps(&self, maps: &[NearMap]) -> Result<wgpu::TextureView> {
+        let first = maps.first().ok_or(Error::InvalidDimensions)?;
+        let levels: Vec<Vec<[u16; 4]>> = (0..first.levels.len())
+            .map(|level| {
+                maps.iter()
+                    .flat_map(|map| map.levels[level].iter().copied())
+                    .collect()
+            })
+            .collect();
+        let levels: Vec<&[u8]> = levels
             .iter()
             .map(|texels| bytemuck::cast_slice(texels))
             .collect();
-        self.upload_mips(
+        let view = self.upload_mips(
             "Adaptive near map",
             wgpu::TextureFormat::Rgba16Float,
-            [map.width, map.height, 1],
+            [first.width, first.height, maps.len()],
             &levels,
-        )
+        )?;
+        Ok(array_view(&view))
     }
 
     /// Uploads the mip chain `levels`, tightly packed texels of `format`, whose first level has `size` (width, height,

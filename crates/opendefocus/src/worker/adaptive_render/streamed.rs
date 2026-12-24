@@ -59,7 +59,7 @@ pub(super) async fn render_streamed(
         features,
         tile_layout,
     };
-    let lens = settings_to_convolve_settings(
+    let mut lens = settings_to_convolve_settings(
         context.settings,
         &RenderSpecs {
             full_region: full,
@@ -68,6 +68,7 @@ pub(super) async fn render_streamed(
         context.filter_resolution,
         gpu_pixel_count(frame.width, frame.height)?,
     );
+    lens.flags |= context.runner.front_flags();
     let repair = grow_clamped(&requested, FOCUS_REPAIR_HALO, &full);
     let mut streamed = gather_region(context, &stream, &lens, &repair).await?;
     resolve_subpixel_focus_with(

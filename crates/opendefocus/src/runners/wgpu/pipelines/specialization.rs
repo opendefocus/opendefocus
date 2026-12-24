@@ -34,11 +34,19 @@ pub(in crate::runners::wgpu) struct LensSpecialization {
     pub(super) non_uniform_flags: u32,
     /// Whether the near map eclipses far sources.
     pub(in crate::runners::wgpu) eclipsed: bool,
+    /// Whether that map holds the picture layers in front rather than the frame's own foreground.
+    pub(in crate::runners::wgpu) layered: bool,
 }
 
-/// Returns whether the lens lets the blurred foreground cut into the bokeh of the background.
+/// Returns whether the blurred foreground or a picture layer in front cuts into the bokeh of the background.
 pub(in crate::runners::wgpu) fn eclipses_bokeh(lens: &ConvolveSettings) -> bool {
-    GlobalFlags::from_bits_retain(lens.flags).contains(GlobalFlags::ECLIPSED_BOKEH)
+    GlobalFlags::from_bits_retain(lens.flags)
+        .intersects(GlobalFlags::ECLIPSED_BOKEH | GlobalFlags::LAYERED)
+}
+
+/// Returns whether picture layers in front cut into the bokeh.
+pub(in crate::runners::wgpu) fn is_layered(lens: &ConvolveSettings) -> bool {
+    GlobalFlags::from_bits_retain(lens.flags).contains(GlobalFlags::LAYERED)
 }
 
 impl LensSpecialization {
@@ -48,6 +56,7 @@ impl LensSpecialization {
             flags: lens.flags & LENS_BITS.bits(),
             non_uniform_flags: lens.non_uniform_flags & NON_UNIFORM_BITS.bits(),
             eclipsed: eclipses_bokeh(lens),
+            layered: is_layered(lens),
         }
     }
 }
@@ -75,6 +84,7 @@ mod tests {
                 flags: GlobalFlags::SIMPLE_DISC.bits(),
                 non_uniform_flags: NonUniformFlags::CATSEYE_ENABLED.bits(),
                 eclipsed: false,
+                layered: false,
             }
         );
     }

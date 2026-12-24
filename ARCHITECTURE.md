@@ -232,6 +232,23 @@ The size is a share of `settings.render.resolution.x`, so proxies and ROIs match
   `near_eclipse`, and foreground pixels no longer hide them whole. The map and the test use one radius for all axial channels, and rays
   outside the aperture (astigmatism) are shortened to it, so lookups stay within
   one near radius and the existing padding.
+- Layers (`render_layers`, `worker/adaptive_render/layers.rs`) render from front
+  to back, each as a picture of its own, and are composited with "over". The
+  order alone decides what is in front; depth decides only the blur. A layer
+  behind others tests each of its rays against them with `near_eclipse`, on one
+  near map per layer in front (an array texture of 7), whose CoC keeps its sign
+  because a layer in front may itself lie behind focus. The layer is normalised
+  by the rays that remain (`LAYERED`), and the "over" dims it by the coverage in
+  front: the same product, so white over white stays white. The fade of
+  eclipsed bokeh to the gather without it does not apply, because what lies
+  behind is real. A disc drawn on its own (`draw_discs`) has no gather to
+  normalise it, so it divides by the open share instead, and it may not skip the
+  layers that cover a whole reach, as a gather may: that left the disc bright
+  behind a sharp surface. A surface at a CoC of exactly zero is moved to 0.01,
+  since the test divides by it. Only sources behind focus are cut: a layer that
+  lies in front of focus and behind another one is dimmed evenly. The effects of
+  the whole picture run once, on the composite. A single layer takes the plain
+  path and `LAYERED` is a pipeline constant, so other renders are bit-identical.
 - No setting, host, or saved state may select a CPU render path; there is none.
   Reproduce the bundled
   depth case with 1/Z, including negative depth and the x=1379 zero column.

@@ -44,6 +44,12 @@ pub struct Args {
     /// Custom bokeh image, cropped to its bounds
     #[arg(long)]
     pub bokeh: Option<PathBuf>,
+    /// Premultiplied RGBA image in front of the input, and in front of the layers given before it. Repeat it for more
+    #[arg(long, value_name = "FILE")]
+    pub layer: Vec<PathBuf>,
+    /// Depth image or one depth value of each --layer, in the same order
+    #[arg(long, value_name = "FILE|VALUE", allow_negative_numbers = true)]
+    pub layer_depth: Vec<String>,
     /// Image of the dirt on the lens, white where the glass is clean; enables lens dirt
     #[arg(long)]
     pub lens_dirt: Option<PathBuf>,

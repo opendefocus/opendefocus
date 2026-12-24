@@ -21,6 +21,9 @@ use crate::{AdaptiveSampleBudget, adaptive_filter_resolution, validate_adaptive_
 use crate::{OpenDefocusRenderer, adaptive_source_padding, is_bokeh_filter_preview};
 use ndarray::{Array2, Array3, ArrayViewMut3};
 
+/// Rendering several picture layers as one shot.
+mod layers;
+
 impl OpenDefocusRenderer {
     /// Create a renderer using the adaptive WGPU pipeline.
     ///

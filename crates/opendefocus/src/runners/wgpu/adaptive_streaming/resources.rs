@@ -199,7 +199,7 @@ impl WgpuRunner {
             buffer_entry(17, &stream_params),
             view_entry(
                 NEAR_MAP_BINDING,
-                destination.near_map.unwrap_or(source_view),
+                destination.near_map.unwrap_or(&source.source_array_view),
             ),
             view_entry(
                 SHIMMER_BINDING,

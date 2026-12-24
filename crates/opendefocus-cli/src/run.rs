@@ -16,11 +16,14 @@ use image::ImageFormat;
 use ndarray::Array2;
 use ndarray::s;
 use opendefocus::{
-    OpenDefocusRenderer,
+    Layer, OpenDefocusRenderer,
     datamodel::{UVector2, Vector2, defocus::DefocusMode, render::FilterMode},
 };
 use serde_json::json;
-use std::{path::Path, time::Instant};
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 /// Runs the CLI without GPU support: prints settings for `--dump-settings`, otherwise fails.
 ///
@@ -52,6 +55,38 @@ fn load_depth(path: &Path, size: (usize, usize)) -> Result<Array2<f32>> {
     Ok(depth)
 }
 
+/// Loads the layers in front of an input of `size` (height and width), with their depth maps or depth values.
+///
+/// # Errors
+///
+/// Returns an error if the layers and their depths differ in number, or a file cannot be loaded or has another size.
+#[cfg(feature = "gpu")]
+fn load_layers(args: &Args, size: (usize, usize)) -> Result<Vec<Layer>> {
+    ensure!(
+        args.layer.len() == args.layer_depth.len(),
+        "Every --layer requires one --layer-depth"
+    );
+    args.layer
+        .iter()
+        .zip(&args.layer_depth)
+        .map(|(path, depth)| {
+            let image = load(path)?;
+            ensure!(
+                image.dim() == (size.0, size.1, 4),
+                "Layers must have the same dimensions as the input"
+            );
+            let depth = match depth.parse() {
+                Ok(value) => Array2::from_elem(size, value),
+                Err(_) => load_depth(Path::new(depth), size)?,
+            };
+            Ok(Layer {
+                image,
+                depth: Some(depth),
+            })
+        })
+        .collect()
+}
+
 /// Runs one render from validated arguments: loads inputs, renders `--repeat` frames,
 /// writes the output, optional preview and classifier overlay, and prints the JSON report.
 ///
@@ -70,14 +105,6 @@ pub async fn run(args: Args) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&settings)?);
         return Ok(());
     }
-    if args.classifier_overlay.is_some() {
-        ensure!(
-            cfg!(feature = "gpu"),
-            "Classifier diagnostics require a GPU-enabled build"
-        );
-        #[cfg(not(feature = "gpu"))]
-        anyhow::bail!("Classifier diagnostics require a CLI build with the gpu feature");
-    }
     let input = args.input.as_ref().context("Input is required")?;
     let output_path = args.output.as_ref().context("Output is required")?;
     validate_paths(&args, input, output_path)?;
@@ -90,6 +117,7 @@ pub async fn run(args: Args) -> Result<()> {
         .as_deref()
         .map(|path| load_depth(path, (height, width)))
         .transpose()?;
+    let mut layers = load_layers(&args, (height, width))?;
     let filter = args.bokeh.as_ref().map(|path| load(path)).transpose()?;
     ensure!(
         settings.defocus.defocus_mode() != DefocusMode::Depth || depth.is_some(),
@@ -142,7 +170,6 @@ pub async fn run(args: Args) -> Result<()> {
     );
     let mut frames = Vec::new();
     let mut last = None;
-    #[cfg(feature = "gpu")]
     let (classifier_features, classifier_ms) = if args.classifier_overlay.is_some() {
         let coc = adaptive_coc(depth.as_ref(), &settings, (height, width))?;
         let start = Instant::now();
@@ -153,15 +180,19 @@ pub async fn run(args: Args) -> Result<()> {
     } else {
         (None, 0.0)
     };
-    #[cfg(not(feature = "gpu"))]
-    let classifier_ms = 0.0;
+    layers.insert(
+        0,
+        Layer {
+            image: source,
+            depth,
+        },
+    );
     for _ in 0..args.repeat {
         check_cancelled()?;
         let (output, wall, calls) = render_frame(
             &renderer,
             &settings,
-            &source,
-            depth.as_ref(),
+            &layers,
             filter.as_ref(),
             stripe_height,
         )
@@ -172,10 +203,9 @@ pub async fn run(args: Args) -> Result<()> {
         last = Some(output);
     }
     check_cancelled()?;
-    #[cfg(feature = "gpu")]
     if let (Some(path), Some(features)) = (&args.classifier_overlay, &classifier_features) {
         let overlay = opendefocus::adaptive::classifier_overlay(
-            &source,
+            &layers[0].image,
             features,
             [width.div_ceil(16), height.div_ceil(16)],
             [0, 0],
@@ -188,12 +218,9 @@ pub async fn run(args: Args) -> Result<()> {
         save(path, ImageFormat::Png, fixed_preview(final_output))?;
     }
     save(output_path, format, last.context("No rendered frame")?)?;
-    #[cfg(feature = "gpu")]
     let adaptive_summary = classifier_features
         .as_ref()
         .map(|features| tile_summary(features));
-    #[cfg(not(feature = "gpu"))]
-    let adaptive_summary: Option<serde_json::Value> = None;
     let report = json!({"version": env!("CARGO_PKG_VERSION"), "backend": "gpu",
         "algorithm": "adaptive",
         "rendered_algorithm": "adaptive",
@@ -202,7 +229,7 @@ pub async fn run(args: Args) -> Result<()> {
         "classifier_diagnostic": args.classifier_overlay.is_some(),
         "preview": args.preview,
         "device": settings.render.device_name, "input": input, "depth": args.depth, "bokeh": args.bokeh,
-        "lens_dirt": args.lens_dirt,
+        "layers": args.layer, "layer_depths": args.layer_depth, "lens_dirt": args.lens_dirt,
         "output": output_path, "width": width, "height": height, "stripe_height": stripe_height,
         "load_ms": load_ms, "initialization_ms": initialization_ms, "frames": frames,
         "save_ms": save_start.elapsed().as_secs_f64() * 1000.0,
@@ -237,6 +264,8 @@ fn validate_paths(args: &Args, input: &Path, output: &Path) -> Result<()> {
     ]
     .into_iter()
     .flatten()
+    .chain(args.layer.iter().map(PathBuf::as_path))
+    .chain(args.layer_depth.iter().map(Path::new))
     .collect();
     let report = args.report.as_deref();
     for path in &protected {
