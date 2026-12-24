@@ -46,7 +46,6 @@ fn decontaminated_source_replaces_only_fractional_foreground_edges() {
     let prepared = PreparedLayers {
         width: 3,
         height: 1,
-        near_edge_distance: vec![-1.0; 3],
         pixels,
     };
 
@@ -64,7 +63,6 @@ fn decontaminated_source_skips_unchanged_frames() {
     let prepared = PreparedLayers {
         width: 1,
         height: 1,
-        near_edge_distance: vec![-1.0; 1],
         pixels: vec![AdaptiveLayerPixel::zeroed()],
     };
 
@@ -99,7 +97,6 @@ fn subpixel_focus_resolve_removes_a_line_without_softening_focused_objects() {
                 width,
                 height,
                 pixels,
-                near_edge_distance: vec![-1.0; 9],
             };
             let mut output = Array3::from_shape_fn((height, width, 4), |(y, x, c)| {
                 if c == 3 || (x + y == 4 && c == 0) {
@@ -158,7 +155,6 @@ fn seam_layers() -> (PreparedLayers, Array3<f32>) {
         width,
         height,
         pixels,
-        near_edge_distance: vec![-1.0; width * height],
     };
     let make_output = || {
         Array3::from_shape_fn((height, width, 4), |(_, x, channel)| match channel {
@@ -254,7 +250,6 @@ fn subpixel_focus_resolve_keeps_a_resolvable_focus_ramp() {
             width,
             height,
             pixels,
-            near_edge_distance: vec![-1.0; width * height],
         };
         let mut output = Array3::from_shape_fn((height, width, 4), |(y, x, c)| match c {
             3 => 1.0,
@@ -274,7 +269,6 @@ fn decontaminated_source_uses_clean_color_for_full_coverage_edges() {
     let prepared = PreparedLayers {
         width: 1,
         height: 1,
-        near_edge_distance: vec![-1.0; 1],
         pixels: vec![AdaptiveLayerPixel {
             near_rgba: [0.0, 1.0, 0.0, 1.0],
             near_coc: 8.0,
@@ -348,7 +342,6 @@ fn prepared_far_metadata_reaches_focused_output_tiles() {
         width: 64,
         height: 16,
         pixels,
-        near_edge_distance: vec![-1.0; 64 * 16],
     };
     let packed = LayerSummary::of(&prepared, glam::UVec2::ZERO, 105.0).search_radii(105.0, None);
 
@@ -367,7 +360,6 @@ fn astigmatic_search_reaches_beyond_the_coc() {
         width: 64,
         height: 16,
         pixels,
-        near_edge_distance: vec![-1.0; 64 * 16],
     };
     let lens = crate::convolve_settings::ConvolveSettings {
         flags: crate::convolve_settings::GlobalFlags::USE_NON_UNIFORM.bits(),
@@ -400,7 +392,6 @@ fn layer_search_radii_preserve_offset_classifier_tiles() {
         width: 32,
         height: 1,
         pixels,
-        near_edge_distance: vec![-1.0; 32],
     };
     let radii = LayerSummary::of(&prepared, glam::UVec2::new(15, 0), 1.0).search_radii(1.0, None);
     assert_eq!(radii.len(), 6);
@@ -424,7 +415,6 @@ fn integral_trees_preserve_prepared_coverage_and_canonical_far_radius() {
         width: 2,
         height: 2,
         pixels,
-        near_edge_distance: vec![-1.0; 4],
     };
 
     let (near_nodes, far_nodes) = build_gather_integral_nodes(&prepared).unwrap();
@@ -457,7 +447,6 @@ fn node_deviations_cover_color_and_alpha() {
             width: 2,
             height: 2,
             pixels: pixels.to_vec(),
-            near_edge_distance: vec![-1.0; 4],
         };
         let (_, far) = build_gather_integral_nodes_with_deviations(&prepared).unwrap();
         // One node, then one record whose first value is its deviation.
@@ -481,7 +470,6 @@ fn empty_single_pixel_hierarchy_has_a_nonempty_gpu_binding_payload() {
         width: 1,
         height: 1,
         pixels: vec![AdaptiveLayerPixel::zeroed()],
-        near_edge_distance: vec![-1.0],
     };
     let pixel = prepared.pixels[0];
     let [near, far] = crate::kernel::build_integral_trees_packed(1, 1, |_| {

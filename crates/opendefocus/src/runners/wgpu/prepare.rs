@@ -3,27 +3,18 @@ use super::validate_adaptive_inputs;
 use super::{GatherLayers, PrepareParams, TileFeatures, Turn, WgpuRunner, WorkingBuffer};
 use crate::abort::get_aborted;
 use crate::error::{Error, Result};
-use crate::runners::adaptive::{AdaptiveLayerPixel, CocPolarity, PreparedLayers};
+use crate::runners::adaptive::{CocPolarity, PreparedLayers};
 use crate::runners::wgpu::{recorder::PassRecorder, transfer::PendingReadback};
 use ndarray::{Array2, Array3};
 use std::borrow::Cow;
 
-/// Floats per pixel of the prepared layer output: near and far `RGBA`, two `CoC` values, two coverages and the edge distance.
-const PREPARED_FLOATS_PER_PIXEL: usize = 13;
-/// Floats of one layer record, [`AdaptiveLayerPixel`]: the prepared output without the edge distance.
+/// Floats per pixel of the prepared layer output, [`AdaptiveLayerPixel`]: near and far `RGBA`, two `CoC` values and two
+/// coverages.
 const LAYER_FLOATS_PER_PIXEL: usize = 12;
 /// Words per pixel of one jump-flood seed buffer: the packed nearest far, near and own seeds.
 const SEED_WORDS_PER_PIXEL: u64 = 3;
 /// Threads per workgroup edge of the preparation shaders.
 const WORKGROUP_EDGE: u32 = 8;
-/// Pixels beyond this edge distance keep their value when flat edges are cleared.
-const EDGE_DISTANCE_LIMIT: f32 = 8.0;
-/// Coverage differences up to this value count as flat.
-const FLAT_COVERAGE_GRADIENT: f32 = 1e-3;
-/// Pixels around an edge pixel that are searched for a coverage change.
-const COVERAGE_NEIGHBORHOOD: usize = 2;
-/// Marks a pixel as having no near edge.
-const NO_EDGE: f32 = -1.0;
 
 /// The three preparation pipelines.
 struct PreparePipelines<'a> {
@@ -48,69 +39,6 @@ fn jump_steps(max_radius_px: f32) -> Vec<u32> {
         step /= 2;
     }
     steps
-}
-
-/// Copies the planar readback, `pixel_count` layer records followed by as many edge distances, into layer pixels
-/// and near edge distances.
-fn layers_from_readback(values: &[f32], pixel_count: usize) -> (Vec<AdaptiveLayerPixel>, Vec<f32>) {
-    let (records, distances) = values.split_at(pixel_count * LAYER_FLOATS_PER_PIXEL);
-    let mut pixels: Vec<AdaptiveLayerPixel> = bytemuck::zeroed_vec(pixel_count);
-    let band = pixel_count.div_ceil(crate::parallel::thread_count()).max(1);
-    crate::parallel::run_all(
-        pixels
-            .chunks_mut(band)
-            .zip(records.chunks(band * LAYER_FLOATS_PER_PIXEL))
-            .map(|(pixels, records)| {
-                move || bytemuck::cast_slice_mut::<_, f32>(pixels).copy_from_slice(records)
-            })
-            .collect(),
-    );
-    (pixels, crate::parallel::copied(distances))
-}
-
-/// Returns the largest coverage difference between pixel `(x, y)` and its neighbours.
-fn coverage_gradient(
-    pixels: &[AdaptiveLayerPixel],
-    width: usize,
-    height: usize,
-    x: usize,
-    y: usize,
-) -> f32 {
-    let center = pixels[y * width + x].near_valid;
-    let mut gradient = 0.0f32;
-    for neighbor_y in
-        y.saturating_sub(COVERAGE_NEIGHBORHOOD)..=(y + COVERAGE_NEIGHBORHOOD).min(height - 1)
-    {
-        for neighbor_x in
-            x.saturating_sub(COVERAGE_NEIGHBORHOOD)..=(x + COVERAGE_NEIGHBORHOOD).min(width - 1)
-        {
-            if (neighbor_x, neighbor_y) != (x, y) {
-                gradient = gradient
-                    .max((center - pixels[neighbor_y * width + neighbor_x].near_valid).abs());
-            }
-        }
-    }
-    gradient
-}
-
-/// Clears the near edge distance of pixels whose neighbourhood has no coverage change, because
-/// such pixels have no edge to treat specially.
-fn clear_flat_edges(
-    pixels: &[AdaptiveLayerPixel],
-    near_edge_distance: &mut [f32],
-    width: usize,
-    height: usize,
-) {
-    crate::parallel::fill_bands(near_edge_distance, width, |first, band| {
-        for (offset, distance) in band.iter_mut().enumerate() {
-            let (y, x) = ((first + offset) / width, (first + offset) % width);
-            if !(*distance < 0.0 || *distance >= EDGE_DISTANCE_LIMIT)
-                && coverage_gradient(pixels, width, height, x, y) <= FLAT_COVERAGE_GRADIENT
-            {
-                *distance = NO_EDGE;
-            }
-        }
-    });
 }
 
 impl WgpuRunner {
@@ -407,7 +335,7 @@ fn preparation_sizes(
     let width = u32::try_from(width).map_err(|_| Error::SizeLimitExceeded)?;
     let height = u32::try_from(height).map_err(|_| Error::SizeLimitExceeded)?;
     let pixels = u64::from(width) * u64::from(height);
-    let output_size = pixels * PREPARED_FLOATS_PER_PIXEL as u64 * 4;
+    let output_size = pixels * LAYER_FLOATS_PER_PIXEL as u64 * 4;
     let seed_size = pixels * SEED_WORDS_PER_PIXEL * 4;
     let max_storage = runner.device.limits().max_storage_buffer_binding_size;
     if output_size > max_storage || seed_size > max_storage {
@@ -426,16 +354,14 @@ impl PendingLayers {
     /// # Errors
     /// Returns an error when the mapping fails.
     async fn read(self, width: usize, height: usize) -> Result<PreparedLayers> {
-        let (layer_pixels, mut near_edge_distance) = self
+        let pixels = self
             .0
-            .read(|bytes| layers_from_readback(bytemuck::cast_slice(bytes), width * height))
+            .read(|bytes| crate::parallel::copied(bytemuck::cast_slice(bytes)))
             .await?;
-        clear_flat_edges(&layer_pixels, &mut near_edge_distance, width, height);
         Ok(PreparedLayers {
             width,
             height,
-            pixels: layer_pixels,
-            near_edge_distance,
+            pixels,
         })
     }
 }

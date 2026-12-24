@@ -101,7 +101,6 @@ mod tests {
         PreparedLayers {
             width: pixels.len(),
             height: 1,
-            near_edge_distance: vec![-1.0; pixels.len()],
             pixels: pixels
                 .iter()
                 .map(|&(near_rgba, far_rgba)| AdaptiveLayerPixel {

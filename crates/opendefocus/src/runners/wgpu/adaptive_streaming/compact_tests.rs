@@ -29,7 +29,6 @@ fn streamed_opacity_requires_every_source_core_to_be_opaque() {
             width: 1,
             height: 1,
             pixels: Vec::new(),
-            near_edge_distance: Vec::new(),
         },
         near_integral_nodes: Vec::new(),
         far_integral_nodes: Vec::new(),

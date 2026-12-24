@@ -154,7 +154,6 @@ mod tests {
             width,
             height,
             pixels,
-            near_edge_distance: vec![-1.0; width * height],
         }
     }
 
