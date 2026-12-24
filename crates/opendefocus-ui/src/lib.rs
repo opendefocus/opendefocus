@@ -42,7 +42,10 @@ use opendefocus::datamodel::{
 use processing::{InputFile, Job, Output, Processor};
 use status_bar::status_bar;
 use std::{
-    sync::mpsc::{self, Receiver, TryRecvError},
+    sync::{
+        Arc, OnceLock,
+        mpsc::{self, Receiver, TryRecvError},
+    },
     time::Duration,
 };
 
@@ -184,6 +187,8 @@ struct Viewer {
     render_requested: bool,
     /// Row boundary of an in-progress striped render, drawn as a line.
     stripe_boundary: Option<IVector4>,
+    /// Version of a newer release, once the check found one. The web viewer never looks for one.
+    newer: Arc<OnceLock<String>>,
 }
 
 /// Returns the default evaluation settings: depth mode off, reciprocal depth and disc bokeh.
@@ -287,6 +292,15 @@ impl Viewer {
         let mut viewer = Self::from_channels(jobs, results);
         #[cfg(target_arch = "wasm32")]
         viewer.send(Job::Sample(first_sample()));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let (newer, context) = (Arc::clone(&viewer.newer), cc.egui_ctx.clone());
+            opendefocus_update::start_daily("opendefocus-ui", move |version| {
+                // Only this call sets the value, so it cannot be set already.
+                newer.set(version).ok();
+                context.request_repaint();
+            });
+        }
         viewer
     }
 
@@ -320,6 +334,7 @@ impl Viewer {
             viewport_dirty: false,
             render_requested: false,
             stripe_boundary: None,
+            newer: Arc::default(),
         }
     }
 
@@ -667,6 +682,7 @@ impl eframe::App for Viewer {
             self.dirty,
             self.busy,
             self.error.as_deref(),
+            self.newer.get().map(String::as_str),
         );
         self.controls_panel(ui, compact);
         let picking = self.can_pick_focus();
