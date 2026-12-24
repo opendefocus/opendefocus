@@ -4,9 +4,11 @@ use super::post_tests::{
     HEIGHT, WIDTH, check_roi_matches_full_frame, render_full, scene, settings,
 };
 use super::*;
-use crate::datamodel::{IVector4, UVector2, render::Quality};
+use crate::datamodel::bokeh_creator::FilterType;
+use crate::datamodel::render::{FilterMode, Quality};
+use crate::datamodel::{IVector4, UVector2};
 use crate::post::water;
-use ndarray::s;
+use ndarray::{ArrayView2, s};
 
 /// Radius in pixels of the blur in the tests of drops that are out of focus.
 const BLUR: f32 = 12.0;
@@ -327,4 +329,63 @@ async fn hardware_drops_spread_colours_and_darken_edges() {
         "dark edges added light"
     );
     assert!(light(&dark) < light(&gray));
+}
+
+#[tokio::test]
+#[ignore = "requires an available hardware GPU"]
+/// The glass lies in front of the focus, so a point on it blurs into a triangular bokeh, generated or an image, that is
+/// turned by half a turn. With Inverse Foreground off it stays upright.
+async fn hardware_drops_turn_the_bokeh() {
+    let drops = Array3::from_shape_fn((HEIGHT, WIDTH, 4), |(y, x, channel)| {
+        match (y / 2, x / 2) == (HEIGHT / 4, WIDTH / 4) {
+            true if channel < 3 => 2000.0,
+            covered => f32::from(u8::from(covered)),
+        }
+    });
+    let region = IVector4 {
+        x: 0,
+        y: 0,
+        z: WIDTH as i32,
+        w: HEIGHT as i32,
+    };
+    let triangle = Array3::from_shape_fn((64, 64, 4), |(y, x, _)| {
+        f32::from(u8::from(y > 16 && y < 50 && x.abs_diff(32) * 2 < y - 16))
+    });
+    let around = s![
+        HEIGHT / 2 - 60..HEIGHT / 2 + 62,
+        WIDTH / 2 - 60..WIDTH / 2 + 62,
+        0
+    ];
+    for quality in [Quality::Accurate, Quality::Unified] {
+        for image in [None, Some(triangle.clone())] {
+            let mut settings = with_drops(quality, 4.0 * BLUR);
+            settings.bokeh.filter_type = FilterType::Blade.into();
+            settings.bokeh.blades = 3;
+            settings.bokeh.curvature = 0.0;
+            let mode = image
+                .as_ref()
+                .map_or(FilterMode::BokehCreator, |_| FilterMode::Image);
+            settings.render.filter.mode = mode.into();
+            let runner = WgpuRunner::new_adaptive().await.unwrap();
+            let blur = async |inverse_foreground: bool| {
+                let mut settings = settings.clone();
+                settings.non_uniform.inverse_foreground = inverse_foreground;
+                let layer =
+                    post::blurred_layer(&runner, drops.clone(), &region, &settings, image.clone());
+                layer.await.unwrap().slice_move(around)
+            };
+            let (turned, upright) = (blur(true).await, blur(false).await);
+            let differs = |other: ArrayView2<'_, f32>| {
+                0.5 * (&other - &upright).mapv(f32::abs).sum() / upright.sum()
+            };
+            let (same, half_turn) = (
+                differs(turned.view()),
+                differs(turned.slice(s![..;-1, ..;-1])),
+            );
+            assert!(
+                same > 0.1 && half_turn < 0.05,
+                "{mode:?} {quality:?}: {same} as it is, {half_turn} after half a turn"
+            );
+        }
+    }
 }

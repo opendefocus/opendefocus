@@ -147,7 +147,16 @@ pub(crate) fn blur_settings(settings: &Settings) -> Option<Settings> {
     settings.defocus.highlight_boost.enable = false;
     settings.non_uniform.field_curvature.enable = false;
     settings.non_uniform.focus_tilt.enable = false;
+    if turns_bokeh(&settings) {
+        settings.bokeh.angle += 180.0;
+    }
     Some(settings)
+}
+
+/// Whether the blur of the drops turns the bokeh by half a turn. The glass lies in front of the focus, but its 2D render
+/// keeps the bokeh upright.
+pub(crate) fn turns_bokeh(settings: &Settings) -> bool {
+    settings.non_uniform.inverse_foreground
 }
 
 /// Pixels around a pixel that the drops of `settings` read: what they show, and the blur of the drops themselves. Zero
