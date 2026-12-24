@@ -12,7 +12,7 @@ const CURVES: [(InputEncoding, f32); 7] = [
     (InputEncoding::Rec709, 0.489_437),
 ];
 
-/// Every curve gives the published values: 18 % grey, black, and the table of the DaVinci Intermediate specification.
+/// Every curve gives the published values: 18 % grey, black, and the further points of the specifications.
 #[test]
 fn curves_match_their_specifications() {
     let near = |encoding: InputEncoding, light: f32, expected: f32| {
@@ -39,17 +39,29 @@ fn curves_match_their_specifications() {
     near(InputEncoding::LogC4, 0.0, 95.0 / 1023.0);
     near(InputEncoding::SLog3, 0.0, 95.0 / 1023.0);
     near(InputEncoding::Log3G10, 0.0, 0.091_551_5);
+    for (light, encoded) in [(-0.01, 0.0), (1.0, 0.493_449), (184.322, 1.0)] {
+        near(InputEncoding::Log3G10, light, encoded);
+    }
+    // LogC3 at the joint of its two parts.
+    near(InputEncoding::LogC3, 0.010_591, 0.149_658);
+    // S-Log3 publishes 90 % white as a 10-bit code value.
+    let white = InputEncoding::SLog3.encode(0.9) * 1023.0;
+    assert_eq!(white.round().to_bits(), 598.0_f32.to_bits(), "{white}");
     let brightest = InputEncoding::LogC4.decode(1.0);
     assert!((brightest - 469.8).abs() < 0.01, "{brightest}");
 }
 
-/// Encoding undoes decoding over the whole range, across the joints of the curves, and stays finite outside it.
+/// Over the whole range, across the joints of the curves, decoding rises and encoding undoes it. Outside, it stays finite.
 #[test]
 fn encoding_undoes_decoding() {
     for (encoding, _) in CURVES {
+        let mut before = f32::NEG_INFINITY;
         for step in -1000..=11_000 {
             let value = step as f32 / 10_000.0;
-            let back = encoding.encode(encoding.decode(value));
+            let light = encoding.decode(value);
+            assert!(light > before, "{encoding:?} falls at {value}");
+            before = light;
+            let back = encoding.encode(light);
             assert!(
                 (back - value).abs() < 1.0e-5,
                 "{encoding:?} of {value}: {back}"
