@@ -8,7 +8,7 @@ use super::{
 };
 use crate::datamodel::{IVector4, Settings};
 use crate::runners::adaptive::mirrored;
-use ndarray::{Array2, Array3, s};
+use ndarray::{Array1, Array2, Array3, ArrayView2, ArrayViewMut2, Axis, Zip, s};
 use std::ops::Range;
 
 /// Index of the alpha channel.
@@ -21,6 +21,9 @@ const REACH_MARGIN: i32 = 4;
 const LIGHT_AREA: f32 = 0.25;
 /// Smallest half width in pixels of the window a pixel's brightness is compared with.
 const MIN_WINDOW: usize = 2;
+
+/// Largest change of the CoC per pixel of one surface, which goes on past the edge. More is a silhouette.
+const STEEPEST_SLOPE: f32 = 0.5;
 
 /// Discs that touch an edge count for it, and so do those that reach a pixel whose own window crosses it: the front
 /// coverage is weighed over a disc as large as the largest that arrives.
@@ -239,7 +242,60 @@ fn pad(source: &SourceFrame, rows: [usize; 2], columns: [usize; 2]) -> SourceFra
             }
         }
     });
+    continue_slopes(
+        &mut coc,
+        rows[0]..rows[0] + height,
+        columns[0]..columns[0] + width,
+    );
     SourceFrame { rgba, coc }
+}
+
+/// Continues the slope of the CoC past the frame, which is at `rows` and `columns` of the mirrored `coc`. A mirrored
+/// slope has a kink at the edge, and the gather divides by the density of the discs: beside the edge of a sloping floor
+/// that drew the discs of lights up to 18 % too dark or too bright.
+fn continue_slopes(coc: &mut Array2<f32>, rows: Range<usize>, columns: Range<usize>) {
+    for (axis, inside) in [(Axis(1), columns), (Axis(0), rows)] {
+        let size = coc.len_of(axis);
+        for (outside, inverted) in [(inside.start, false), (size - inside.end, true)] {
+            let mut lines = coc.view_mut();
+            if inverted {
+                lines.invert_axis(axis);
+            }
+            let (mut border, frame) = lines.split_at(axis, outside);
+            continue_slope(
+                &mut border,
+                &frame.slice_axis(axis, (..inside.len()).into()),
+                axis,
+            );
+        }
+    }
+}
+
+/// Continues `frame` into the `border` before it along `axis`, as far as its CoC changes gradually from the edge on.
+/// Behind a silhouette the border keeps the mirror image, or its CoC would not belong to its colour. The CoC keeps its
+/// sign: a surface that reaches the focus outside the frame has no disc that comes back into it.
+fn continue_slope(border: &mut ArrayViewMut2<'_, f32>, frame: &ArrayView2<'_, f32>, axis: Axis) {
+    let outside = border.len_of(axis);
+    let edge = frame.index_axis(axis, 0);
+    let mut gradual = Array1::from_elem(edge.len(), true);
+    for distance in 1..=outside.min(frame.len_of(axis) - 1) {
+        Zip::from(border.index_axis_mut(axis, outside - distance))
+            .and(frame.index_axis(axis, distance))
+            .and(frame.index_axis(axis, distance - 1))
+            .and(edge)
+            .and(&mut gradual)
+            .for_each(|coc, inner, outer, edge, gradual| {
+                *gradual &= (inner - outer).abs() <= STEEPEST_SLOPE;
+                if *gradual {
+                    let continued = 2.0 * edge - inner;
+                    *coc = if *edge < 0.0 {
+                        continued.min(0.0)
+                    } else {
+                        continued.max(0.0)
+                    };
+                }
+            });
+    }
 }
 
 /// Returns `frame` and `source` extended so that every disc that reaches the requested region has its sources. They are
