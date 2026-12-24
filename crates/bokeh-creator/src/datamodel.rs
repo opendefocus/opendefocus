@@ -143,7 +143,7 @@ impl FilterType {
     }
 
     /// Converts an `i32` to a `FilterType`, or `None` if `value` is not a valid variant.
-    #[deprecated = "Use the TryFrom<i32> implementation instead"]
+    #[deprecated(since = "0.1.17", note = "Use the TryFrom<i32> implementation instead")]
     #[must_use]
     pub fn from_i32(value: i32) -> ::core::option::Option<FilterType> {
         Self::try_from(value).ok()
