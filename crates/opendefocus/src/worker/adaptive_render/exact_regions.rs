@@ -124,8 +124,13 @@ fn edge_step(a: f32, b: f32) -> f32 {
 }
 
 /// Returns whether a source blurred by more than [`REACHING_BLUR`] in some tile reaches tile `(y, x)`, searching
-/// `search` tiles around it.
-fn reached_by_blur(max_abs: &Array2<f32>, (y, x): (usize, usize), search: i64) -> bool {
+/// `search` tiles around it. A disc reaches `stretch` times its radius.
+fn reached_by_blur(
+    max_abs: &Array2<f32>,
+    (y, x): (usize, usize),
+    search: i64,
+    stretch: f32,
+) -> bool {
     let (tiles_y, tiles_x) = max_abs.dim();
     let gap = |offset: i64| ((offset.abs() - 1).max(0) as usize * TILE) as f32;
     (-search..=search).any(|oy| {
@@ -134,21 +139,29 @@ fn reached_by_blur(max_abs: &Array2<f32>, (y, x): (usize, usize), search: i64) -
             if sy < 0 || sx < 0 || sy >= tiles_y as i64 || sx >= tiles_x as i64 {
                 return false;
             }
-            let reach = max_abs[(sy as usize, sx as usize)];
-            reach > REACHING_BLUR && gap(ox) <= reach && gap(oy) <= reach
+            let blur = max_abs[(sy as usize, sx as usize)];
+            let reach = blur * stretch;
+            blur > REACHING_BLUR && gap(ox) <= reach && gap(oy) <= reach
         })
     })
 }
 
 /// Marks the tiles of `coc`, a frame at `offset` from the tile grid, that the half-size render gets wrong: tiles with
-/// a depth edge whose less blurred side is under [`EDGE_BLUR`], and in-focus tiles that a blurred source reaches.
-fn hard_tiles(coc: &Array2<f32>, max_radius: f32, offset: GridOffset) -> Array2<bool> {
+/// a depth edge whose less blurred side is under [`EDGE_BLUR`], and in-focus tiles that a blurred source reaches,
+/// whose disc is `stretch` times its radius wide.
+fn hard_tiles(
+    coc: &Array2<f32>,
+    max_radius: f32,
+    stretch: f32,
+    offset: GridOffset,
+) -> Array2<bool> {
     let stats = tile_stats(coc, max_radius, offset);
-    let search = (max_radius / TILE as f32).ceil() as i64 + 1;
+    let search = (max_radius * stretch / TILE as f32).ceil() as i64 + 1;
     Array2::from_shape_fn(stats.min_abs.dim(), |tile| {
         stats.edge_step[tile] > EDGE_STEP
             || (SHARP_COC..SMALL_BLUR).contains(&stats.max_abs[tile])
-            || (stats.min_abs[tile] < SHARP_COC && reached_by_blur(&stats.max_abs, tile, search))
+            || (stats.min_abs[tile] < SHARP_COC
+                && reached_by_blur(&stats.max_abs, tile, search, stretch))
     })
 }
 
@@ -359,7 +372,12 @@ async fn render_exact(
 ) -> Result<Exact> {
     let max_radius = validated_max_radius(settings)?;
     let offset = grid_offset(&frame.full);
-    let hard = hard_tiles(&source.coc, max_radius, offset);
+    let hard = hard_tiles(
+        &source.coc,
+        max_radius,
+        settings.non_uniform.coma.reach(),
+        offset,
+    );
     let weights = feather_weights(&hard, source.coc.dim(), offset);
     let cells = GatherCells {
         written: gathered_cells(&hard, source.coc.dim(), offset),

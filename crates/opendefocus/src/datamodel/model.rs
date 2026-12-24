@@ -16,9 +16,9 @@ impl core::fmt::Display for UnknownEnumValue {
 
 impl std::error::Error for UnknownEnumValue {}
 
+mod coma;
 mod field_curvature;
 mod shimmer;
-/// Spherical aberration settings.
 mod spherical_aberration;
 mod vectors;
 pub use vectors::{IVector4, UVector2, Vector2};
@@ -310,7 +310,7 @@ pub mod non_uniform {
     }
 
     pub use super::{
-        field_curvature::FieldCurvature, shimmer::Shimmer,
+        coma::Coma, field_curvature::FieldCurvature, shimmer::Shimmer,
         spherical_aberration::SphericalAberration,
     };
 
@@ -338,6 +338,9 @@ pub mod non_uniform {
         /// Field curvature settings
         #[cfg_attr(feature = "serde", serde(default))]
         pub field_curvature: FieldCurvature,
+        /// Coma settings
+        #[cfg_attr(feature = "serde", serde(default))]
+        pub coma: Coma,
         /// Flag indicating whether to invert effects for foreground
         pub inverse_foreground: bool,
         /// Whether the blurred foreground cuts into the bokeh of the background, as in a real lens. Off by default, and
@@ -356,6 +359,7 @@ pub mod non_uniform {
                 spherical_aberration: SphericalAberration::default(),
                 shimmer: Shimmer::default(),
                 field_curvature: FieldCurvature::default(),
+                coma: Coma::default(),
                 inverse_foreground: true,
                 eclipsed_bokeh: false,
             }

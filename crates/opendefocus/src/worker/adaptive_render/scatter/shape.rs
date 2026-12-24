@@ -2,7 +2,8 @@
 //! its place on the screen, is worked out once, and the weights only for the pixels the disc can reach.
 use super::lens::{ASTIGMATISM_SCALE, Lens};
 use crate::convolve_settings::{GlobalFlags, NonUniformFlags};
-use crate::{shimmer::DiscPattern, spherical};
+use crate::{coma, shimmer::DiscPattern, spherical};
+use glam::Vec2;
 use std::ops::Range;
 
 /// Value of the barndoor edge function at which the cut lies (`BARNDOOR_EDGE`).
@@ -34,12 +35,20 @@ struct Kernel {
     spherical: Option<f32>,
     /// Texels (x, y) of the aperture image per pixel and its mip level; zero without an image.
     image: ([f32; 2], f32),
+    /// Coma of the disc ([`coma::vector`], faded for its radius), `None` without the effect.
+    coma: Option<Vec2>,
 }
 
 impl Kernel {
     /// Prepares the kernel of a disc of signed `radius` for the enabled `effects` of `lens`, whose factors from pixels
-    /// to the round lens space are `aspect`.
-    fn new(lens: &Lens, effects: NonUniformFlags, aspect: [f32; 2], radius: f32) -> Self {
+    /// to the round lens space are `aspect`, and the unfaded `coma` of its source.
+    fn new(
+        lens: &Lens,
+        effects: NonUniformFlags,
+        aspect: [f32; 2],
+        coma: Vec2,
+        radius: f32,
+    ) -> Self {
         let settings = &lens.settings;
         let texels = [
             settings.filter_resolution.x as f32,
@@ -75,7 +84,18 @@ impl Kernel {
                     spherical::coefficient(amount, radius, settings.full_size_scale)
                 }),
             image: image.unwrap_or_default(),
+            coma: Some(coma * coma::fade(radius, settings.full_size_scale))
+                .filter(|coma| *coma != Vec2::ZERO),
         }
+    }
+
+    /// Returns the offset (x, y) in the round lens space at which the pupil shows a pixel at the offset `round` from the
+    /// source, and the brightness there (`coma_at`).
+    fn pupil(&self, round: [f32; 2]) -> ([f32; 2], f32) {
+        self.coma.map_or((round, 1.0), |coma| {
+            let (pupil, brightness) = coma::warp(Vec2::from_array(round) / self.support, coma);
+            ((pupil * self.support).to_array(), brightness)
+        })
     }
 
     /// Returns the spherical aberration profile at the share `u` of the radius, one without the effect
@@ -119,6 +139,8 @@ pub(super) struct Shape<'a> {
     aspect: [f32; 2],
     /// Kernel per channel.
     kernels: [Kernel; 4],
+    /// Kernel of a disc of the CoC, through which the catseye and the barndoors see the pupil.
+    pupil: Kernel,
     /// Whether all channels have the same kernel.
     uniform: bool,
     /// Size (x, y) in texels of the aperture image.
@@ -133,11 +155,11 @@ pub(super) struct Shape<'a> {
 impl<'a> Shape<'a> {
     /// Prepares the disc of signed `coc` of a source at `source` (row, column).
     pub(super) fn new(lens: &'a Lens, source: [f32; 2], coc: f32) -> Self {
-        let (effects, aspect) = (lens.effects(), lens.aspect());
+        let (effects, aspect, coma) = (lens.effects(), lens.aspect(), lens.coma(source));
         let kernels = lens
             .settings
             .axial_radii(coc)
-            .map(|radius| Kernel::new(lens, effects, aspect, radius));
+            .map(|radius| Kernel::new(lens, effects, aspect, coma, radius));
         let size = lens.settings.filter_resolution;
         let mut shape = Self {
             lens,
@@ -146,6 +168,7 @@ impl<'a> Shape<'a> {
             coc,
             aspect,
             kernels,
+            pupil: Kernel::new(lens, effects, aspect, coma, coc),
             uniform: kernels
                 .iter()
                 .all(|kernel| kernel.radius.to_bits() == kernels[0].radius.to_bits()),
@@ -329,9 +352,10 @@ impl<'a> Shape<'a> {
     }
 
     /// Returns the RGBA weights of `kernel` at the offset `distance` (x, y) from its source, with a one pixel feather
-    /// (`aperture_sample` with a unit footprint).
+    /// (`aperture_sample` with a unit footprint), seen through its coma.
     fn sample(&self, kernel: &Kernel, distance: [f32; 2]) -> [f32; 4] {
         let round = [distance[0] * self.aspect[0], distance[1] * self.aspect[1]];
+        let (round, brightness) = kernel.pupil(round);
         let Some(aperture) = &self.lens.aperture else {
             let [x, y] = [round[0] + kernel.shift[0], round[1] + kernel.shift[1]];
             let reach = (x * x + y * y).sqrt();
@@ -339,7 +363,7 @@ impl<'a> Shape<'a> {
             if coverage <= 0.0 {
                 return [0.0; 4];
             }
-            return [coverage * kernel.profile(reach / kernel.support); 4];
+            return [coverage * brightness * kernel.profile(reach / kernel.support); 4];
         };
         let (scale, lod) = kernel.image;
         let uv: [f32; 2] = std::array::from_fn(|axis| {
@@ -350,9 +374,10 @@ impl<'a> Shape<'a> {
         if normalized[0] * normalized[0] + normalized[1] * normalized[1] >= 1.0 {
             return [0.0; 4];
         }
-        let profile = kernel
-            .spherical
-            .map_or(1.0, |_| kernel.profile(normalized[0].hypot(normalized[1])));
+        let profile = brightness
+            * kernel
+                .spherical
+                .map_or(1.0, |_| kernel.profile(normalized[0].hypot(normalized[1])));
         aperture.sample(uv, lod).map(|weight| weight * profile)
     }
 
@@ -372,7 +397,12 @@ impl<'a> Shape<'a> {
         let mut opacity = 1.0;
         let cuts = NonUniformFlags::BARNDOORS_ENABLED | NonUniformFlags::CATSEYE_ENABLED;
         if self.effects.intersects(cuts) {
-            let kernel = corrected.map(|value| value / self.coc * 2.0);
+            // The cuts lie in the pupil, as a disc of the CoC sees it.
+            let kernel = self
+                .pupil
+                .pupil(corrected)
+                .0
+                .map(|value| value / self.coc * 2.0);
             if self.effects.contains(NonUniformFlags::BARNDOORS_ENABLED)
                 && !self.barndoors_open(place.barndoors, kernel)
             {
@@ -434,7 +464,11 @@ impl<'a> Shape<'a> {
             if square < MIN_COLUMN_SCALE {
                 return -reach..reach + 1;
             }
-            let radius = kernel.support + RIM + kernel.shift[0].hypot(kernel.shift[1]);
+            let margin = RIM + kernel.shift[0].hypot(kernel.shift[1]);
+            // Coma stretches the feather and the shift by up to `1 + 6 k`.
+            let radius = kernel.coma.map_or(kernel.support + margin, |coma| {
+                kernel.support * coma::reach(coma.length()) + 2.0 * margin
+            });
             let half = along[0] * across[0] + along[1] * across[1];
             let miss = across[0] * across[0] + across[1] * across[1] - radius * radius;
             let root = half * half - square * miss;

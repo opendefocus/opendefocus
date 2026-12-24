@@ -49,6 +49,7 @@ struct ConvolveSettings {
     shimmer_seed: u32,
     shimmer_color: f32,
     shimmer_softness: f32,
+    coma_amount: f32,
 };
 
 // Stored sums of a tree node. Where it lies is in `topology`, which the near
@@ -184,11 +185,12 @@ const GLOBAL_MONOCHROME_APERTURE: u32 = 0x100u;
 const NON_UNIFORM_BARNDOORS: u32 = 0x20u;
 const NON_UNIFORM_SPHERICAL: u32 = 0x200u;
 const NON_UNIFORM_SHIMMER: u32 = 0x400u;
+const NON_UNIFORM_COMA: u32 = 0x800u;
 
 // Simple disc, inverted foreground, non-uniform effects, axial aberration and monochrome apertures.
 const SPECIALIZED_LENS_BITS: u32 = 0x13au;
-// Catseye, astigmatism, barndoors, spherical aberration and shimmer enabled, and astigmatism turned.
-const SPECIALIZED_NON_UNIFORM_BITS: u32 = 0x731u;
+// Catseye, astigmatism, barndoors, spherical aberration, shimmer and coma enabled, and astigmatism turned.
+const SPECIALIZED_NON_UNIFORM_BITS: u32 = 0xf31u;
 const NON_UNIFORM_ASTIGMATISM_TURNED: u32 = 0x100u;
 
 fn lens_flags() -> u32 {
@@ -348,7 +350,17 @@ fn pixel_aspect_scale() -> vec2<f32> {
 }
 
 fn non_uniform(position: vec2<u32>, distance: vec2<f32>, coc: f32) -> NonUniformValue {
-    return non_uniform_parts(position, distance, coc, true);
+    if !has_coma() { return non_uniform_parts(position, distance, distance, coc, true); }
+    var pupil = vec3<f32>(distance, 1.0);
+    if !coma_splits_channels() || cuts_pupil() { pupil = coma_at(position, distance, distance, coc); }
+    var result = non_uniform_parts(position, distance, pupil.xy, coc, true);
+    // With axial aberration every channel has its own (`channel_warp`).
+    if !coma_splits_channels() {
+        if has_astigmatism() { pupil = coma_at(position, distance, distance + result.offset, coc); }
+        result.offset = pupil.xy - distance;
+        result.opacity *= pupil.z;
+    }
+    return result;
 }
 
 // Pixels from the lens centre to the edge of the screen per axis.
@@ -384,11 +396,12 @@ struct BarndoorCut {
     slope: vec2<f32>,
 };
 
-fn barndoor_cut(position: vec2<u32>, distance: vec2<f32>, coc: f32) -> BarndoorCut {
+// `pupil` is the distance at which the pupil shows the pixel: `distance` but for coma.
+fn barndoor_cut(position: vec2<u32>, distance: vec2<f32>, pupil: vec2<f32>, coc: f32) -> BarndoorCut {
     let flags = non_uniform_flags();
     let corrected_distance = distance * pixel_aspect_scale();
     let screen = lens_screen(position, corrected_distance);
-    let kernel = corrected_distance / coc * 2.0;
+    let kernel = pupil * pixel_aspect_scale() / coc * 2.0;
     var multiplier = vec2<f32>(lens.barndoors_amount);
     multiplier *= clamp(abs(coc) * 0.2, 0.0, 1.0);
     multiplier.x *= select(lens.barndoors_left, lens.barndoors_right, screen.x < 0.0) * 0.02;
@@ -420,7 +433,7 @@ var<private> barndoor_middle: bool;
 fn barndoors_open_middle(position: vec2<u32>, coc: f32) -> bool {
     if any(position != barndoor_middle_position) {
         barndoor_middle_position = position;
-        barndoor_middle = all(barndoor_cut(position, vec2<f32>(0.0), coc).edge > vec2<f32>(BARNDOOR_EDGE));
+        barndoor_middle = all(barndoor_cut(position, vec2<f32>(0.0), vec2<f32>(0.0), coc).edge > vec2<f32>(BARNDOOR_EDGE));
     }
     return barndoor_middle;
 }
@@ -436,15 +449,16 @@ fn barndoors_open_middle(position: vec2<u32>, coc: f32) -> bool {
 // the few open pixels poorly.
 fn barndoor_blocks(position: vec2<u32>, middle: vec2<f32>, coc: f32, side: f32) -> vec4<f32> {
     if !barndoors_open_middle(position, coc) { return vec4<f32>(-1.0); }
-    let cut = barndoor_cut(position, middle, coc);
+    let cut = barndoor_cut(position, middle, middle, coc);
     // Columns and rows are counted from the open side, at `first` pixels from the middle.
     let toward = select(vec2<f32>(-1.0), vec2<f32>(1.0), cut.slope > vec2<f32>(0.0));
     let first = 0.5 * (side - 1.0);
     let reach = first + (cut.edge - vec2<f32>(BARNDOOR_EDGE)) / max(abs(cut.slope), vec2<f32>(1.0e-20));
     var open = clamp(ceil(reach), vec2<f32>(0.0), vec2<f32>(side));
     if any((reach > vec2<f32>(-1.0)) & (reach < vec2<f32>(side + 1.0))) {
-        let next = barndoor_cut(position, middle + toward * (first - open), coc).edge;
-        let last = barndoor_cut(position, middle + toward * (first - open + 1.0), coc).edge;
+        let inside = middle + toward * (first - open);
+        let next = barndoor_cut(position, inside, inside, coc).edge;
+        let last = barndoor_cut(position, inside + toward, inside + toward, coc).edge;
         open += select(vec2<f32>(0.0), vec2<f32>(1.0), (open < vec2<f32>(side)) & (next > vec2<f32>(BARNDOOR_EDGE)))
             - select(vec2<f32>(0.0), vec2<f32>(1.0), (open > vec2<f32>(0.0)) & (last <= vec2<f32>(BARNDOOR_EDGE)));
     }
@@ -478,10 +492,14 @@ fn astigmatism_turned(front: bool) -> bool {
     return turned != (front && (lens_flags() & GLOBAL_INVERSE_FOREGROUND) != 0u);
 }
 
+fn has_astigmatism() -> bool {
+    return !PLAIN_CIRCLE && (non_uniform_flags() & 0x10u) != 0u && (lens_flags() & GLOBAL_USE_NON_UNIFORM) != 0u;
+}
+
 // Whether axial aberration puts channels of one source on different sides of the focus, whose astigmatism then takes
 // different directions. A channel scale below zero means the other side than the CoC's.
 fn astigmatism_splits_channels() -> bool {
-    if PLAIN_CIRCLE || (non_uniform_flags() & 0x10u) == 0u || (lens_flags() & GLOBAL_USE_NON_UNIFORM) == 0u { return false; }
+    if !has_astigmatism() { return false; }
     let bits = GLOBAL_AXIAL_ABERRATION | GLOBAL_INVERSE_FOREGROUND;
     return (lens_flags() & bits) == bits && any(min(lens.axial_near_scale, lens.axial_far_scale) < vec4<f32>(0.0));
 }
@@ -524,6 +542,141 @@ fn astigmatic_offset(position: vec2<u32>, distance: vec2<f32>, front: bool) -> v
 fn astigmatic_warp(direction: vec2<f32>, warp: vec2<f32>, powered: vec2<f32>, turned: bool) -> vec2<f32> {
     if turned { return dot(direction, warp) * powered; }
     return dot(direction, vec2<f32>(-warp.y, warp.x)) * vec2<f32>(powered.y, -powered.x);
+}
+
+// Coma (`coma.rs` repeats this maths and explains it).
+const COMA_MAX: f32 = 0.1;
+const COMA_FADE_FROM: f32 = 4.0;
+const COMA_FADE_TO: f32 = 16.0;
+// Largest error of weighing a node by its middle brightness that the node's own colour variation can cause, relative to
+// the weight, largest range of the brightness over it, relative to that in the middle, and largest difference in fade over its
+// radii.
+const COMA_NODE_TOLERANCE: f32 = 0.016;
+const COMA_NODE_RANGE: f32 = 0.12;
+const COMA_FADE_RANGE: f32 = 0.02;
+// Largest range in pixels of the radii of four pixels that share a ray.
+const COMA_QUAD_RADIUS_RANGE: f32 = 0.1;
+// Bounds of what the map does to a length: pixels per pixel of the pupil at most, and the other way round.
+const COMA_STRETCH: f32 = 1.7;
+const COMA_SQUEEZE: f32 = 2.5;
+// `COMA_SQUEEZE` beyond the rim, where the position goes on in a straight line that depends on the direction.
+const COMA_SQUEEZE_BEYOND: f32 = 7.0;
+// Error of the solved pupil position as a share of the radius, with some reserve.
+const COMA_SOLVE_ERROR: f32 = 1.0e-4;
+
+fn has_coma() -> bool { return !PLAIN_CIRCLE && (non_uniform_flags() & NON_UNIFORM_COMA) != 0u; }
+
+// Whether axial aberration gives each channel a disc, and so a coma, of its own size.
+fn coma_splits_channels() -> bool { return has_coma() && (lens_flags() & GLOBAL_AXIAL_ABERRATION) != 0u; }
+
+// How much of its coma a disc of `radius` shows.
+fn coma_fade(radius: f32) -> f32 {
+    return smoothstep(COMA_FADE_FROM, COMA_FADE_TO, abs(radius) * lens.full_size_scale);
+}
+
+// Half the diagonal of the frame in pixels of the round lens space.
+fn coma_half_diagonal() -> f32 {
+    return max(0.5 * length(vec2<f32>(lens.resolution) * pixel_aspect_scale()), 1.0);
+}
+
+// Coma of the source at `distance` from `position` for a disc without fade: its length is the strength, and it points to
+// the tail of the disc. Every pixel of a disc finds the same one, as it depends on the source alone.
+fn coma_vector(position: vec2<u32>, distance: vec2<f32>) -> vec2<f32> {
+    let real = vec2<f32>(lens.full_region.xy) + vec2<f32>(position) + distance;
+    let height = (real - lens.center) * pixel_aspect_scale() / coma_half_diagonal();
+    return COMA_MAX * lens.coma_amount * height / max(length(height), 1.0);
+}
+
+// The map of the rays of one disc around one of its points, all as shares of the radius.
+struct ComaRay {
+    // Point of the disc: the offset it was asked for, or the rim before it.
+    landing: vec2<f32>,
+    // Pupil position of the ray that lands there.
+    pupil: vec2<f32>,
+    // Change of that position with the landing point: the entries xx, yy and xy of a symmetric matrix.
+    slope: vec3<f32>,
+    // Brightness there, and its relative change with the landing point.
+    brightness: f32,
+    change: vec2<f32>,
+};
+
+// `matrix`, given by its entries xx, yy and xy, times `value`.
+fn times_symmetric(matrix: vec3<f32>, value: vec2<f32>) -> vec2<f32> { return matrix.xy * value + matrix.z * value.yx; }
+
+// Change of the pupil position with the landing point, for `ComaRay`, at `pupil`, and the brightness there.
+fn coma_slope(pupil: vec2<f32>, coma: vec2<f32>) -> vec4<f32> {
+    let diagonal = vec2<f32>(1.0 - 2.0 * dot(coma, pupil)) - 4.0 * pupil * coma;
+    let across = -2.0 * (pupil.x * coma.y + pupil.y * coma.x);
+    let brightness = 1.0 / (diagonal.x * diagonal.y - across * across);
+    return vec4<f32>(diagonal.yx * brightness, -across * brightness, brightness);
+}
+
+// Better guess for the pupil position that lands at `landing` than `pupil`.
+fn coma_round(landing: vec2<f32>, pupil: vec2<f32>, coma: vec2<f32>) -> vec2<f32> {
+    return landing + 2.0 * dot(coma, pupil) * pupil + (dot(pupil, pupil) - 1.0) * coma;
+}
+
+fn coma_ray(offset: vec2<f32>, coma: vec2<f32>) -> ComaRay {
+    let reach = length(offset);
+    let direction = offset / max(reach, 1.0e-12);
+    let rim = 1.0 - 2.0 * dot(coma, direction);
+    let landing = select(offset, direction * rim, reach > rim);
+    let first = coma_round(landing, landing, coma);
+    let second = coma_round(landing, first, coma);
+    let pupil = second - times_symmetric(coma_slope(second, coma).xyz, second - coma_round(landing, second, coma));
+    let slope = coma_slope(pupil, coma);
+    let change = 8.0 * slope.w * ((1.0 - 4.0 * dot(coma, pupil)) * coma + dot(coma, coma) * pupil);
+    return ComaRay(landing, pupil, slope.xyz, slope.w, times_symmetric(slope.xyz, change));
+}
+
+// Pupil position (x, y) of the pixel at the `offset` of a source, as a share of its radius, and the brightness there.
+// Beyond the rim the position goes on in a straight line, so that the soft edge never meets the fold of the map.
+fn coma_warp(offset: vec2<f32>, coma: vec2<f32>) -> vec3<f32> {
+    let ray = coma_ray(offset, coma);
+    return vec3<f32>(ray.pupil + times_symmetric(ray.slope, offset - ray.landing), ray.brightness);
+}
+
+// Distance (x, y) at which the pupil of a disc of `radius` shows the source at `distance` from `position`, which the
+// astigmatism moved to `warped`, and the brightness there.
+fn coma_at(position: vec2<u32>, distance: vec2<f32>, warped: vec2<f32>, radius: f32) -> vec3<f32> {
+    let fade = coma_fade(radius);
+    if fade <= 0.0 { return vec3<f32>(warped, 1.0); }
+    let scale = pixel_aspect_scale();
+    let support = max(abs(radius), 0.5);
+    let pupil = coma_warp(warped * scale / support, coma_vector(position, distance) * fade);
+    return vec3<f32>(pupil.xy * support / scale, pupil.z);
+}
+
+// `coma_at` for the four pixels of `quad`, whose astigmatism moved them to `x` and `y`, for the signed `radius` of each.
+// Neighbours are alike: one ray and its slopes serve all four, with an error of a fiftieth of a pixel. Blocks of
+// pixels and pixels of different radii have a ray each.
+fn quad_coma(position: vec2<u32>, quad: LeafQuad, x: vec4<f32>, y: vec4<f32>, radius: vec4<f32>) -> QuadLens {
+    var result = QuadLens(x, y, vec4<f32>(1.0), vec4<f32>(0.0));
+    let sizes = abs(radius);
+    let largest = max(max(sizes.x, sizes.y), max(sizes.z, sizes.w));
+    let smallest = min(min(sizes.x, sizes.y), min(sizes.z, sizes.w));
+    let fade = coma_fade(largest);
+    if fade <= 0.0 { return result; }
+    if quad.dx.y - quad.dx.x != 1.0 || largest - smallest > COMA_QUAD_RADIUS_RANGE {
+        for (var pixel = 0u; pixel < 4u; pixel++) {
+            let warped = coma_at(position, vec2<f32>(quad.dx[pixel], quad.dy[pixel]), vec2<f32>(x[pixel], y[pixel]), radius[pixel]);
+            result.x[pixel] = warped.x;
+            result.y[pixel] = warped.y;
+            result.opacity[pixel] = warped.z;
+        }
+        return result;
+    }
+    let scale = pixel_aspect_scale();
+    let across = x * scale.x / sizes;
+    let down = y * scale.y / sizes;
+    let middle = vec2<f32>(quad.dx.x + 0.5, quad.dy.z + 0.5);
+    let ray = coma_ray(0.25 * vec2<f32>(dot(across, vec4<f32>(1.0)), dot(down, vec4<f32>(1.0))), coma_vector(position, middle) * fade);
+    let u = across - ray.landing.x;
+    let v = down - ray.landing.y;
+    result.x = (ray.pupil.x + ray.slope.x * u + ray.slope.z * v) * sizes / scale.x;
+    result.y = (ray.pupil.y + ray.slope.y * v + ray.slope.z * u) * sizes / scale.y;
+    result.opacity = ray.brightness * max(vec4<f32>(1.0) + ray.change.x * u + ray.change.y * v, vec4<f32>(0.0));
+    return result;
 }
 
 // Spherical aberration (`spherical.rs` repeats this maths): the brightness of a disc at the share `u` of its radius
@@ -640,17 +793,17 @@ fn shimmer_parts(position: vec2<u32>, distance: vec2<f32>, coc: f32, side: f32) 
     return vec2<f32>(1.0 + strength * (texel.x - 1.0), strength * lens.shimmer_color * texel.y);
 }
 
-fn non_uniform_parts(position: vec2<u32>, distance: vec2<f32>, coc: f32, barndoors: bool) -> NonUniformValue {
+fn non_uniform_parts(position: vec2<u32>, distance: vec2<f32>, pupil: vec2<f32>, coc: f32, barndoors: bool) -> NonUniformValue {
     var result = NonUniformValue(1.0, vec2<f32>(0.0));
     if PLAIN_CIRCLE || (lens_flags() & GLOBAL_USE_NON_UNIFORM) == 0u { return result; }
     let flags = non_uniform_flags();
     let corrected_distance = distance * pixel_aspect_scale();
     let real_position = vec2<f32>(lens.full_region.xy) + vec2<f32>(position);
     let screen = lens_screen(position, corrected_distance);
-    let kernel = corrected_distance / coc * 2.0;
+    let kernel = pupil * pixel_aspect_scale() / coc * 2.0;
 
     if barndoors && (flags & NON_UNIFORM_BARNDOORS) != 0u {
-        let edge = barndoor_cut(position, distance, coc).edge;
+        let edge = barndoor_cut(position, distance, pupil, coc).edge;
         result.opacity *= select(0.0, 1.0, edge.x > BARNDOOR_EDGE && edge.y > BARNDOOR_EDGE);
     }
 
@@ -679,6 +832,21 @@ fn non_uniform_parts(position: vec2<u32>, distance: vec2<f32>, coc: f32, barndoo
         result.opacity *= mask;
     }
     return result;
+}
+
+// Whether the barndoors or the catseye cut the pupil.
+fn cuts_pupil() -> bool { return (non_uniform_flags() & (NON_UNIFORM_BARNDOORS | 0x01u)) != 0u; }
+
+// Whether the channels of one source are seen at different offsets, as `channel_warp` gives them.
+fn splits_channels() -> bool { return astigmatism_splits_channels() || coma_splits_channels(); }
+
+// Distance (x, y) at which a channel of signed `radius` sees the source at `distance` from `position`, and what its
+// brightness adds to the opacity of `non_uniform`, where the channels are split.
+fn channel_warp(position: vec2<u32>, distance: vec2<f32>, radius: f32) -> vec3<f32> {
+    var warped = distance;
+    if has_astigmatism() { warped += astigmatic_offset(position, distance, radius > 0.0); }
+    if !has_coma() { return vec3<f32>(warped, 1.0); }
+    return coma_at(position, distance, warped, radius);
 }
 
 // Share of the CoC diameter that an image aperture spans along each axis: a
@@ -763,7 +931,12 @@ fn aperture_weight_with_footprint(position: vec2<u32>, distance: vec2<f32>, coc:
     let transformed_distance = distance + non_uniform_value.offset;
     let radii = axial_radii(coc);
     var kernels = vec4<f32>(0.0);
-    if astigmatism_splits_channels() {
+    if coma_splits_channels() {
+        for (var channel = 0u; channel < 4u; channel++) {
+            let warped = channel_warp(position, distance, radii[channel]);
+            kernels[channel] = component(aperture_sample(radii[channel], warped.xy, footprint), channel) * warped.z;
+        }
+    } else if astigmatism_splits_channels() {
         let behind = distance + astigmatic_offset(position, distance, false);
         let front = distance + astigmatic_offset(position, distance, true);
         for (var channel = 0u; channel < 4u; channel++) {
@@ -792,9 +965,9 @@ fn aperture_weight_channel(position: vec2<u32>, distance: vec2<f32>, coc: f32, c
     if PLAIN_CIRCLE { return aperture_weight(position, distance, coc, 1.0).x; }
     let non_uniform_value = non_uniform(position, distance, coc);
     let radius = component(axial_radii(coc), channel);
-    var offset = non_uniform_value.offset;
-    if astigmatism_splits_channels() { offset = astigmatic_offset(position, distance, radius > 0.0); }
-    let kernel = component(aperture_sample(radius, distance + offset, 1.0), channel);
+    var warped = vec3<f32>(distance + non_uniform_value.offset, 1.0);
+    if splits_channels() { warped = channel_warp(position, distance, radius); }
+    let kernel = component(aperture_sample(radius, warped.xy, 1.0), channel) * warped.z;
     return kernel / max(radius * radius, 0.25) * non_uniform_value.opacity * component(shimmer_weight(position, distance, coc, 1.0), channel);
 }
 
@@ -880,6 +1053,35 @@ fn astigmatic_offset_box(corrected: vec4<f32>, center_delta: vec2<f32>, from_cen
     let along = divide_by_length_box(numerator * strength, from_centre, limit);
     return multiply_box(along.xxyy, vec4<f32>(powered.y, -powered.z, powered.w, -powered.x));
 }
+// Coma of the sources in `bounds` for a disc without fade: that of the middle, and the most any other differs from it.
+fn coma_range(bounds: vec4<u32>, destination: vec2<u32>) -> vec3<f32> {
+    let extent = vec2<f32>(bounds.zw - bounds.xy - vec2<u32>(1u));
+    let middle = vec2<f32>(bounds.xy) - vec2<f32>(destination) + 0.5 * extent;
+    let drift = COMA_MAX * abs(lens.coma_amount) * 0.5 * length(extent * pixel_aspect_scale()) / coma_half_diagonal();
+    return vec3<f32>(coma_vector(destination, middle), drift);
+}
+
+// Box of the pupil positions, as shares of the radius, of the sources in `bounds` whose aspect-corrected distances lie
+// in `corrected`. It holds those that the disc reaches; the others weigh nothing wherever the pupil would show them.
+// The discs are convex, so no position lies further from that of the middle of the box, or of the rim beside it, than
+// `COMA_SQUEEZE` allows. Astigmatism brings in sources from beyond the rim.
+fn coma_kernel_box(bounds: vec4<u32>, destination: vec2<u32>, corrected: vec4<f32>, radius_min: f32, radius_max: f32) -> vec4<f32> {
+    let radius = 0.5 * (radius_min + radius_max);
+    let fades = vec2<f32>(coma_fade(radius_min), coma_fade(radius_max));
+    let fade = 0.5 * (fades.x + fades.y);
+    let coma = coma_range(bounds, destination);
+    let middle = 0.5 * (corrected.xy + corrected.zw) / radius;
+    let reach = length(middle);
+    let rim = select(1.0 - 2.0 * fade * dot(coma.xy, middle) / max(reach, 1.0e-12), 3.402823e38, has_astigmatism());
+    let pupil = coma_warp(middle * min(1.0, rim / max(reach, 1.0e-12)), coma.xy * fade).xy;
+    // The positions differ by the extent of the box, by the radii and by the strength of the coma.
+    let extent = 0.5 * length(corrected.zw - corrected.xy) / radius_min + max(reach - rim, 0.0)
+        + reach * (radius_max - radius_min) / radius_min
+        + (fades.y - fades.x) * COMA_MAX + 2.0 * coma.z;
+    let slack = select(COMA_SQUEEZE, COMA_SQUEEZE_BEYOND, has_astigmatism()) * extent + COMA_SOLVE_ERROR;
+    return vec4<f32>(pupil - slack, pupil + slack);
+}
+
 fn lens_bounds(bounds: vec4<u32>, destination: vec2<u32>, radius_min: f32, radius_max: f32, sign_value: f32) -> LensBounds {
     let raw = widen_box(vec4<f32>(vec2<f32>(bounds.xy) - vec2<f32>(destination), vec2<f32>(bounds.zw - vec2<u32>(1u)) - vec2<f32>(destination)));
     var result = LensBounds(raw, 1u);
@@ -894,7 +1096,9 @@ fn lens_bounds(bounds: vec4<u32>, destination: vec2<u32>, radius_min: f32, radiu
     let inverse_y = select(1.0, -1.0, (lens_flags() & GLOBAL_INVERSE_Y) != 0u);
     let screen = scale_box(add_box(corrected, vec4<f32>(center_delta, center_delta)), vec2<f32>(inverse_y) / normalizer);
     let inverse_radius = vec4<f32>(vec2<f32>(1.0 / radius_max), vec2<f32>(1.0 / radius_min));
-    let kernel = scale_box(multiply_box(corrected, inverse_radius), vec2<f32>(2.0 * sign_value));
+    var kernel = scale_box(multiply_box(corrected, inverse_radius), vec2<f32>(2.0 * sign_value));
+    if has_coma() { kernel = coma_kernel_box(bounds, destination, corrected, radius_min, radius_max) * (2.0 * sign_value); }
+    if has_coma() && sign_value < 0.0 { kernel = kernel.zwxy; }
     let size_factor = vec2<f32>(clamp(radius_min * 0.2, 0.0, 1.0), clamp(radius_max * 0.2, 0.0, 1.0));
     if (flags & 0x01u) != 0u {
         if lens.catseye_gamma <= 0.0 || lens.catseye_softness < 0.0 {
@@ -1024,14 +1228,117 @@ fn aperture_node_class_for(
     bounds: vec4<u32>, destination: vec2<u32>, coc_min: f32, coc_max: f32,
     sign_value: f32, search_radius: f32, channels: u32, spread: f32,
 ) -> NodeClass {
-    var result = aperture_node_class_unweighted(bounds, destination, coc_min, coc_max, sign_value, search_radius, channels);
-    if has_spherical() && result.accept_mask != 0u {
-        result = spherical_node_class(result, bounds, destination, coc_min, coc_max, sign_value, spread);
+    var result: NodeClass;
+    if has_coma() {
+        result = coma_node_class(bounds, destination, coc_min, coc_max, sign_value, search_radius, channels, spread);
+    } else {
+        result = aperture_node_class_unweighted(bounds, destination, coc_min, coc_max, sign_value, search_radius, channels);
+        if has_spherical() && result.accept_mask != 0u {
+            result = spherical_node_class(result, bounds, destination, coc_min, coc_max, sign_value, spread);
+        }
     }
     if has_shimmer() && result.accept_mask != 0u {
         result = shimmer_node_class(result, bounds, destination, coc_min, coc_max, sign_value, spread);
     }
     return result;
+}
+
+// `aperture_node_class_for` under coma, whose discs are bounded in the image, where their rim is known, instead of in
+// the pupil. A node inside the disc is weighed by the brightness in its middle, spherical aberration included, unless the
+// colour that varies across the node (`spread`, a share of its sum) or the brightness itself varies too much.
+fn coma_node_class(
+    bounds: vec4<u32>, destination: vec2<u32>, coc_min: f32, coc_max: f32,
+    sign_value: f32, search_radius: f32, channels: u32, spread: f32,
+) -> NodeClass {
+    var result = NodeClass(0u, 0u, vec4<f32>(0.0));
+    // Most nodes are settled by the disc alone, so the bounds of the cuts wait until they matter.
+    var opacity = 1u;
+    var offsets = vec4<f32>(vec2<f32>(bounds.xy) - vec2<f32>(destination), vec2<f32>(bounds.zw - vec2<u32>(1u)) - vec2<f32>(destination));
+    if has_astigmatism() {
+        let bounded = lens_bounds(bounds, destination, coc_min, coc_max, sign_value);
+        opacity = bounded.opacity;
+        if opacity == 0u { return NodeClass(CHANNEL_MASK, 0u, vec4<f32>(0.0)); }
+        if any(abs(bounded.distance) > vec4<f32>(1.0e30)) { return result; }
+        offsets = bounded.distance;
+    }
+    offsets = scale_box(offsets, pixel_aspect_scale());
+    var bounded = has_astigmatism() || !cuts_pupil();
+    let middle = 0.5 * (offsets.xy + offsets.zw);
+    let half_diagonal = 0.5 * length(offsets.zw - offsets.xy);
+    let reach = length(middle);
+    // Lowest and highest coma towards the sources of the node, whose directions turn by up to a quarter circle times
+    // their share of the distance.
+    let coma = coma_range(bounds, destination);
+    let towards = dot(coma.xy, middle) / max(reach, 1.0e-12);
+    let turn = length(coma.xy) * min(1.5708 * half_diagonal / max(reach, 1.0e-12), 2.0) + coma.z;
+    let scales = axial_radii(sign_value) * sign_value;
+    let axial = (lens_flags() & GLOBAL_AXIAL_ABERRATION) != 0u;
+    for (var channel = 0u; channel < select(1u, 4u, axial); channel++) {
+        let bit = select(CHANNEL_MASK, 1u << channel, axial);
+        if (channels & bit) == 0u { continue; }
+        let scale = component(scales, channel);
+        if channel == 3u && scale == scales.y && (channels & 2u) != 0u {
+            result.empty_mask |= (result.empty_mask & 2u) << 2u;
+            result.accept_mask |= (result.accept_mask & 2u) << 2u;
+            result.coefficient.w = result.coefficient.y;
+            continue;
+        }
+        let side = select(-1.0, 1.0, sign_value * scale > 0.0);
+        let lower = max(coc_min * abs(scale), 0.5);
+        let upper = max(coc_max * abs(scale), 0.5);
+        let fades = vec2<f32>(coma_fade(lower), coma_fade(upper));
+        let feather = COMA_STRETCH * (0.5 + length(coma_phase(side)) * upper);
+        if reach - half_diagonal >= upper * (1.0 - 2.0 * fades.y * (towards - turn)) + feather {
+            result.empty_mask |= bit & channels;
+            continue;
+        }
+        if !bounded {
+            bounded = true;
+            opacity = lens_bounds(bounds, destination, coc_min, coc_max, sign_value).opacity;
+            if opacity == 0u { return NodeClass(CHANNEL_MASK, 0u, vec4<f32>(0.0)); }
+        }
+        if (lens_flags() & GLOBAL_SIMPLE_DISC) == 0u || opacity != 1u
+            || reach + half_diagonal > lower * (1.0 - 2.0 * fades.x * (towards + turn)) - feather
+            || fades.y - fades.x > COMA_FADE_RANGE
+            || (has_spherical() && pattern_fade(upper) - pattern_fade(lower) > COMA_FADE_RANGE) { continue; }
+        let weight_scale = node_weight_scale(coc_min, coc_max, scale);
+        let mean = coma_node_mean(bounds, destination, 0.5 * (lower + upper) * side, spread);
+        if weight_scale <= 0.0 || mean <= 0.0 { continue; }
+        result.accept_mask |= bit & channels;
+        if axial { result.coefficient = with_component(result.coefficient, channel, search_radius * search_radius * weight_scale * mean); }
+        else { result.coefficient = vec4<f32>(search_radius * search_radius * weight_scale * mean); }
+    }
+    return result;
+}
+
+// Shift of the pupil of a disc in front of the focus (`side` above zero) or behind it, per pixel of radius
+// (`aperture_sample`).
+fn coma_phase(side: f32) -> vec2<f32> {
+    if side <= 0.0 || (lens_flags() & GLOBAL_INVERSE_FOREGROUND) == 0u || any(lens.filter_resolution == vec2<u32>(0u)) { return vec2<f32>(0.0); }
+    return 2.0 / vec2<f32>(lens.filter_resolution);
+}
+
+// Brightness of the disc of signed `radius` in the middle of the sources in `bounds`, or zero where it changes too much
+// over them for one weight.
+fn coma_node_mean(bounds: vec4<u32>, destination: vec2<u32>, radius: f32, spread: f32) -> f32 {
+    let extent = vec2<f32>(bounds.zw - bounds.xy);
+    let middle = vec2<f32>(bounds.xy) - vec2<f32>(destination) + 0.5 * (extent - vec2<f32>(1.0));
+    let scale = pixel_aspect_scale();
+    var warped = middle;
+    if has_astigmatism() { warped += astigmatic_offset(destination, middle, radius > 0.0); }
+    let size = abs(radius);
+    let ray = coma_ray(warped * scale / size, coma_vector(destination, middle) * coma_fade(radius));
+    var brightness = ray.brightness;
+    var change = ray.change;
+    if has_spherical() {
+        let pupil = ray.pupil + coma_phase(radius);
+        let reach = length(pupil);
+        let profile = spherical_derivatives(reach, spherical_k(radius));
+        brightness *= profile.x;
+        change += times_symmetric(ray.slope, pupil / max(reach, 1.0e-6)) * (profile.y / profile.x);
+    }
+    let range = length(change) * length(extent * scale) / size;
+    return select(brightness, 0.0, range > COMA_NODE_RANGE || spread * range > COMA_NODE_TOLERANCE);
 }
 
 // An accepted node weighed by the mean of the shimmer over it, or not accepted where that errs too much: where the
@@ -1133,7 +1440,7 @@ fn spherical_node_class(plain: NodeClass, bounds: vec4<u32>, destination: vec2<u
 // Share of the summed colour of `node` that varies across it, for `spherical_node_class`: its deviation over its
 // sum, where the trees carry deviations and every pixel is valid; otherwise all of it. `shimmer_node_class` takes it too.
 fn node_spread(node: IntegralNode, index: u32, near_tree: bool) -> f32 {
-    if (!has_spherical() && !has_shimmer()) || arrayLength(&near_nodes) <= tree_length() { return 1.0; }
+    if (!has_spherical() && !has_shimmer() && !has_coma()) || arrayLength(&near_nodes) <= tree_length() { return 1.0; }
     let area = f32((node.bounds.z - node.bounds.x) * (node.bounds.w - node.bounds.y));
     if node.weighted_valid * node.coc_max * node.coc_max < 0.9999 * area { return 1.0; }
     let color = node.weighted_premul;
@@ -1142,11 +1449,11 @@ fn node_spread(node: IntegralNode, index: u32, near_tree: bool) -> f32 {
     return min(node_deviation(index, near_tree) / total, 1.0);
 }
 
-// `node_spread` of the occupancy that a potential disc sums, for shimmer: nothing varies in a node that is wholly or
+// `node_spread` of the occupancy that a potential disc sums, for shimmer and coma: nothing varies in a node that is wholly or
 // not at all occupied.
 fn potential_spread(node: IntegralNode) -> f32 {
     let area = f32((node.bounds.z - node.bounds.x) * (node.bounds.w - node.bounds.y));
-    return select(1.0, 0.0, has_shimmer() && (node.occupied_area <= 0.0 || node.occupied_area >= area));
+    return select(1.0, 0.0, (has_shimmer() || has_coma()) && (node.occupied_area <= 0.0 || node.occupied_area >= area));
 }
 
 fn aperture_node_class_unweighted(
@@ -1407,13 +1714,22 @@ fn quad_lens(quad: LeafQuad, coc: vec4<f32>, sign_value: f32, destination: vec2<
 fn quad_lens_parts(quad: LeafQuad, coc: vec4<f32>, sign_value: f32, destination: vec2<u32>, barndoors: bool) -> QuadLens {
     var result = QuadLens(quad.dx, quad.dy, vec4<f32>(1.0), vec4<f32>(0.0));
     if !PLAIN_CIRCLE && (lens_flags() & GLOBAL_USE_NON_UNIFORM) != 0u {
-        let v0 = non_uniform_parts(destination, vec2<f32>(quad.dx.x, quad.dy.x), sign_value * coc.x, barndoors);
-        let v1 = non_uniform_parts(destination, vec2<f32>(quad.dx.y, quad.dy.y), sign_value * coc.y, barndoors);
-        let v2 = non_uniform_parts(destination, vec2<f32>(quad.dx.z, quad.dy.z), sign_value * coc.z, barndoors);
-        let v3 = non_uniform_parts(destination, vec2<f32>(quad.dx.w, quad.dy.w), sign_value * coc.w, barndoors);
+        var pupil = QuadLens(quad.dx, quad.dy, vec4<f32>(1.0), vec4<f32>(0.0));
+        if has_coma() && (!coma_splits_channels() || cuts_pupil()) { pupil = quad_coma(destination, quad, quad.dx, quad.dy, sign_value * coc); }
+        let v0 = non_uniform_parts(destination, vec2<f32>(quad.dx.x, quad.dy.x), vec2<f32>(pupil.x.x, pupil.y.x), sign_value * coc.x, barndoors);
+        let v1 = non_uniform_parts(destination, vec2<f32>(quad.dx.y, quad.dy.y), vec2<f32>(pupil.x.y, pupil.y.y), sign_value * coc.y, barndoors);
+        let v2 = non_uniform_parts(destination, vec2<f32>(quad.dx.z, quad.dy.z), vec2<f32>(pupil.x.z, pupil.y.z), sign_value * coc.z, barndoors);
+        let v3 = non_uniform_parts(destination, vec2<f32>(quad.dx.w, quad.dy.w), vec2<f32>(pupil.x.w, pupil.y.w), sign_value * coc.w, barndoors);
         result.x += vec4<f32>(v0.offset.x, v1.offset.x, v2.offset.x, v3.offset.x);
         result.y += vec4<f32>(v0.offset.y, v1.offset.y, v2.offset.y, v3.offset.y);
         result.opacity = vec4<f32>(v0.opacity, v1.opacity, v2.opacity, v3.opacity);
+        // With axial aberration every channel has its own (`quad_of_channel`).
+        if has_coma() && !coma_splits_channels() {
+            if has_astigmatism() { pupil = quad_coma(destination, quad, result.x, result.y, sign_value * coc); }
+            result.x = pupil.x;
+            result.y = pupil.y;
+            result.opacity *= pupil.opacity;
+        }
     }
     return result;
 }
@@ -1445,6 +1761,19 @@ fn quad_on_side(quad: LeafQuad, block: QuadLens, front: bool, destination: vec2<
         let offset = astigmatic_offset(destination, vec2<f32>(quad.dx[pixel], quad.dy[pixel]), front);
         result.x[pixel] += offset.x;
         result.y[pixel] += offset.y;
+    }
+    return result;
+}
+
+// `block`, the lens effects on `quad`, as a channel of the signed radii `radius` sees it where the channels are split.
+fn quad_of_channel(quad: LeafQuad, block: QuadLens, radius: vec4<f32>, destination: vec2<u32>) -> QuadLens {
+    var result = QuadLens(quad.dx, quad.dy, block.opacity, block.tint);
+    if has_astigmatism() { result = quad_on_side(quad, block, radius.x > 0.0, destination); }
+    if has_coma() {
+        let warped = quad_coma(destination, quad, result.x, result.y, radius);
+        result.x = warped.x;
+        result.y = warped.y;
+        result.opacity *= warped.opacity;
     }
     return result;
 }
@@ -1551,7 +1880,11 @@ fn quad_disk_channels(quad: LeafQuad, node: IntegralNode, near_tree: bool, sign_
     var weights: array<vec4<f32>, 4>;
     for (var channel = 0u; channel < 4u; channel++) {
         let scale = scales[channel];
-        if scale < 0.0 { weights[channel] = quad_disk_weights(quad, other, -scale, disc_phase(sign_value * scale), sign_value * scale); }
+        if coma_splits_channels() {
+            if channel == 3u && scale == scales.y { weights[3] = weights[1]; continue; }
+            let own = quad_of_channel(quad, block, quad.coc * (scale * sign_value), destination);
+            weights[channel] = quad_disk_weights(quad, own, abs(scale), disc_phase(sign_value * scale), sign_value * scale);
+        } else if scale < 0.0 { weights[channel] = quad_disk_weights(quad, other, -scale, disc_phase(sign_value * scale), sign_value * scale); }
         else { weights[channel] = quad_disk_weights(quad, block, scale, disc_phase(sign_value * scale), sign_value * scale); }
         weights[channel] = quad_tinted(block, weights[channel], channel);
     }
@@ -1575,7 +1908,7 @@ fn quad_disk_channels(quad: LeafQuad, node: IntegralNode, near_tree: bool, sign_
 fn quad_potential_channel(quad: LeafQuad, coc: f32, channel: u32, sign_value: f32, destination: vec2<u32>) -> vec2<f32> {
     let scale = axial_scale(sign_value, channel);
     var block = quad_lens(quad, vec4<f32>(coc), sign_value, destination);
-    if astigmatism_splits_channels() { block = quad_on_side(quad, block, sign_value * scale > 0.0, destination); }
+    if splits_channels() { block = quad_of_channel(quad, block, vec4<f32>(coc * scale * sign_value), destination); }
     let weights = quad_tinted(block, quad_weights(block, vec4<f32>(coc * abs(scale)), disc_phase(sign_value * scale), sign_value * scale), channel);
     return vec2<f32>(dot(weights, quad.valid), dot(weights, vec4<f32>(1.0)));
 }
@@ -1607,8 +1940,8 @@ fn node_side(node: IntegralNode) -> f32 { return f32(node.bounds.z - node.bounds
 // Whether `node` is a square that is small for a disc of `coc`, of a frame whose
 // trees carry deviations.
 fn is_edge_square(node: IntegralNode, coc: f32, sign_value: f32) -> bool {
-    // With axial aberration the channels' profiles, or their astigmatism, differ, which one weight per block cannot hold.
-    if STREAMED || astigmatism_splits_channels() || (has_spherical() && (lens_flags() & GLOBAL_AXIAL_ABERRATION) != 0u) || arrayLength(&near_nodes) <= tree_length() || any(pixel_aspect_scale() != vec2<f32>(1.0)) { return false; }
+    // Coma bends the cut of the barndoors, which the blocks count along a line.
+    if STREAMED || (has_coma() && has_barndoors()) || arrayLength(&near_nodes) <= tree_length() || any(pixel_aspect_scale() != vec2<f32>(1.0)) { return false; }
     var smallest = coc;
     if !PLAIN_CIRCLE {
         if (lens_flags() & GLOBAL_SIMPLE_DISC) == 0u { return false; }
@@ -1643,21 +1976,33 @@ fn edge_coc(node: IntegralNode) -> f32 {
     return clamp(sqrt(node.occupied_area / node.weighted_valid), node.coc_min, node.coc_max);
 }
 
-// The four blocks of the node, at their centres, through the lens effects.
-// The barndoors weigh the pixels of each block they leave open.
-fn edge_blocks(node: IntegralNode, coc: f32, sign_value: f32, destination: vec2<u32>) -> QuadLens {
+// The centres of the four blocks of the node, seen from `destination`.
+fn edge_quad(node: IntegralNode, coc: f32, destination: vec2<u32>) -> LeafQuad {
     let side = 0.5 * node_side(node);
     let offset = vec2<f32>(node.bounds.xy) - vec2<f32>(destination) + 0.5 * (side - 1.0);
-    let quad = LeafQuad(
+    return LeafQuad(
         offset.x + side * vec4<f32>(0.0, 1.0, 1.0, 0.0), offset.y + side * vec4<f32>(1.0, 1.0, 0.0, 0.0),
         vec4<f32>(1.0), vec4<f32>(coc), vec4<f32>(1.0),
     );
+}
+
+// Whether each channel needs its own blocks: with axial aberration their offsets or their profiles differ.
+fn splits_edges() -> bool {
+    return splits_channels() || (has_spherical() && (lens_flags() & GLOBAL_AXIAL_ABERRATION) != 0u);
+}
+
+// The four blocks of the node, at their centres, through the lens effects that
+// the channels share. The barndoors weigh the pixels of each block they leave
+// open.
+fn edge_blocks(node: IntegralNode, coc: f32, sign_value: f32, destination: vec2<u32>) -> QuadLens {
+    let side = 0.5 * node_side(node);
+    let quad = edge_quad(node, coc, destination);
     var result = quad_lens_parts(quad, quad.coc, sign_value, destination, false);
     if has_barndoors() {
-        let open = barndoor_blocks(destination, offset + 0.5 * side, sign_value * coc, node_side(node));
+        let open = barndoor_blocks(destination, vec2<f32>(quad.dx.x, quad.dy.z) + 0.5 * side, sign_value * coc, node_side(node));
         result.opacity = select(result.opacity * open, open, open < vec4<f32>(0.0));
     }
-    if has_spherical() { result = spherical_blocks(result, coc, sign_value, node_side(node)); }
+    if has_spherical() && !splits_edges() { result = spherical_blocks(result, coc, sign_value, node_side(node)); }
     // The shimmer is above zero, so blocks marked as not compact stay marked.
     return quad_shimmer(result, quad, quad.coc, sign_value, destination, side);
 }
@@ -1731,12 +2076,31 @@ fn edge_potential(node: IntegralNode, blocks: QuadLens, radius: f32) -> vec4<f32
 }
 
 // `edge_weight` with the axial radius of each channel of `channels` for `coc`,
-// relative to the area of the disc of `coc`.
-fn edge_channel_weights(node: IntegralNode, blocks: QuadLens, coc: f32, sign_value: f32, channels: u32) -> vec4<f32> {
+// relative to the area of the disc of `coc`. Below zero where a channel does
+// not keep its blocks together.
+fn edge_weights(node: IntegralNode, coc: f32, sign_value: f32, destination: vec2<u32>, channels: u32) -> vec4<f32> {
+    let blocks = edge_blocks(node, coc, sign_value, destination);
     let side = node_side(node);
     let scales = axial_radii(sign_value) * sign_value;
     let radii = max(abs(scales) * coc, vec4<f32>(0.5));
-    var weights = vec4<f32>(
+    var weights: vec4<f32>;
+    if !splits_edges() && !are_compact(blocks, side) { return vec4<f32>(-1.0); }
+    if splits_edges() {
+        if any(blocks.opacity < vec4<f32>(0.0)) { return vec4<f32>(-1.0); }
+        let quad = edge_quad(node, coc, destination);
+        for (var channel = 0u; channel < 4u; channel++) {
+            if (channels & (1u << channel)) == 0u { continue; }
+            let radius = radii[channel] * sign(sign_value * scales[channel]);
+            var own = blocks;
+            if splits_channels() { own = quad_of_channel(quad, blocks, vec4<f32>(radius), destination); }
+            if has_spherical() { own = spherical_blocks(own, radii[channel], sign(radius), side); }
+            if !are_compact(own, side) { return vec4<f32>(-1.0); }
+            weights[channel] = edge_weight(own, radii[channel], disc_phase(radius), side)
+                + SHIMMER_TINT[channel] * edge_tint(own, radii[channel], disc_phase(radius), side);
+        }
+        return weights * (coc * coc) / (radii * radii);
+    }
+    weights = vec4<f32>(
         edge_weight(blocks, radii.x, disc_phase(sign_value * scales.x), side),
         edge_weight(blocks, radii.y, disc_phase(sign_value * scales.y), side),
         edge_weight(blocks, radii.z, disc_phase(sign_value * scales.z), side),
@@ -2409,9 +2773,8 @@ fn integrate_disk(destination: vec2<u32>, sign_value: f32, search_radius: f32, n
         }
         if is_edge_disk(node, reference, near_tree) {
             let coc = edge_coc(node);
-            let blocks = edge_blocks(node, coc, sign_value, destination);
-            if are_compact(blocks, node_side(node)) {
-                let weights = edge_channel_weights(node, blocks, coc, sign_value, descend);
+            let weights = edge_weights(node, coc, sign_value, destination, descend);
+            if weights.x >= 0.0 {
                 result.premul += node.weighted_premul * weights;
                 result.valid += node.weighted_valid * weights;
                 result.presence = max(result.presence, select(vec4<f32>(0.0), vec4<f32>(node.coc_max), weights > vec4<f32>(0.0)));
@@ -2600,9 +2963,8 @@ fn potential_tree(destination: vec2<u32>, radii: vec4<f32>, sign_value: f32, ori
             continue;
         }
         if same_radius && is_edge_potential(node, radii.x) {
-            let blocks = edge_blocks(node, radii.x, sign_value, destination);
-            if are_compact(blocks, node_side(node)) {
-                let weights = edge_channel_weights(node, blocks, radii.x, sign_value, descend) / (radii.x * radii.x);
+            let weights = edge_weights(node, radii.x, sign_value, destination, descend) / (radii.x * radii.x);
+            if weights.x >= 0.0 {
                 result.premul += node.occupied_area * weights;
                 result.valid += area * weights;
                 reference = subtree_end;
@@ -3309,9 +3671,8 @@ fn far_hidden_step(node: IntegralNode, index: u32, bounds: vec4<u32>, destinatio
     }
     if ECLIPSED && hidden > 0.0 && is_edge_disk(node, index, false) {
         let coc = edge_coc(node);
-        let blocks = edge_blocks(node, coc, -1.0, destination);
-        if are_compact(blocks, node_side(node)) {
-            let weights = edge_channel_weights(node, blocks, coc, -1.0, CHANNEL_MASK);
+        let weights = edge_weights(node, coc, -1.0, destination, CHANNEL_MASK);
+        if weights.x >= 0.0 {
             step.sums.premul = node.weighted_premul * weights * hidden;
             step.sums.valid = node.weighted_valid * weights * hidden;
             step.sums.cover.x = node.weighted_valid * weights.w * max(far, 0.0);
@@ -4116,6 +4477,11 @@ fn sampled_pixel(position: vec2<u32>) -> SampledColor {
         let reach = astigmatic_reach(real - settings.radius.x, real + settings.radius.x);
         near_radius = select(settings.radius.x, min(near_radius * reach, settings.radius.x), reach < 3.0e38);
         far_radius = select(max(settings.radius.x, 1.0), min(far_radius * reach, max(settings.radius.x, 1.0)), reach < 3.0e38);
+    }
+    if has_coma() {
+        let reach = 1.0 + 2.0 * COMA_MAX * abs(lens.coma_amount);
+        near_radius *= reach;
+        far_radius *= reach;
     }
     // Every tile takes the detail pattern. Over a wide blur the smooth pattern's samples lie a fifth of the radius
     // apart, and texture the classifier calls smooth aliased into blotches up to 13 % off the exact render.

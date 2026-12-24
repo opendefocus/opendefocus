@@ -68,14 +68,14 @@ fn largest_per_line(coc: &Array2<f32>) -> [Vec<f32>; 2] {
 }
 
 /// Returns how many pixels beside the left, top, right and bottom edge of the frame its discs need: the reach of the
-/// largest disc near that edge, at most that of `max_radius`. Axial aberration enlarges channels and astigmatism
-/// stretches discs.
+/// largest disc near that edge, at most that of `max_radius`. Axial aberration enlarges channels, and astigmatism
+/// and coma stretch discs.
 fn edge_reach(coc: &Array2<f32>, settings: &Settings, max_radius: f32) -> [i32; 4] {
     let (axial, astigmatism) = (
         &settings.non_uniform.axial_aberration,
         &settings.non_uniform.astigmatism,
     );
-    let mut scale = 1.0;
+    let mut scale = settings.non_uniform.coma.reach();
     if axial.enable {
         scale *= (1.0 - axial.amount.abs() * 0.25).abs().max(1.0);
     }

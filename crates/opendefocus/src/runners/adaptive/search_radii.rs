@@ -1,5 +1,5 @@
 //! Conservative per-tile gather radii: how far each 16x16 output tile must look for contributing near and far source tiles.
-use crate::runners::wgpu::TileFeatures;
+use crate::{coma, runners::wgpu::TileFeatures};
 
 /// Compute a conservative near-layer gather radius for each 16x16 output tile.
 /// A near source tile contributes its maximum positive `CoC` when its footprint
@@ -51,7 +51,9 @@ pub(crate) fn adaptive_search_radii<T>(
 ) -> Vec<f32> {
     /// Tile edge length in pixels, used to turn tile gaps into pixel distances.
     const TILE_SIZE: usize = 16;
-    let max_tile_gap = (max_radius_px.max(0.0) / TILE_SIZE as f32).ceil() as usize + 1;
+    // Discs with coma reach furthest beyond the largest radius of all that stay near their source.
+    let max_reach_px = max_radius_px.max(0.0) * coma::reach(coma::COMA_MAX);
+    let max_tile_gap = (max_reach_px / TILE_SIZE as f32).ceil() as usize + 1;
     let source_radii: Vec<f32> = features
         .iter()
         .map(|feature| radius_from_feature(feature).min(max_radius_px.max(0.0)))

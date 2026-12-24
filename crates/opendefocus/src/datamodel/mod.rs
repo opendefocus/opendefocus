@@ -223,7 +223,8 @@ fn settings_to_globalflags(settings: &Settings, non_uniform_flags: NonUniformFla
             | NonUniformFlags::BARNDOORS_ENABLED
             | NonUniformFlags::ASTIGMATISM_ENABLED
             | NonUniformFlags::SPHERICAL_ENABLED
-            | NonUniformFlags::SHIMMER_ENABLED,
+            | NonUniformFlags::SHIMMER_ENABLED
+            | NonUniformFlags::COMA_ENABLED,
     ) {
         flags |= GlobalFlags::USE_NON_UNIFORM;
     }
@@ -270,6 +271,10 @@ fn non_uniform_to_flags(settings: &non_uniform::Settings) -> NonUniformFlags {
 
     if settings.spherical_aberration.enable && settings.spherical_aberration.amount != 0.0 {
         non_uniform_flags |= NonUniformFlags::SPHERICAL_ENABLED;
+    }
+
+    if settings.coma.enable && settings.coma.amount != 0.0 {
+        non_uniform_flags |= NonUniformFlags::COMA_ENABLED;
     }
 
     if settings.shimmer.enable && settings.shimmer.amount > 0.0 {
@@ -399,7 +404,8 @@ pub fn settings_to_convolve_settings(
         shimmer_seed: settings.non_uniform.shimmer.seed,
         shimmer_color: settings.non_uniform.shimmer.color.clamp(0.0, 1.0),
         shimmer_softness: settings.non_uniform.shimmer.softness.clamp(0.0, 1.0),
-        padding: [0; 2],
+        coma_amount: settings.non_uniform.coma.amount.clamp(-1.0, 1.0),
+        padding: 0,
         ..Default::default()
     }
     .with_axial_scales()
@@ -694,6 +700,27 @@ mod tests {
         settings.non_uniform.barndoors.inverse_foreground = false;
         let convolve = settings_to_convolve_settings(&settings, &specs, UVec2::ONE, 0);
         assert_eq!(convolve.non_uniform_flags, 0b10_0000 | 0b100_0000);
+    }
+
+    #[test]
+    /// Verifies coma sets its bit only when it is enabled with an amount, and that the amount is clamped to its range.
+    fn coma_sets_its_flag_and_amount() {
+        let specs = render::RenderSpecs::from_rects(IVec4::ZERO, IVec4::ZERO);
+        let mut settings = Settings::default();
+        settings.non_uniform.inverse_foreground = false;
+        for (enable, amount, flag, clamped) in [
+            (false, 0.8, NonUniformFlags::empty(), 0.8),
+            (true, 0.8, NonUniformFlags::COMA_ENABLED, 0.8),
+            (true, -3.0, NonUniformFlags::COMA_ENABLED, -1.0),
+            (true, 0.0, NonUniformFlags::empty(), 0.0),
+        ] {
+            settings.non_uniform.coma.enable = enable;
+            settings.non_uniform.coma.amount = amount;
+            let convolve = settings_to_convolve_settings(&settings, &specs, UVec2::ONE, 0);
+            assert_eq!(convolve.non_uniform_flags, flag.bits());
+            assert_eq!(convolve.flags & 0x08 != 0, !flag.is_empty());
+            assert!((convolve.coma_amount - clamped).abs() < f32::EPSILON);
+        }
     }
 
     #[test]

@@ -126,21 +126,23 @@ pub(super) fn reaches_edge_groups(features: &[TileFeatures]) -> bool {
 }
 
 /// Whether the integral trees carry the deviation of their colours: unless an aperture image decides, when some disc
-/// reaches the edge groups, or spherical aberration or shimmer weighs nodes by that deviation (one is on and some tile holds a
-/// disc large enough to show it, `SPHERICAL_FADE_FROM` of the shader).
+/// reaches the edge groups, or spherical aberration, shimmer or coma weighs nodes by that deviation (one is on and some
+/// tile holds a disc large enough to show it, `SPHERICAL_FADE_FROM` of the shader).
 pub(super) fn needs_node_deviations(
     circular: bool,
     features: &[TileFeatures],
     lens: Option<&ConvolveSettings>,
 ) -> bool {
     let patterned = lens.is_some_and(|lens| {
-        NonUniformFlags::from_bits_retain(lens.non_uniform_flags)
-            .intersects(NonUniformFlags::SPHERICAL_ENABLED | NonUniformFlags::SHIMMER_ENABLED)
-            && features.iter().any(|tile| {
-                tile.values[..2].iter().any(|coc| {
-                    coc.abs() * lens.full_size_scale >= crate::spherical::SPHERICAL_FADE_FROM
-                })
+        NonUniformFlags::from_bits_retain(lens.non_uniform_flags).intersects(
+            NonUniformFlags::SPHERICAL_ENABLED
+                | NonUniformFlags::SHIMMER_ENABLED
+                | NonUniformFlags::COMA_ENABLED,
+        ) && features.iter().any(|tile| {
+            tile.values[..2].iter().any(|coc| {
+                coc.abs() * lens.full_size_scale >= crate::spherical::SPHERICAL_FADE_FROM
             })
+        })
     });
     (circular && reaches_edge_groups(features)) || patterned
 }

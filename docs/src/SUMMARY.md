@@ -32,6 +32,7 @@
       - [Astigmatism](./detailed/non_uniform/astigmatism.md)
       - [Axial aberration](./detailed/non_uniform/axial_aberration.md)
       - [Spherical aberration](./detailed/non_uniform/spherical_aberration.md)
+      - [Coma](./detailed/non_uniform/coma.md)
       - [Shimmer](./detailed/non_uniform/shimmer.md)
       - [Field curvature](./detailed/non_uniform/field_curvature.md)
       - [Inverse foreground](./detailed/non_uniform/inverse_foreground.md)

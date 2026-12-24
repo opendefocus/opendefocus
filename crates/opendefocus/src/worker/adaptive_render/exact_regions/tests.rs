@@ -18,7 +18,12 @@ fn split(left: f32, right: f32) -> Array2<f32> {
 /// A uniformly blurred or uniformly sharp frame has no hard tile.
 fn uniform_frames_have_no_hard_tiles() {
     for coc in [0.0, 12.0, -20.0] {
-        let hard = hard_tiles(&Array2::from_elem((SIZE, SIZE), coc), MAX_RADIUS, (0, 0));
+        let hard = hard_tiles(
+            &Array2::from_elem((SIZE, SIZE), coc),
+            MAX_RADIUS,
+            1.0,
+            (0, 0),
+        );
         assert!(hard.iter().all(|&is_hard| !is_hard), "CoC {coc}");
     }
 }
@@ -27,7 +32,12 @@ fn uniform_frames_have_no_hard_tiles() {
 /// A uniform blur too small for the half-size render makes every tile hard.
 fn small_blur_is_hard() {
     for coc in [1.5, 3.0, -4.5] {
-        let hard = hard_tiles(&Array2::from_elem((SIZE, SIZE), coc), MAX_RADIUS, (0, 0));
+        let hard = hard_tiles(
+            &Array2::from_elem((SIZE, SIZE), coc),
+            MAX_RADIUS,
+            1.0,
+            (0, 0),
+        );
         assert!(hard.iter().all(|&is_hard| is_hard), "CoC {coc}");
     }
 }
@@ -36,7 +46,7 @@ fn small_blur_is_hard() {
 /// A depth edge with a sharp side makes the tile that holds it hard, and in-focus tiles beyond the blur's reach
 /// stay with the half-size render.
 fn sharp_depth_edge_is_hard() {
-    let hard = hard_tiles(&split(0.0, 12.0), MAX_RADIUS, (0, 0));
+    let hard = hard_tiles(&split(0.0, 12.0), MAX_RADIUS, 1.0, (0, 0));
     for ((_, x), &is_hard) in hard.indexed_iter() {
         assert_eq!(is_hard, x == SIZE / TILE / 2 - 1, "tile column {x}");
     }
@@ -46,7 +56,7 @@ fn sharp_depth_edge_is_hard() {
 /// In-focus tiles that the blurred half cannot reach stay with the half-size render; the blurred half is small enough
 /// to be exact.
 fn unreached_focus_is_not_hard() {
-    let hard = hard_tiles(&split(0.0, 1.8), MAX_RADIUS, (0, 0));
+    let hard = hard_tiles(&split(0.0, 1.8), MAX_RADIUS, 1.0, (0, 0));
     for ((_, x), &is_hard) in hard.indexed_iter() {
         assert_eq!(is_hard, x >= SIZE / TILE / 2, "tile column {x}");
     }
@@ -55,7 +65,7 @@ fn unreached_focus_is_not_hard() {
 #[test]
 /// An edge between two strongly blurred layers stays with the half-size render.
 fn blurred_edge_is_not_hard() {
-    let hard = hard_tiles(&split(-20.0, 24.0), MAX_RADIUS, (0, 0));
+    let hard = hard_tiles(&split(-20.0, 24.0), MAX_RADIUS, 1.0, (0, 0));
     assert!(hard.iter().all(|&is_hard| !is_hard));
 }
 
@@ -75,7 +85,7 @@ fn feather_falls_off_around_hard_tiles() {
 #[test]
 /// Every pixel with a weight lies in a gathered cell.
 fn gathered_cells_cover_every_weighted_pixel() {
-    let hard = hard_tiles(&split(0.0, 12.0), MAX_RADIUS, (0, 0));
+    let hard = hard_tiles(&split(0.0, 12.0), MAX_RADIUS, 1.0, (0, 0));
     let weights = feather_weights(&hard, (SIZE, SIZE), (0, 0));
     let cells = gathered_cells(&hard, (SIZE, SIZE), (0, 0));
     for ((y, x), &weight) in weights.indexed_iter() {
@@ -255,7 +265,7 @@ fn blend_keeps_pixels_beside_speckles_in_range() {
 /// A frame that starts off the tile grid selects the same tiles as the whole frame it is cut from.
 fn offset_frames_follow_the_global_grid() {
     let coc = split(0.0, 12.0);
-    let whole = hard_tiles(&coc, MAX_RADIUS, (0, 0));
+    let whole = hard_tiles(&coc, MAX_RADIUS, 1.0, (0, 0));
     let cut = coc.slice(ndarray::s![5.., 3..]).to_owned();
     let offset = grid_offset(&IVector4 {
         x: 3,
@@ -264,7 +274,7 @@ fn offset_frames_follow_the_global_grid() {
         w: SIZE as i32,
     });
     assert_eq!(offset, (5, 3));
-    let shifted = hard_tiles(&cut, MAX_RADIUS, offset);
+    let shifted = hard_tiles(&cut, MAX_RADIUS, 1.0, offset);
     assert_eq!(shifted, whole);
     let weights = feather_weights(&whole, (SIZE, SIZE), (0, 0));
     let cut_weights = feather_weights(&shifted, cut.dim(), offset);

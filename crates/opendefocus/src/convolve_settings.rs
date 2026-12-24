@@ -54,7 +54,7 @@ bitflags! {
 
     #[derive(Debug, Clone, Copy, Zeroable, Pod, PartialEq)]
     #[repr(C)]
-    /// Switches for the non-uniform effects (catseye, astigmatism, barndoors, spherical aberration and shimmer), stored in one word.
+    /// Switches for the non-uniform effects (catseye, astigmatism, barndoors, spherical aberration, shimmer and coma), stored in one word.
     pub struct NonUniformFlags: u32 {
         /// Use Catseye non uniform calculations
         const CATSEYE_ENABLED                               = 0b00000001;
@@ -78,6 +78,8 @@ bitflags! {
         const SPHERICAL_ENABLED                             = 0b10_00000000;
         /// Enable the shimmer pattern inside the discs
         const SHIMMER_ENABLED                               = 0b100_00000000;
+        /// Enable coma, which makes one side of the discs brighter
+        const COMA_ENABLED                                  = 0b1000_00000000;
     }
 
 }
@@ -163,7 +165,7 @@ pub struct ConvolveSettings {
     /// Normalization factor for pixel aspect
     pub pixel_aspect_normalizer: f32,
     /// Pixels of the full-size frame that one pixel of this render covers: one, or two for the half-size render.
-    /// Spherical aberration and shimmer fade in with the radius in full-size pixels.
+    /// Spherical aberration, shimmer and coma fade in with the radius in full-size pixels.
     pub full_size_scale: f32,
     /// Amount of axial aberration applied to the colour channels
     pub axial_aberration_amount: f32,
@@ -187,8 +189,10 @@ pub struct ConvolveSettings {
     pub shimmer_color: f32,
     /// Share of the soft look in the shimmer pattern, from 0 (thin lines) to 1 (broad bands)
     pub shimmer_softness: f32,
+    /// Amount of coma, from -1 to 1
+    pub coma_amount: f32,
     /// Fills the uniform up to a multiple of 16 bytes
-    pub padding: [u32; 2],
+    pub padding: u32,
 }
 
 #[cfg(feature = "wgpu")]
@@ -294,6 +298,42 @@ impl ConvolveSettings {
         } else {
             1.0 / squeeze
         }
+    }
+
+    /// Returns half the diagonal of the frame in pixels of the round lens space, over which coma grows.
+    pub(crate) fn half_diagonal(&self) -> f32 {
+        let scale = Vec2::from_array(pixel_aspect_scale(self.pixel_aspect));
+        (self.resolution.as_vec2() * scale).length() * 0.5
+    }
+
+    /// Returns the coma of a source at the frame position `real` (x, y) of a disc without fade, zero without coma. See
+    /// `coma::vector`.
+    pub(crate) fn coma_vector(&self, real: Vec2) -> Vec2 {
+        let lens_effects =
+            GlobalFlags::from_bits_truncate(self.flags).contains(GlobalFlags::USE_NON_UNIFORM);
+        let coma = NonUniformFlags::from_bits_truncate(self.non_uniform_flags)
+            .contains(NonUniformFlags::COMA_ENABLED);
+        if !lens_effects || !coma {
+            return Vec2::ZERO;
+        }
+        let scale = Vec2::from_array(pixel_aspect_scale(self.pixel_aspect));
+        let from_centre = (real - self.center) * scale;
+        crate::coma::vector(self.coma_amount, from_centre, self.half_diagonal())
+    }
+
+    /// Returns how many times its CoC a source in the frame rectangle from `low` to `high` (frame positions, x and
+    /// y) can reach through astigmatism and coma. Infinite where [`Self::astigmatic_reach`] is.
+    #[must_use]
+    pub fn lens_reach(&self, low: Vec2, high: Vec2) -> f32 {
+        let corners = [
+            low,
+            high,
+            Vec2::new(low.x, high.y),
+            Vec2::new(high.x, low.y),
+        ];
+        let strength = corners.map(|corner| self.coma_vector(corner).length());
+        self.astigmatic_reach(low, high)
+            * crate::coma::reach(strength.into_iter().fold(0.0, f32::max))
     }
 
     /// Returns the radius of each channel (red, green, blue, alpha) of a disc of signed `coc` under axial

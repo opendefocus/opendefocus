@@ -8,7 +8,7 @@ For a detailed technical explanations about these effects, like how they occur p
 
 Each effect has its own group with an **Enable** checkbox. Its other parameters are greyed out until the checkbox is on.
 
-A negative **Amount** reverses an effect: catseye cuts from the other side, astigmatism squeezes the bokeh along the other axis, the barndoors invert as with **Inverse**, axial aberration swaps its colours, and spherical aberration swaps the sides of focus that get a bright rim and a bright core.
+A negative **Amount** reverses an effect: catseye cuts from the other side, astigmatism squeezes the bokeh along the other axis, the barndoors invert as with **Inverse**, axial aberration swaps its colours, spherical aberration swaps the sides of focus that get a bright rim and a bright core, and coma turns its tails around.
 
 The **Inverse Foreground** parameter, at the top of the Non-Uniform tab, is on by default. See [Inverse non uniform in foreground](#inverse-non-uniform-in-foreground).
 
@@ -50,6 +50,13 @@ It is also possible to change the colour combination with the **Colors** paramet
 * Red / Blue (default)
 * Blue / Yellow
 * Green / Purple
+
+---
+
+## Coma
+[<i class="fa-solid fa-meteor"></i> Coma](../detailed/non_uniform/coma.md) makes one side of the bokeh brighter and the other dimmer towards the corners of the image, as fast lenses do wide open.
+
+Its parameter is **Amount** (-1 to 1, default 0.5): positive points the tails away from the centre, negative towards it.
 
 ---
 
