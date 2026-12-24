@@ -71,7 +71,8 @@ also works with Simple. Image uses the loaded filter and disables shape controls
 Preview filter is available in every filter mode and uses the library's bokeh
 preview path. Disc and Bladed previews use the same resolution/aspect format as
 Nuke and can be rendered without loading a source or depth image.
-A cropped custom filter image can also be loaded. Non-uniform controls expose
+A cropped custom filter image can also be loaded. Non-uniform controls start
+with a list of lens presets, which sets the Bokeh, Non-uniform and Post tabs at once. They expose
 catseye, astigmatism, barndoors, axial aberration, their inversions, and the
 screen-space center. The Post tab exposes water drops, wet lens, lateral chromatic aberration, diffusion, bloom and vignetting. The quality choice is Fast (sampled gather: fastest, approximate) or Accurate (exact source-pixel integration: slowest, highest precision) and applies to all groups; the viewer starts on Accurate. The viewer renders through WGPU.
 
