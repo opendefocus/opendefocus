@@ -1,4 +1,4 @@
-//! Dispatches the water drops: a mip chain of the finished picture, and what every drop shows of it.
+//! Dispatches the water drops: a mip chain of the picture before the blur, and what every drop shows of it.
 use super::{Bindable, WgpuRunner, buffer_entry, recorder::PassRecorder, view_entry};
 use crate::error::{Error, Result};
 use crate::post::water::{ALIGNMENT, LEVELS, WaterDrops};

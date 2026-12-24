@@ -1,6 +1,8 @@
-// Water drops on glass in front of the lens. Every drop bends the view: it shows the finished picture from elsewhere,
-// nearly in place in its flat middle and from far away at its steep edge. fill and halve build a mip chain of the
-// picture, whose size is rounded up so that the levels of a part of the frame are those of the frame, refract writes what the drops show, with the share of each pixel that they cover as alpha.
+// Water drops on glass in front of the lens. Every drop is a strong lens of its own, so close to its image that it
+// shows all of the scene sharp: the source picture, small and upside down, out to the angle where water reflects all
+// light back, which leaves its rim dark. fill and halve build a mip chain of the source, whose size is rounded up so
+// that the levels of a part of the frame are those of the frame, refract writes what the drops show, with the share of
+// each pixel that they cover as alpha.
 
 struct Params {
     // Width and height of the window in pixels, seed of the drops, 0.
@@ -16,7 +18,7 @@ struct Params {
     // Direction in which the drops run, as the cosine and sine of its angle to the frame, and the point in physical
     // pixels that the glass turns about.
     fall: vec4<f32>,
-    // Share by which blue bends more than green, how dark the edges are, 0, 0.
+    // Share by which blue bends more than green, how dark the rims are, 0, 0.
     look: vec4<f32>,
 }
 
@@ -28,9 +30,10 @@ struct Drop {
     scale: vec2<f32>,
     // Cosine and sine of the direction of `scale`.
     turn: vec2<f32>,
-    // Height, which decides the drop that shows where two overlap, and how far its edge looks.
+    // Height, which decides the drop that shows where two overlap, and the sine of the angle at which its surface
+    // meets the glass.
     height: f32,
-    reach: f32,
+    steep: f32,
     // Phases and size of the waves of the outline.
     phases: vec2<f32>,
     waves: f32,
@@ -70,11 +73,19 @@ const RUN_FRAMES: f32 = 40.0;
 const JOIN: f32 = 3.0;
 // Samples per pixel and axis.
 const SAMPLES: u32 = 4u;
-// Flatness of the drops: the slope at a share `r` of the radius is r / sqrt(1 - (FLAT r)^2), scaled to one at the edge.
-const FLAT: f32 = 0.985;
-const EDGE_SLOPE: f32 = 0.17255434;
-// Share of the light that a drop reflects towards its edge, and how far the reflection looks against the view.
-const EDGE_REFLECTION: f32 = 0.35;
+// Refractive index of water.
+const WATER: f32 = 1.333;
+// Sine of the tilt of the surface at which a drop looks as far as `Params.drops.z`, and the largest tilt that it looks
+// through: just before all light reflects back.
+const FULL_TILT: f32 = 0.72;
+const LARGEST_TILT: f32 = 0.745;
+// Range of the sine of the angle at which drops meet the glass, and that of drops that run.
+const STEEP: vec2<f32> = vec2<f32>(0.62, 0.98);
+const STEEP_RUNNING: f32 = 0.9;
+// Power of the tilt with which the light through the surface fades to the dark rim.
+const RIM: f32 = 14.0;
+// Share of the light that the dark rim still shows, and how far it looks against the view.
+const RIM_LIGHT: f32 = 0.35;
 const REFLECTION_REACH: f32 = -0.6;
 const TAU: f32 = 6.2831853;
 
@@ -107,11 +118,21 @@ fn random(cell: vec2<i32>, size: u32, draw: u32) -> vec3<f32> {
 // Where `offset` from the middle of `drop` lies: its direction and length in the drop's own round shape, one on the outline.
 fn within(drop: Drop, offset: vec2<f32>) -> vec2<f32> {
     var along = vec2<f32>(dot(offset, drop.turn), dot(offset, vec2<f32>(-drop.turn.y, drop.turn.x))) * drop.scale;
+    // The surface is smooth: the outline has less say towards the middle.
+    let uneven = min(dot(along, along), 1.0);
     along.x *= 1.0 - drop.egg * clamp(along.y, -1.5, 1.0);
     let angle = atan2(along.y, along.x);
     let waves = 0.14 * cos(2.0 * angle + drop.phases.x) + 0.09 * cos(3.0 * angle + drop.phases.y)
         + 0.02 * cos(5.0 * angle + drop.phases.x + drop.phases.y);
-    return along / (1.0 + drop.waves * waves);
+    return along / (1.0 + drop.waves * waves * uneven);
+}
+
+// Direction on the glass in which the surface of `drop` falls away at `offset` from its middle, where it is `share` of
+// the way to the outline: straight across the outline there, which is not away from the middle of an uneven drop.
+fn downhill(drop: Drop, offset: vec2<f32>, share: f32) -> vec2<f32> {
+    let step = 0.05 * drop.height;
+    let slope = vec2<f32>(length(within(drop, offset + vec2<f32>(step, 0.0))), length(within(drop, offset + vec2<f32>(0.0, step)))) - share;
+    return slope / max(length(slope), 1.0e-6);
 }
 
 // A column of glass, down which drops run one after the other.
@@ -185,7 +206,7 @@ fn running(place: vec2<f32>, found: ptr<function, array<Drop, MAX_NEAR>>) -> u32
         if radius > 0.0 && distance(place, middle) < 2.2 * radius + 1.0 {
             let stretch = 1.05 + 0.25 * column.rate;
             (*found)[count] = Drop(middle, vec2<f32>(sqrt(stretch), 1.0 / stretch) / radius, vec2<f32>(1.0, 0.0), radius,
-                params.drops.z, vec2<f32>(column.phase), 0.3 * params.motion.w, 0.35);
+                STEEP_RUNNING, vec2<f32>(column.phase), 0.3 * params.motion.w, 0.35);
             count += 1u;
         }
         let nearest = i32(round(place.y / (BEAD_GAP * unit)));
@@ -199,7 +220,7 @@ fn running(place: vec2<f32>, found: ptr<function, array<Drop, MAX_NEAR>>) -> u32
             let at = vec2<f32>(path(column, height) + 0.5 * (own.y - 0.4) * unit, height);
             if distance(place, at) > 2.2 * size + 1.0 { continue; }
             (*found)[count] = Drop(at, vec2<f32>(1.1, 0.9) / size, vec2<f32>(1.0, 0.0), size,
-                params.drops.z, TAU * own.xz, params.motion.w, 0.0);
+                mix(STEEP.x, STEEP.y, own.x), TAU * own.xz, params.motion.w, 0.0);
             count += 1u;
             if count == MAX_NEAR { return count; }
         }
@@ -243,9 +264,10 @@ fn nearby(place: vec2<f32>, found: ptr<function, array<Drop, MAX_NEAR>>) -> u32 
                 vec2<f32>(1.0 / stretch, stretch) / radius,
                 vec2<f32>(sin(lean), cos(lean)),
                 radius,
-                params.drops.z * mix(0.6, 1.4, third.x),
+                mix(STEEP.x, STEEP.y, third.x),
                 TAU * third.yz,
-                2.0 * params.motion.w,
+                // Surface tension pulls small drops round.
+                1.6 * params.motion.w * pow(0.7, f32(size)),
                 0.0,
             );
             count += 1u;
@@ -261,6 +283,21 @@ fn on_glass(place: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(dot(offset, params.fall.xy), dot(offset, vec2<f32>(-params.fall.y, params.fall.x)));
 }
 
+// How far a surface looks to the side where the sine of its tilt is `tilt`, one at FULL_TILT, and the change with it.
+fn bend(tilt: f32) -> vec2<f32> {
+    let sine = min(tilt, LARGEST_TILT);
+    let angle = asin(WATER * sine) - asin(sine);
+    let change = WATER / sqrt(1.0 - WATER * WATER * sine * sine) - 1.0 / sqrt(1.0 - sine * sine);
+    let full = tan(asin(WATER * FULL_TILT) - asin(FULL_TILT));
+    return vec2<f32>(tan(angle), change / (cos(angle) * cos(angle))) / full;
+}
+
+// `position` mirrored back into the window, whose sides are those of the frame wherever a drop looks past them.
+fn mirrored(position: vec2<f32>) -> vec2<f32> {
+    let size = vec2<f32>(params.window.xy);
+    return size - abs(size - abs(position));
+}
+
 // The picture at `offset` physical pixels from the texel position `from_here`, its colours spread along the offset. Every
 // sample of a pixel takes other wavelengths, so that a light becomes a smooth spectrum and not three lights.
 fn view(from_here: vec2<f32>, offset: vec2<f32>, shrink: f32, sample: u32) -> vec3<f32> {
@@ -272,7 +309,7 @@ fn view(from_here: vec2<f32>, offset: vec2<f32>, shrink: f32, sample: u32) -> ve
     var color = vec3<f32>(0.0);
     for (var channel = 0u; channel < 3u; channel++) {
         let part = 1.0 + params.look.x * (f32(channel) - 1.0 + wavelength);
-        let uv = (from_here + part * offset / params.place.zw) / size;
+        let uv = mirrored(from_here + part * offset / params.place.zw) / size;
         color[channel] = textureSampleLevel(finer, picture_sampler, uv, lod)[channel];
     }
     return color;
@@ -300,20 +337,19 @@ fn refract(@builtin(global_invocation_id) id: vec3<u32>) {
         var weights = 0.0;
         for (var candidate = 0u; candidate < count; candidate++) {
             let drop = near[candidate];
-            let at = within(drop, place - drop.middle);
-            let share = length(at);
+            let offset = place - drop.middle;
+            let share = length(within(drop, offset));
             if share >= 1.0 { continue; }
             covered = true;
             let height = drop.height * (1.0 - share * share);
             let weight = pow(height + 1.0e-3 * drop.height, JOIN);
-            let curve = 1.0 / (1.0 - FLAT * FLAT * share * share);
+            let look = bend(share * drop.steep);
             // The view through the drop is upside down: its left side looks to the right.
-            glass -= weight * drop.reach * EDGE_SLOPE * sqrt(curve) * (at.x * drop.turn + at.y * vec2<f32>(-drop.turn.y, drop.turn.x));
-            // Pixels of the picture per pixel of the drop, towards its edge.
-            shrink += weight * drop.reach * EDGE_SLOPE * curve * sqrt(curve) * max(drop.scale.x, drop.scale.y);
+            glass -= weight * params.drops.z * look.x * downhill(drop, offset, share);
+            // Pixels of the picture per pixel of the drop.
+            shrink += weight * params.drops.z * look.y * drop.steep * max(drop.scale.x, drop.scale.y);
             weights += weight;
-            // How steep the surface is there, as a power of the share of the radius.
-            edge = min(edge, pow(share, 6.0));
+            edge = min(edge, pow(min(share * drop.steep / LARGEST_TILT, 1.0), RIM));
         }
         if !covered { continue; }
         glass /= weights;
@@ -321,11 +357,14 @@ fn refract(@builtin(global_invocation_id) id: vec3<u32>) {
         let bent = glass.x * params.fall.xy + glass.y * vec2<f32>(-params.fall.y, params.fall.x);
         let from_here = vec2<f32>(id.xy) + inside;
         var color = view(from_here, bent, shrink, sample);
-        // A steep surface reflects more: the edge also shows the picture from the other side, as faint glints.
-        if edge > 0.02 {
-            color = mix(color, view(from_here, REFLECTION_REACH * bent, shrink, sample), EDGE_REFLECTION * edge);
+        // Towards the rim the surface reflects ever more of the light back, and shows a faint view of the other side. Dark
+        // edges only take light away, so a bright reflection shows without them too.
+        if edge > 0.01 {
+            let rim = RIM_LIGHT * view(from_here, REFLECTION_REACH * bent, shrink, sample);
+            let change = rim - color;
+            color += edge * (max(change, vec3<f32>(0.0)) + params.look.y * min(change, vec3<f32>(0.0)));
         }
-        sum += vec4<f32>(params.drops.w * (1.0 - params.look.y * edge) * color, 1.0);
+        sum += vec4<f32>(params.drops.w * color, 1.0);
     }
     layer[index] = sum / f32(SAMPLES * SAMPLES);
 }

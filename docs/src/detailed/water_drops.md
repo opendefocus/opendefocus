@@ -1,5 +1,5 @@
 # <i class="fa-solid fa-droplet"></i> Water drops
-Water drops puts rain on the glass in front of the lens. Each drop shows a small, bent view of the picture behind it. When the glass is out of focus, the lights that the drops catch turn into discs in the shape of the bokeh.
+Water drops puts rain on the glass in front of the lens. Each drop shows its own small, sharp view of the scene, upside down. When the glass is out of focus, the lights that the drops catch turn into discs in the shape of the bokeh.
 
 ---
 
@@ -24,7 +24,7 @@ A sharp shot against the sun, with drops far out of focus and a bokeh with eight
 ---
 
 ## Why does it occur?
-A drop of water is a tiny, strong lens. It bends the light that passes through it and shows its own small, upside-down view. The middle of a drop is nearly flat, so there the picture is almost in place. The edge is steep and looks far to the side. It also reflects some light, which gives faint glints on the side away from a lamp. That is why a drop in front of something bright has a dark outline, and a drop in a dark part of the picture sparkles with lights that are somewhere else.
+A drop of water is a tiny, strong lens. It shows its own small, upside-down view of the scene. That view is so small that it looks sharp, also when the scene itself is out of focus for the camera. The middle of a drop looks almost straight ahead, and the edge looks far to the side. At the rim the surface is so steep that it reflects the light back, so no light from the scene comes through. That is why a drop has a dark outline, and why a drop in a dark part of the picture sparkles with lights that are somewhere else.
 
 How this looks depends on where the lens focuses:
 
@@ -76,7 +76,7 @@ Water bends blue light more than red light, so a drop spreads the colors of a li
 ![Color fringes at 0, 0.08 and 0.25](../assets/water_drops_dispersion.jpg)
 
 ### Dark edges
-How dark the edges of the drops are. The edge of a real drop often shows dark surroundings that are outside the picture. Here 0, 0.4 and 1:
+How dark the rims of the drops are. 1 is a real drop, whose rim only shows a faint reflection. Here 0, 0.4 and 1:
 
 ![Dark edges at 0, 0.4 and 1](../assets/water_drops_edges.jpg)
 
@@ -86,7 +86,7 @@ How far the drops are out of focus, as a radius in pixels like **Size** on the D
 ![Blur at 3, 10 and 40](../assets/water_drops_blur.jpg)
 
 ### Brightness
-Gain on the light in the drops. 1 is what a real lens does. The sun is thousands of times brighter than the sky, but most footage clips it at a fraction of that. The discs around it are then too faint, and a higher brightness brings them back.
+Gain on the light in the drops. 1 is what a real lens does. The sun is thousands of times brighter than the sky, but most footage clips it at a fraction of that. When the discs around it are too faint, a higher brightness brings them back.
 
 ### Seed
 Every seed gives other drops.
@@ -107,7 +107,7 @@ Every seed gives other drops.
 
 ## Good to know
 * The drops follow the frame number: frame 100 always looks the same, whichever frames you render before it. In the plugin this is the time of the host. On the command line and in Python, set `frame` for every frame.
-* The effect works on the finished, blurred picture, before lateral chromatic aberration, diffusion and bloom. Where there is no drop, the picture does not change, and neither does alpha.
+* The drops show the picture as it was before the blur. They lie over the blurred picture, before lateral chromatic aberration, diffusion and bloom. Where there is no drop, the picture does not change, and neither does alpha.
 * The drops can only show what is inside the frame.
 * Discs of the scene and drops that are both out of focus are blurred one after the other. Drops inside such a disc are therefore a little softer than in a real lens.
 * The drops look the same in a proxy as in the full frame.

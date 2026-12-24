@@ -102,7 +102,12 @@ pub(super) async fn render_post(
         }
         None => None,
     };
-    let blur_filter = filter.clone();
+    let water = WaterDrops::new(settings).map(|water| {
+        let scene = image
+            .slice(s![rows.clone(), columns.clone(), ..])
+            .to_owned();
+        (water, scene, filter.clone())
+    });
     render_region(
         runner,
         &specs,
@@ -115,9 +120,9 @@ pub(super) async fn render_post(
     .await?;
     let mut region = image.slice_mut(s![rows, columns, ..]);
     let window_origin = [widened.x, widened.y];
-    if let Some(water) = WaterDrops::new(settings) {
+    if let Some((water, scene, blur_filter)) = water {
         let layer = runner
-            .water_layer(&region.view(), &water, window_origin)
+            .water_layer(&scene.view(), &water, window_origin)
             .await?;
         let layer = blurred_layer(runner, layer, &widened, settings, blur_filter).await?;
         put_over(&mut region, &layer);
