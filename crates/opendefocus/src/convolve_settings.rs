@@ -4,6 +4,8 @@ use bitflags::bitflags;
 use bytemuck::{Pod, Zeroable};
 use core::f32::consts::PI;
 use glam::{IVec4, UVec2, Vec2, Vec4};
+
+use crate::datamodel::non_uniform::Catseye;
 /// Upper bound on one sample weight, 2/pi. `compute_sample_weight` never returns more than this.
 const LARGEST_WEIGHT: f32 = 1.0 / (PI * 0.5);
 
@@ -81,6 +83,8 @@ bitflags! {
         const SHIMMER_ENABLED                               = 0b100_00000000;
         /// Enable coma, which makes one side of the discs brighter
         const COMA_ENABLED                                  = 0b1000_00000000;
+        /// Catseye that starts away from the lens centre, or that an iris opens past
+        const CATSEYE_VARIES                                = 0b10000_00000000;
     }
 
 }
@@ -194,8 +198,15 @@ pub struct ConvolveSettings {
     pub shimmer_softness: f32,
     /// Amount of coma, from -1 to 1
     pub coma_amount: f32,
+    /// Field height, the distance from the lens centre over half the frame diagonal, at which the catseye starts
+    pub catseye_start: f32,
+    /// Growth of the catseye per field height from there, from `with_catseye`; zero for a full catseye everywhere
+    pub catseye_slope: f32,
+    /// One over the squared radius of the circle that cuts the bokeh, in units of half the bokeh's radius: a quarter for
+    /// an iris that is wide open, less when it is stopped down
+    pub catseye_edge: f32,
     /// Fills the uniform up to a multiple of 16 bytes
-    pub padding: u32,
+    pub padding: [u32; 2],
 }
 
 #[cfg(feature = "wgpu")]
@@ -219,6 +230,9 @@ pub const ASTIGMATIC_WARP: f32 = 0.8;
 /// Smallest share of a source's distance the astigmatic warp may leave, below which `astigmatic_reach` gives up:
 /// a reach of ten times the CoC is the whole search anyway.
 pub const MIN_ASTIGMATIC_SQUEEZE: f32 = 0.1;
+
+/// Shortest field height over which the catseye grows, which keeps the slope of a sudden start finite.
+const SHORTEST_CATSEYE_RAMP: f32 = 1.0e-6;
 
 impl ConvolveSettings {
     /// Returns the weight of one sample for a CoC radius in pixels.
@@ -354,6 +368,38 @@ impl ConvolveSettings {
         (scale * coc).to_array()
     }
 
+    /// Returns the settings with the fields of `catseye`, for an iris that lets the bokeh be `opening` times smaller than
+    /// wide open. The barrel that cuts it keeps its size and place, and so grows by as much in units of the bokeh.
+    #[must_use]
+    pub(crate) fn with_catseye(mut self, catseye: &Catseye, opening: f32) -> Self {
+        self.catseye_amount = catseye.amount * opening;
+        self.catseye_gamma = catseye.gamma;
+        self.catseye_softness = catseye.softness;
+        self.catseye_start = catseye.start;
+        self.catseye_slope = if catseye.start > 0.0 || catseye.end > 0.0 {
+            1.0 / (catseye.end - catseye.start).max(SHORTEST_CATSEYE_RAMP)
+        } else {
+            0.0
+        };
+        self.catseye_edge = 0.25 / (opening * opening);
+        if self.catseye_slope > 0.0 || opening > 1.0 {
+            self.non_uniform_flags |= NonUniformFlags::CATSEYE_VARIES.bits();
+        }
+        self
+    }
+
+    /// Returns the share of the catseye that a source at the frame position `real` (x, y) has, as the gather's
+    /// `catseye_share`.
+    #[cfg(feature = "wgpu")]
+    pub(crate) fn catseye_share(&self, real: Vec2) -> f32 {
+        if self.catseye_slope == 0.0 {
+            return 1.0;
+        }
+        let scale = Vec2::from_array(pixel_aspect_scale(self.pixel_aspect));
+        let height = ((real - self.center) * scale).length() / self.half_diagonal().max(1.0);
+        ((height - self.catseye_start) * self.catseye_slope).clamp(0.0, 1.0)
+    }
+
     /// Whether axial aberration is on.
     fn has_axial_aberration(&self) -> bool {
         GlobalFlags::from_bits_truncate(self.flags).contains(GlobalFlags::AXIAL_ABERRATION_ENABLE)
@@ -410,7 +456,7 @@ mod tests {
     /// Struct size must stay aligned with the WGSL uniform layout
     #[test]
     fn test_struct_size() {
-        assert_eq!(core::mem::size_of::<ConvolveSettings>(), 224);
+        assert_eq!(core::mem::size_of::<ConvolveSettings>(), 240);
     }
 
     #[test]

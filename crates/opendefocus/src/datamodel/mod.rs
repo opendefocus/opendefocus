@@ -367,9 +367,6 @@ pub fn settings_to_convolve_settings(
         max_size,
         flags: flags.bits(),
         non_uniform_flags: non_uniform_flags.bits(),
-        catseye_amount: settings.non_uniform.catseye.amount,
-        catseye_gamma: settings.non_uniform.catseye.gamma,
-        catseye_softness: settings.non_uniform.catseye.softness,
         astigmatism_amount: settings.non_uniform.astigmatism.amount,
         astigmatism_gamma: settings.non_uniform.astigmatism.gamma,
         barndoors_amount: settings.non_uniform.barndoors.amount.abs(),
@@ -404,9 +401,12 @@ pub fn settings_to_convolve_settings(
         shimmer_color: settings.non_uniform.shimmer.color.clamp(0.0, 1.0),
         shimmer_softness: settings.non_uniform.shimmer.softness.clamp(0.0, 1.0),
         coma_amount: settings.non_uniform.coma.amount.clamp(-1.0, 1.0),
-        padding: 0,
         ..Default::default()
     }
+    .with_catseye(
+        &settings.non_uniform.catseye,
+        crate::iris::opening(settings),
+    )
     .with_axial_scales(settings.non_uniform.axial_aberration.fringes())
 }
 

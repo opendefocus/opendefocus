@@ -15,6 +15,9 @@ mod blocked;
 /// Block planning helpers for the adaptive renderer.
 mod blocks;
 #[cfg(test)]
+/// Hardware tests of the range of the catseye and of the iris.
+mod catseye_range_tests;
+#[cfg(test)]
 /// Hardware tests of coma.
 mod coma_tests;
 #[cfg(test)]

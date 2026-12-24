@@ -18,7 +18,9 @@ const NON_UNIFORM_BITS: NonUniformFlags = NonUniformFlags::CATSEYE_ENABLED
     .union(NonUniformFlags::COMA_ENABLED)
     // The sign of the astigmatism swaps the screen axes of every warped sample; read from the uniform, that select cost
     // 6% of an Accurate frame with astigmatism on Metal.
-    .union(NonUniformFlags::ASTIGMATISM_TURNED);
+    .union(NonUniformFlags::ASTIGMATISM_TURNED)
+    // Read from the uniform, the range of the catseye cost 28% of an Accurate frame with a catseye that has none.
+    .union(NonUniformFlags::CATSEYE_VARIES);
 
 /// Lens flags compiled into a sampled or exact gather pipeline as constants. The gather shader serves every aperture and lens
 /// effect; with the feature switches known at pipeline creation the driver removes the paths of the features that are
@@ -58,7 +60,7 @@ mod tests {
     /// Verifies the key keeps the feature switches, with the bit values the shader masks, and drops the options.
     fn key_keeps_only_feature_switches() {
         assert_eq!(LENS_BITS.bits(), 0x13a);
-        assert_eq!(NON_UNIFORM_BITS.bits(), 0xf31);
+        assert_eq!(NON_UNIFORM_BITS.bits(), 0x1f31);
         let lens = ConvolveSettings {
             flags: (GlobalFlags::SIMPLE_DISC | GlobalFlags::INVERSE_Y).bits(),
             non_uniform_flags: (NonUniformFlags::CATSEYE_ENABLED

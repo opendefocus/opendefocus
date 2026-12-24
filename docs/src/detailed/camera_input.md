@@ -30,6 +30,22 @@ The **Focal Plane** parameter (Defocus tab) sets the depth that stays in focus. 
 
 ---
 
+## Iris
+On a real lens the f-stop does more than change the size of the bokeh. Wide open, the blades of the iris are out of the way, so the bokeh is round and the barrel of the lens cuts it at the edges of the image. Stopped down, the blades come into view, turn a little with every stop, and the barrel no longer matters.
+
+Enable **Iris** on the Camera tab to get all of this from **F-Stop**. The same lights at f/1.4, f/2 and f/2.8, on a lens that opens to f/1.4:
+
+![The same lights at three f-stops](../assets/iris.jpg)
+
+* **Wide Open** (default 1.4): the widest f-stop of your lens. There the bokeh is round and a [Catseye](non_uniform/catseye.md) has its full strength.
+* **Rotation** (default 5): how many degrees the blades turn with every stop.
+
+Set **Filter Type** to **Blade** to see the blades. One stop below **Wide Open** they have the **Curvature** that you set on the Bokeh tab. The other shapes only turn, and the catseye fades with all of them.
+
+It needs the camera, so it does nothing in 2D mode or with **Math** on **Direct**.
+
+---
+
 ## I'd like to increase the size of the bokeh
 Just as with any real camera, increase or decrease the `f`-stop to change the size of the bokeh. Lowering the **F-Stop** will make the bokeh larger, while increasing the **F-Stop** will decrease the bokeh size.
 

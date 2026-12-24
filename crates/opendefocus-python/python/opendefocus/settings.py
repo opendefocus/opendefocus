@@ -312,6 +312,25 @@ class HighlightBoost:
 
 
 @dataclass
+class Iris:
+    """Iris: the f-stop of the camera shapes the bokeh, not only its size.
+
+    It needs `CircleOfConfusion.camera_data`. See
+    https://opendefocus.github.io/opendefocus/detailed/camera_input.html.
+
+    Attributes:
+        enable: Turn the effect on.
+        wide_open_f_stop: Widest f-stop of the lens, where the bokeh is round and the
+            catseye full.
+        rotation_per_stop: Degrees that the blades turn with every stop.
+    """
+
+    enable: bool = False
+    wide_open_f_stop: float = 1.4
+    rotation_per_stop: float = 5.0
+
+
+@dataclass
 class Defocus:
     """Blur size and defocus mode.
 
@@ -332,6 +351,7 @@ class Defocus:
         gamma_correction: Deprecated and ignored: it never had an effect. Use
             `highlight_boost`.
         highlight_boost: Lifts bright lights before the blur.
+        iris: Shapes the bokeh by the f-stop of the camera.
     """
 
     defocus_mode: DefocusMode = DefocusMode.TWO_D
@@ -345,6 +365,7 @@ class Defocus:
     proxy_scale: Optional[float] = None  # noqa: UP045 - runtime annotations on Python 3.9
     gamma_correction: float = 1.0
     highlight_boost: HighlightBoost = field(default_factory=HighlightBoost)
+    iris: Iris = field(default_factory=Iris)
 
 
 @dataclass
@@ -361,6 +382,9 @@ class Catseye:
         inverse: Invert the effect.
         inverse_foreground: Invert the effect in the foreground.
         relative_to_screen: Make the effect relative to the screen size.
+        start: Distance from the lens centre up to which the bokeh is whole, 0 (centre)
+            to 1 (corners).
+        end: Distance from which the effect has its full strength.
     """
 
     enable: bool = False
@@ -370,6 +394,8 @@ class Catseye:
     inverse: bool = False
     inverse_foreground: bool = True
     relative_to_screen: bool = False
+    start: float = 0.0
+    end: float = 0.0
 
 
 @dataclass

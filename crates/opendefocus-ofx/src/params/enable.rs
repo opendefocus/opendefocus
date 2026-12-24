@@ -25,12 +25,15 @@ pub(super) const GATED_BY_TOGGLE: &[(&str, &[&str])] = &[
             "catseyeGamma",
             "catseyeSoftness",
             "catseyeInverse",
+            "catseyeStart",
+            "catseyeEnd",
         ],
     ),
     (
         "axialAberrationEnable",
         &["axialAberrationAmount", "axialAberrationColorType"],
     ),
+    ("irisEnable", &["irisWideOpen", "irisRotation"]),
     ("sphericalAberrationEnable", &["sphericalAberrationAmount"]),
     ("comaEnable", &["comaAmount"]),
     (

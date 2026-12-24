@@ -56,7 +56,7 @@ fn render_adaptive_preview_reference(
         {
             return Err(Error::InvalidParameter);
         }
-        bokeh_creator::Renderer::render_to_array_f32(settings.bokeh, &mut image);
+        bokeh_creator::Renderer::render_to_array_f32(crate::iris::bokeh(settings), &mut image);
         return Ok(true);
     }
     if settings.render.result_mode() != ResultMode::FocalPlaneSetup {

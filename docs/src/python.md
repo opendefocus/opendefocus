@@ -80,6 +80,7 @@ The [user guide](./user_guide.md) names the plugin parameters. These are the mat
 | Math: Direct | `defocus.use_direct_math = True` |
 | Size Multiplier | `defocus.size_multiplier` |
 | Highlight Boost | `defocus.highlight_boost` |
+| Iris | `defocus.iris` |
 | Quality | `render.farm_quality` |
 | Use Camera | `defocus.circle_of_confusion.camera_data = CameraData(...)` |
 | Focal Length, F-Stop, Filmback, World Unit | fields of `CameraData` |

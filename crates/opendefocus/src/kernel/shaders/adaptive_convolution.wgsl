@@ -50,6 +50,9 @@ struct ConvolveSettings {
     shimmer_color: f32,
     shimmer_softness: f32,
     coma_amount: f32,
+    catseye_start: f32,
+    catseye_slope: f32,
+    catseye_edge: f32,
 };
 
 // Stored sums of a tree node. Where it lies is in `topology`, which the near
@@ -186,11 +189,13 @@ const NON_UNIFORM_BARNDOORS: u32 = 0x20u;
 const NON_UNIFORM_SPHERICAL: u32 = 0x200u;
 const NON_UNIFORM_SHIMMER: u32 = 0x400u;
 const NON_UNIFORM_COMA: u32 = 0x800u;
+const NON_UNIFORM_CATSEYE_VARIES: u32 = 0x1000u;
 
 // Simple disc, inverted foreground, non-uniform effects, axial aberration and monochrome apertures.
 const SPECIALIZED_LENS_BITS: u32 = 0x13au;
-// Catseye, astigmatism, barndoors, spherical aberration, shimmer and coma enabled, and astigmatism turned.
-const SPECIALIZED_NON_UNIFORM_BITS: u32 = 0xf31u;
+// Catseye, astigmatism, barndoors, spherical aberration, shimmer and coma enabled, astigmatism turned, and a catseye that
+// varies.
+const SPECIALIZED_NON_UNIFORM_BITS: u32 = 0x1f31u;
 const NON_UNIFORM_ASTIGMATISM_TURNED: u32 = 0x100u;
 
 fn lens_flags() -> u32 {
@@ -793,6 +798,25 @@ fn shimmer_parts(position: vec2<u32>, distance: vec2<f32>, coc: f32, side: f32) 
     return vec2<f32>(1.0 + strength * (texel.x - 1.0), strength * lens.shimmer_color * texel.y);
 }
 
+// Share of the catseye from which its mask is fully there. Below it the mask fades in, as its soft rim would otherwise
+// appear at once where the catseye starts.
+const CATSEYE_MASK_SHARE: f32 = 0.125;
+
+// Whether the catseye has a start and an end in the frame, or an iris that is stopped down.
+fn catseye_varies() -> bool { return (non_uniform_flags() & NON_UNIFORM_CATSEYE_VARIES) != 0u; }
+
+// One over the squared radius of the circle that cuts the bokeh, in units of half the bokeh's radius.
+fn catseye_edge() -> f32 {
+    if catseye_varies() { return lens.catseye_edge; }
+    return 0.25;
+}
+
+// Share of the catseye at the field `height`, the distance from the lens centre over half the frame diagonal.
+fn catseye_share(height: vec2<f32>) -> vec2<f32> {
+    if lens.catseye_slope == 0.0 { return vec2<f32>(1.0); }
+    return clamp((height - lens.catseye_start) * lens.catseye_slope, vec2<f32>(0.0), vec2<f32>(1.0));
+}
+
 fn non_uniform_parts(position: vec2<u32>, distance: vec2<f32>, pupil: vec2<f32>, coc: f32, barndoors: bool) -> NonUniformValue {
     var result = NonUniformValue(1.0, vec2<f32>(0.0));
     if PLAIN_CIRCLE || (lens_flags() & GLOBAL_USE_NON_UNIFORM) == 0u { return result; }
@@ -825,10 +849,17 @@ fn non_uniform_parts(position: vec2<u32>, distance: vec2<f32>, pupil: vec2<f32>,
         let exponent = division / lens.catseye_gamma;
         if exponent.x != 1.0 { center.x = signed_pow(center.x, exponent.x); }
         if exponent.y != 1.0 { center.y = signed_pow(center.y, exponent.y); }
+        var share = 1.0;
+        if catseye_varies() {
+            let from_centre = (real_position + distance - lens.center) * pixel_aspect_scale();
+            share = catseye_share(vec2<f32>(length(from_centre) / coma_half_diagonal())).x;
+            center *= share;
+        }
         let aperture_center = kernel + inverse * center * lens.catseye_amount;
-        var mask = -(dot(aperture_center, aperture_center) * 0.25 - 1.0);
+        var mask = -(dot(aperture_center, aperture_center) * catseye_edge() - 1.0);
         if lens.catseye_softness == 0.0 { mask = select(0.0, 1.0, mask > 0.0); }
         else { mask = clamp(mask / (lens.catseye_softness * 0.5), 0.0, 1.0); }
+        if catseye_varies() && share < CATSEYE_MASK_SHARE { mask = 1.0 + (mask - 1.0) * share / CATSEYE_MASK_SHARE; }
         result.opacity *= mask;
     }
     return result;
@@ -1109,13 +1140,21 @@ fn lens_bounds(bounds: vec4<u32>, destination: vec2<u32>, radius_min: f32, radiu
             let division = vec2<f32>(select(1.0, normalized_y / f32(lens.resolution.x), screen_relative && f32(lens.resolution.x) > normalized_y), select(1.0, f32(lens.resolution.x) / normalized_y, screen_relative && f32(lens.resolution.x) < normalized_y));
             var inverse = select(1.0, -1.0, sign_value > 0.0 && (flags & 0x02u) != 0u);
             inverse *= select(1.0, -1.0, sign_value > 0.0 && (flags & 0x04u) != 0u);
-            let powered = power_box(multiply_box(screen, vec4<f32>(vec2<f32>(size_factor.x), vec2<f32>(size_factor.y))), division / lens.catseye_gamma);
+            var powered = power_box(multiply_box(screen, vec4<f32>(vec2<f32>(size_factor.x), vec2<f32>(size_factor.y))), division / lens.catseye_gamma);
+            var share = vec2<f32>(1.0);
+            if catseye_varies() {
+                let from_centre = scale_box(add_box(raw, vec4<f32>(center_delta, center_delta)), pixel_aspect_scale());
+                let height = sqrt(squared_box_range(from_centre)) / coma_half_diagonal();
+                share = catseye_share(height + vec2<f32>(-1.0e-6, 1.0e-6) * max(height.y, 1.0));
+                powered = multiply_box(powered, share.xxyy);
+            }
             let mask_center = add_box(kernel, scale_box(powered, vec2<f32>(inverse * lens.catseye_amount)));
-            let squared = squared_box_range(mask_center);
+            // In units of the circle that cuts, whose radius is 2 wide open.
+            let squared = squared_box_range(mask_center) * (4.0 * catseye_edge());
             let margin = max(max(squared.x, squared.y), 1.0) * (16.0 * 1.1920929e-7);
             var opacity = 2u;
-            if squared.x >= 4.0 + margin { opacity = 0u; }
-            else if squared.y < 4.0 - 2.0 * lens.catseye_softness - margin { opacity = 1u; }
+            if squared.x >= 4.0 + margin && share.x >= CATSEYE_MASK_SHARE { opacity = 0u; }
+            else if share.y <= 0.0 || squared.y < 4.0 - 2.0 * lens.catseye_softness - margin { opacity = 1u; }
             result.opacity = combine_opacity(result.opacity, opacity);
         }
     }
