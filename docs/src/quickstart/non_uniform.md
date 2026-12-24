@@ -19,7 +19,7 @@ The **Inverse Foreground** parameter, below **Lens Preset**, is on by default. S
 ## Catseye
 [<i class="fa-solid fa-cat"></i> Catseye](../detailed/non_uniform/catseye.md) is an effect that cuts the bokeh by itself depending on the position. It is not visible in the center, but most visible in the edges.
 
-Its parameters are **Amount** (-2 to 2, slider -1 to 1, default 0.5), **Gamma**, **Softness** and **Inverse**.
+Its parameters are **Amount** (-2 to 2, slider -1 to 1, default 0.5), **Gamma**, **Softness** and **Inverse**. Gamma sets how the catseye grows towards the edge: above 1 it starts closer to the centre, below 1 it stays near the edge.
 
 ![Catseye](../assets/catseye.jpg)
 

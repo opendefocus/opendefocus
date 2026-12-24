@@ -382,7 +382,8 @@ class Catseye:
     Attributes:
         enable: Turn the effect on.
         amount: Strength of the effect, -2 to 2.
-        gamma: Gamma correction of the effect, 0.01 to 10.
+        gamma: How the effect grows towards the edge, 0.01 to 10. Above 1 it
+            starts closer to the centre, below 1 it stays near the edge.
         softness: Softness of the catseye edges, 0 to 1.
         inverse: Invert the effect.
         inverse_foreground: Invert the effect in the foreground.
@@ -555,7 +556,8 @@ class Astigmatism:
     Attributes:
         enable: Turn the effect on.
         amount: Strength of the effect, -10 to 10.
-        gamma: Gamma correction of the effect, 0.01 to 10.
+        gamma: How the effect grows towards the edge, 0.01 to 10. Above 1 it
+            starts closer to the centre, below 1 it stays near the edge.
     """
 
     enable: bool = False

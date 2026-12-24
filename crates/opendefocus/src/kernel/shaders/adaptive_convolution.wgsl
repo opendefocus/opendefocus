@@ -207,12 +207,13 @@ const NON_UNIFORM_SHIMMER: u32 = 0x400u;
 const NON_UNIFORM_COMA: u32 = 0x800u;
 const NON_UNIFORM_CATSEYE_VARIES: u32 = 0x1000u;
 const NON_UNIFORM_DIRT: u32 = 0x2000u;
+const NON_UNIFORM_POWERS: u32 = 0x4000u;
 
 // Simple disc, inverted foreground, non-uniform effects, axial aberration and monochrome apertures.
 const SPECIALIZED_LENS_BITS: u32 = 0x13au;
 // Catseye, astigmatism, barndoors, spherical aberration, shimmer and coma enabled, astigmatism turned, a catseye that
-// varies, and lens dirt.
-const SPECIALIZED_NON_UNIFORM_BITS: u32 = 0x3f31u;
+// varies, lens dirt, and powers of the catseye or the astigmatism.
+const SPECIALIZED_NON_UNIFORM_BITS: u32 = 0x7f31u;
 const NON_UNIFORM_ASTIGMATISM_TURNED: u32 = 0x100u;
 
 fn lens_flags() -> u32 {
@@ -355,6 +356,18 @@ const BARNDOOR_EDGE: f32 = 1.0e-5;
 
 fn signed_pow(value: f32, exponent: f32) -> f32 {
     return sign(value) * pow(abs(value), exponent);
+}
+
+// Smallest squared length whose power is taken: the direction of a shorter position is lost.
+const RADIAL_POWER_FLOOR: f32 = 1.0e-20;
+
+// Whether a Gamma other than one, or Screen Relative, raises positions in the frame to a power.
+fn has_powers() -> bool { return (non_uniform_flags() & NON_UNIFORM_POWERS) != 0u; }
+
+// `position` from the lens centre with its length raised to `exponent`. The direction stays, so an effect grows faster or
+// slower towards the edge and still points at the centre.
+fn radial_pow(position: vec2<f32>, exponent: f32) -> vec2<f32> {
+    return position * pow(max(dot(position, position), RADIAL_POWER_FLOOR), 0.5 * (exponent - 1.0));
 }
 
 // Scale from pixel offsets to the round lens space of the bokeh. The CoC is
@@ -535,8 +548,8 @@ const MIN_ASTIGMATIC_SQUEEZE: f32 = 0.1;
 // can reach through the astigmatic warp, or the largest float where the warp may fold distant sources in.
 fn astigmatic_reach(low: vec2<f32>, high: vec2<f32>) -> f32 {
     if lens.pixel_aspect != 1.0 { return 3.402823e38; }
-    let screen = pow(max(abs(low - lens.center), abs(high - lens.center)) / screen_normalizer(), vec2<f32>(1.0 / lens.astigmatism_gamma));
-    let squeeze = 1.0 - ASTIGMATIC_WARP * abs(lens.astigmatism_amount) * length(screen);
+    let screen = max(abs(low - lens.center), abs(high - lens.center)) / screen_normalizer();
+    let squeeze = 1.0 - ASTIGMATIC_WARP * abs(lens.astigmatism_amount) * pow(length(screen), 1.0 / lens.astigmatism_gamma);
     return select(1.0 / squeeze, 3.402823e38, squeeze < MIN_ASTIGMATIC_SQUEEZE);
 }
 
@@ -549,15 +562,14 @@ fn astigmatic_offset(position: vec2<u32>, distance: vec2<f32>, front: bool) -> v
     if all(real_position - screen == vec2<f32>(0.0)) { return vec2<f32>(0.0); }
     let from_centre = real_position + corrected_distance - lens.center;
     let warp = corrected_distance * (ASTIGMATIC_WARP * abs(lens.astigmatism_amount));
-    // At the default gamma the power is the screen position itself, which spares four transcendentals per sample.
     var powered = from_centre / screen_normalizer();
-    if lens.astigmatism_gamma != 1.0 { powered = sign(from_centre) * pow(abs(screen), vec2<f32>(1.0 / lens.astigmatism_gamma)); }
+    if has_powers() { powered = radial_pow(powered, 1.0 / lens.astigmatism_gamma); }
     let inverse_length = select(inverseSqrt(dot(from_centre, from_centre)), 0.0, all(from_centre == vec2<f32>(0.0)));
     return astigmatic_warp(from_centre * inverse_length, warp, powered, astigmatism_turned(front));
 }
 
 // Offset of a sample at the warp `warp` of a source in direction `direction` from the lens centre whose screen powers,
-// signed by side, are `powered`. The warp squeezes along one axis only: the radial one when `turned`
+// (`radial_pow`) are `powered`. The warp squeezes along one axis only: the radial one when `turned`
 // (`astigmatism_turned`), else the tangential one, the positive amount's form behind the focus. Legacy rotated by the
 // direction of the destination instead, which changed across a disc near the centre: discs there took a pinwheel shading, a seam along
 // the centre row and a different bright centre pixel.
@@ -926,6 +938,13 @@ fn catseye_share(height: vec2<f32>) -> vec2<f32> {
     return clamp((height - lens.catseye_start) * lens.catseye_slope, vec2<f32>(0.0), vec2<f32>(1.0));
 }
 
+// Powers per axis that make the catseye follow the proportions of the frame, with Screen Relative.
+fn catseye_relative_powers() -> vec2<f32> {
+    if (non_uniform_flags() & 0x08u) == 0u { return vec2<f32>(1.0); }
+    let aspect = f32(lens.resolution.y) * lens.pixel_aspect_normalizer / f32(lens.resolution.x);
+    return vec2<f32>(min(aspect, 1.0), min(1.0 / aspect, 1.0));
+}
+
 fn non_uniform_parts(position: vec2<u32>, distance: vec2<f32>, pupil: vec2<f32>, coc: f32, barndoors: bool) -> NonUniformValue {
     var result = NonUniformValue(1.0, vec2<f32>(0.0));
     if PLAIN_CIRCLE || (lens_flags() & GLOBAL_USE_NON_UNIFORM) == 0u { return result; }
@@ -949,15 +968,12 @@ fn non_uniform_parts(position: vec2<u32>, distance: vec2<f32>, pupil: vec2<f32>,
         var inverse = select(1.0, -1.0, coc > 0.0 && (flags & 0x02u) != 0u);
         inverse *= select(1.0, -1.0, coc > 0.0 && (flags & 0x04u) != 0u);
         center *= clamp(abs(coc * 0.2), 0.0, 1.0);
-        let normalized_y = f32(lens.resolution.y) * lens.pixel_aspect_normalizer;
-        let screen_relative = (flags & 0x08u) != 0u;
-        let division = vec2<f32>(
-            select(1.0, normalized_y / f32(lens.resolution.x), screen_relative && f32(lens.resolution.x) > normalized_y),
-            select(1.0, f32(lens.resolution.x) / normalized_y, screen_relative && f32(lens.resolution.x) < normalized_y),
-        );
-        let exponent = division / lens.catseye_gamma;
-        if exponent.x != 1.0 { center.x = signed_pow(center.x, exponent.x); }
-        if exponent.y != 1.0 { center.y = signed_pow(center.y, exponent.y); }
+        if has_powers() {
+            let relative = catseye_relative_powers();
+            center = radial_pow(center, 1.0 / lens.catseye_gamma);
+            if relative.x != 1.0 { center.x = signed_pow(center.x, relative.x); }
+            if relative.y != 1.0 { center.y = signed_pow(center.y, relative.y); }
+        }
         var share = 1.0;
         if catseye_varies() {
             let from_centre = (real_position + distance - lens.center) * pixel_aspect_scale();
@@ -1154,6 +1170,18 @@ fn power_box(value: vec4<f32>, exponent: vec2<f32>) -> vec4<f32> {
     let hi = select(sign(value.zw) * pow(abs(value.zw), exponent), value.zw, exponent == vec2<f32>(1.0));
     return widen_box(vec4<f32>(lo, hi));
 }
+// Box of `radial_pow` over the box `value`, which it returns as it is without powers. The power grows with its own
+// axis, and with the distance along the other one or against it, so the ends lie at the ends of both.
+fn radial_power_box(value: vec4<f32>, exponent: f32) -> vec4<f32> {
+    if !has_powers() { return value; }
+    let near = max(max(value.xy, vec2<f32>(0.0)), -value.zw);
+    let far = max(abs(value.xy), abs(value.zw));
+    let low_x = min(radial_pow(vec2<f32>(value.x, near.y), exponent).x, radial_pow(vec2<f32>(value.x, far.y), exponent).x);
+    let low_y = min(radial_pow(vec2<f32>(near.x, value.y), exponent).y, radial_pow(vec2<f32>(far.x, value.y), exponent).y);
+    let high_x = max(radial_pow(vec2<f32>(value.z, near.y), exponent).x, radial_pow(vec2<f32>(value.z, far.y), exponent).x);
+    let high_y = max(radial_pow(vec2<f32>(near.x, value.w), exponent).y, radial_pow(vec2<f32>(far.x, value.w), exponent).y);
+    return widen_box(vec4<f32>(low_x, low_y, high_x, high_y));
+}
 fn squared_box_range(value: vec4<f32>) -> vec2<f32> {
     let closest = max(max(value.xy, vec2<f32>(0.0)), -value.zw);
     let farthest = max(abs(value.xy), abs(value.zw));
@@ -1235,12 +1263,10 @@ fn lens_bounds(bounds: vec4<u32>, destination: vec2<u32>, radius_min: f32, radiu
         if lens.catseye_gamma <= 0.0 || lens.catseye_softness < 0.0 {
             result.opacity = 2u;
         } else {
-            let normalized_y = f32(lens.resolution.y) * lens.pixel_aspect_normalizer;
-            let screen_relative = (flags & 0x08u) != 0u;
-            let division = vec2<f32>(select(1.0, normalized_y / f32(lens.resolution.x), screen_relative && f32(lens.resolution.x) > normalized_y), select(1.0, f32(lens.resolution.x) / normalized_y, screen_relative && f32(lens.resolution.x) < normalized_y));
             var inverse = select(1.0, -1.0, sign_value > 0.0 && (flags & 0x02u) != 0u);
             inverse *= select(1.0, -1.0, sign_value > 0.0 && (flags & 0x04u) != 0u);
-            var powered = power_box(multiply_box(screen, vec4<f32>(vec2<f32>(size_factor.x), vec2<f32>(size_factor.y))), division / lens.catseye_gamma);
+            var powered = multiply_box(screen, vec4<f32>(vec2<f32>(size_factor.x), vec2<f32>(size_factor.y)));
+            if has_powers() { powered = power_box(radial_power_box(powered, 1.0 / lens.catseye_gamma), catseye_relative_powers()); }
             var share = vec2<f32>(1.0);
             if catseye_varies() {
                 let from_centre = scale_box(add_box(raw, vec4<f32>(center_delta, center_delta)), pixel_aspect_scale());
@@ -1291,7 +1317,7 @@ fn lens_bounds(bounds: vec4<u32>, destination: vec2<u32>, radius_min: f32, radiu
             result.distance = vec4<f32>(-3.402823e38, -3.402823e38, 3.402823e38, 3.402823e38);
         } else {
             let from_centre = add_box(corrected, vec4<f32>(center_delta, center_delta));
-            let powered = power_box(scale_box(from_centre, 1.0 / normalizer), vec2<f32>(1.0 / lens.astigmatism_gamma));
+            let powered = widen_box(radial_power_box(scale_box(from_centre, 1.0 / normalizer), 1.0 / lens.astigmatism_gamma));
             let turned = astigmatism_turned(sign_value > 0.0);
             var offset = astigmatic_offset_box(corrected, center_delta, from_centre, powered, turned);
             if astigmatism_splits_channels() {

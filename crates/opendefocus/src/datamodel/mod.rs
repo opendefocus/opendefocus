@@ -270,6 +270,14 @@ fn non_uniform_to_flags(settings: &non_uniform::Settings) -> NonUniformFlags {
         }
     }
 
+    let has_gamma = |gamma: f32| (gamma - 1.0).abs() > f32::EPSILON;
+    let (catseye, astigmatism) = (&settings.catseye, &settings.astigmatism);
+    if catseye.enable && (catseye.relative_to_screen || has_gamma(catseye.gamma))
+        || astigmatism.enable && has_gamma(astigmatism.gamma)
+    {
+        non_uniform_flags |= NonUniformFlags::POWERS;
+    }
+
     if settings.spherical_aberration.enable && settings.spherical_aberration.amount != 0.0 {
         non_uniform_flags |= NonUniformFlags::SPHERICAL_ENABLED;
     }

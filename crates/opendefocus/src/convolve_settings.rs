@@ -89,6 +89,8 @@ bitflags! {
         const CATSEYE_VARIES                                = 0b10000_00000000;
         /// Enable the dirt on the front glass
         const DIRT_ENABLED                                  = 0b100000_00000000;
+        /// Catseye or astigmatism with another Gamma than one, or a catseye that is screen relative
+        const POWERS                                        = 0b1000000_00000000;
     }
 
 }
@@ -306,8 +308,9 @@ impl ConvolveSettings {
             return f32::INFINITY;
         }
         let from_centre = (low - self.center).abs().max((high - self.center).abs());
-        let screen = (from_centre / self.screen_normalizer()).powf(1.0 / self.astigmatism_gamma);
-        let squeeze = 1.0 - ASTIGMATIC_WARP * self.astigmatism_amount.abs() * screen.length();
+        let screen = (from_centre / self.screen_normalizer()).length();
+        let strength = screen.powf(1.0 / self.astigmatism_gamma);
+        let squeeze = 1.0 - ASTIGMATIC_WARP * self.astigmatism_amount.abs() * strength;
         if squeeze < MIN_ASTIGMATIC_SQUEEZE {
             f32::INFINITY
         } else {
