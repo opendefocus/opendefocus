@@ -1,7 +1,7 @@
 # Summary
 
 - [Welcome](./index.md)
-- [Donate](./donate.md)
+- [Get involved](./get_involved.md)
 
 ---
 

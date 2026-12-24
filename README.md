@@ -207,9 +207,14 @@ cargo xtask ui                # build and open the viewer
 
 The [building guide](https://opendefocus.github.io/opendefocus/developer/building.html) covers installers, the browser viewer and the other tools. To contribute, read [CONTRIBUTING.md](https://github.com/opendefocus/opendefocus/blob/main/CONTRIBUTING.md); coding agents start at [AGENTS.md](https://github.com/opendefocus/opendefocus/blob/main/AGENTS.md).
 
-## Stars
+## Get involved
 
-Do you like OpenDefocus? A star helps others find it.
+The best way to support OpenDefocus is to help make it better:
+
+* **[Open an issue](https://github.com/opendefocus/opendefocus/issues/new/choose)** when something looks wrong, or when you miss an effect or a control on your shots. You do not have to write code for that, and pictures help a lot.
+* **Open a pull request.** Fixes, features, documentation and example pictures are welcome, small ones too. [CONTRIBUTING.md](https://github.com/opendefocus/opendefocus/blob/main/CONTRIBUTING.md) explains how to start.
+
+A star helps others find it:
 
 <a href="https://github.com/opendefocus/opendefocus/stargazers">
   <picture>
@@ -224,4 +229,4 @@ The logo is by [Welmoed Boersma](https://www.instagram.com/welmaakt/).
 
 ## License
 
-[EUPL-1.2](https://github.com/opendefocus/opendefocus/blob/main/LICENSE). OpenDefocus is free; [donations](https://opendefocus.github.io/opendefocus/donate.html) help its development.
+[EUPL-1.2](https://github.com/opendefocus/opendefocus/blob/main/LICENSE).
