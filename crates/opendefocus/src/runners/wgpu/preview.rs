@@ -1,5 +1,6 @@
 //! Dispatches the focal and bokeh preview pass on the WGPU runner.
 use super::{PreviewParams, WgpuRunner};
+use crate::compiling::Compilation;
 use crate::error::{Error, Result};
 use crate::runners::wgpu::buffer_entry;
 use ndarray::{ArrayView2, ArrayViewMut3};
@@ -176,7 +177,7 @@ impl WgpuRunner {
     ) -> Result<Vec<f32>> {
         let pipeline = self
             .adaptive_preview
-            .get_or_init(|| Self::create_adaptive_preview(&self.device));
+            .get_or_init(|| Compilation::during(|| Self::create_adaptive_preview(&self.device)));
         let output_size = u64::from(width)
             * u64::from(chunk_height)
             * (RGBA_CHANNELS * std::mem::size_of::<f32>()) as u64;

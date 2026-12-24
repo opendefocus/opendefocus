@@ -1,6 +1,7 @@
 //! Records compute passes that each count themselves when they reach their end, so that GPU work the system aborted is
 //! reported as an error instead of being used as finished work.
 use super::{Result, WgpuRunner, working::WorkingBuffer};
+use crate::compiling::Compilation;
 use crate::error::Error;
 use std::sync::{Mutex, PoisonError};
 
@@ -151,7 +152,7 @@ impl WgpuRunner {
         });
         let mark = self
             .pass_mark
-            .get_or_init(|| Self::create_pass_mark(&self.device));
+            .get_or_init(|| Compilation::during(|| Self::create_pass_mark(&self.device)));
         PassRecorder {
             runner: self,
             encoder: self

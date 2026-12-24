@@ -63,8 +63,9 @@ use opendefocus_ofx::ofx_sys::{
     OFX_STAT_ERR_MISSING_HOST_FEATURE, OFX_STAT_ERR_UNKNOWN, OFX_STAT_ERR_VALUE, OFX_STAT_FAILED,
     OFX_STAT_OK, OFX_TYPE_PARAMETER, OfxHost, OfxImageClipHandle, OfxImageEffectHandle,
     OfxImageEffectSuiteV1, OfxImageMemoryHandle, OfxMemorySuiteV1, OfxMessageSuiteV1,
-    OfxMultiThreadSuiteV1, OfxMutex, OfxParamHandle, OfxParamSetHandle, OfxParameterSuiteV1,
-    OfxPlugin, OfxPropertySetHandle, OfxPropertySuiteV1, OfxRangeD, OfxRectD, OfxStatus, OfxTime,
+    OfxMessageSuiteV2, OfxMultiThreadSuiteV1, OfxMutex, OfxParamHandle, OfxParamSetHandle,
+    OfxParameterSuiteV1, OfxPlugin, OfxPropertySetHandle, OfxPropertySuiteV1, OfxRangeD, OfxRectD,
+    OfxStatus, OfxTime,
 };
 use opendefocus_ofx::ofx_sys::{
     OFX_IMAGE_CLIP_PROP_COMPONENTS_OUTPUT, OFX_IMAGE_CLIP_PROP_CONNECTED,

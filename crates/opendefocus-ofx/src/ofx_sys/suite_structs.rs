@@ -327,3 +327,26 @@ pub struct OfxMessageSuiteV1 {
         ...
     ) -> OfxStatus,
 }
+
+/// `typedef struct OfxMessageSuiteV2 { ... } OfxMessageSuiteV2;` (ofxMessage.h), version 2 of the message suite.
+#[repr(C)]
+pub struct OfxMessageSuiteV2 {
+    /// As in version 1.
+    pub message: unsafe extern "C" fn(
+        handle: *mut c_void,
+        messageType: *const c_char,
+        messageId: *const c_char,
+        format: *const c_char,
+        ...
+    ) -> OfxStatus,
+    /// Shows a message on the effect until it is cleared. The arguments are those of `message`.
+    pub setPersistentMessage: unsafe extern "C" fn(
+        handle: *mut c_void,
+        messageType: *const c_char,
+        messageId: *const c_char,
+        format: *const c_char,
+        ...
+    ) -> OfxStatus,
+    /// Removes the message of `setPersistentMessage`. `(void *handle)`
+    pub clearPersistentMessage: unsafe extern "C" fn(handle: *mut c_void) -> OfxStatus,
+}

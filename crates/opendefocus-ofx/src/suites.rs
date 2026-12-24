@@ -10,8 +10,8 @@ use crate::ofx_sys::{
     OFX_MULTI_THREAD_SUITE, OFX_PARAMETER_SUITE, OFX_PROPERTY_SUITE,
     OFX_STAT_ERR_MISSING_HOST_FEATURE, OFX_STAT_ERR_VALUE, OFX_STAT_OK, OfxHost,
     OfxImageEffectHandle, OfxImageEffectSuiteV1, OfxMemorySuiteV1, OfxMessageSuiteV1,
-    OfxMultiThreadSuiteV1, OfxParamHandle, OfxParameterSuiteV1, OfxPropertySetHandle,
-    OfxPropertySuiteV1, OfxStatus, OfxTime,
+    OfxMessageSuiteV2, OfxMultiThreadSuiteV1, OfxParamHandle, OfxParameterSuiteV1,
+    OfxPropertySetHandle, OfxPropertySuiteV1, OfxStatus, OfxTime,
 };
 
 /// Message id passed with [`message_error`]. Hosts use it to identify the message.
@@ -83,6 +83,8 @@ pub struct HostSuites {
     pub multi_thread: Option<&'static OfxMultiThreadSuiteV1>,
     /// Message suite, used to report errors to the user when present.
     pub message: Option<&'static OfxMessageSuiteV1>,
+    /// Version 2 of the message suite, used for a message that stays on the node when present.
+    pub persistent_message: Option<&'static OfxMessageSuiteV2>,
     /// Nuke's optional camera input suite. Present only in Nuke.
     pub camera: Option<&'static NukeOfxCameraSuiteV1>,
 }
@@ -136,16 +138,17 @@ pub unsafe fn load_suites() -> Result<HostSuites> {
     // SAFETY: the host pointer is non-null and, per the caller contract, valid while loaded.
     let host = unsafe { &*host_ptr };
     // SAFETY: `host` is valid per the caller contract; each `fetch` call passes the NUL
-    // terminated suite name and the version 1 struct type that the header defines for it.
+    // terminated suite name and the struct type that the header defines for it at that version.
     unsafe {
         Ok(HostSuites {
             property: fetch::<OfxPropertySuiteV1>(host, OFX_PROPERTY_SUITE)?,
             image_effect: fetch::<OfxImageEffectSuiteV1>(host, OFX_IMAGE_EFFECT_SUITE)?,
             parameter: fetch::<OfxParameterSuiteV1>(host, OFX_PARAMETER_SUITE)?,
-            memory: fetch_optional::<OfxMemorySuiteV1>(host, OFX_MEMORY_SUITE),
-            multi_thread: fetch_optional::<OfxMultiThreadSuiteV1>(host, OFX_MULTI_THREAD_SUITE),
-            message: fetch_optional::<OfxMessageSuiteV1>(host, OFX_MESSAGE_SUITE),
-            camera: fetch_optional::<NukeOfxCameraSuiteV1>(host, NUKE_OFX_CAMERA_SUITE),
+            memory: fetch_optional::<OfxMemorySuiteV1>(host, OFX_MEMORY_SUITE, 1),
+            multi_thread: fetch_optional::<OfxMultiThreadSuiteV1>(host, OFX_MULTI_THREAD_SUITE, 1),
+            message: fetch_optional::<OfxMessageSuiteV1>(host, OFX_MESSAGE_SUITE, 1),
+            persistent_message: fetch_optional::<OfxMessageSuiteV2>(host, OFX_MESSAGE_SUITE, 2),
+            camera: fetch_optional::<NukeOfxCameraSuiteV1>(host, NUKE_OFX_CAMERA_SUITE, 1),
         })
     }
 }
@@ -174,22 +177,22 @@ pub fn host_is_background(suites: &HostSuites) -> bool {
 /// header defines for `name` at version 1.
 unsafe fn fetch<T>(host: &OfxHost, name: &CStr) -> Result<&'static T> {
     // SAFETY: forwarded from this function's contract; `name` is NUL terminated.
-    unsafe { fetch_optional::<T>(host, name) }.ok_or(OfxError(OFX_STAT_ERR_MISSING_HOST_FEATURE))
+    unsafe { fetch_optional::<T>(host, name, 1) }.ok_or(OfxError(OFX_STAT_ERR_MISSING_HOST_FEATURE))
 }
 
-/// Asks the host for version 1 of an optional suite; `None` if the host returns null.
+/// Asks the host for `version` of an optional suite; `None` if the host returns null.
 ///
 /// # Safety
 ///
-/// Same contract as [`fetch`].
-unsafe fn fetch_optional<T>(host: &OfxHost, name: &CStr) -> Option<&'static T> {
+/// Same contract as [`fetch`], at `version`.
+unsafe fn fetch_optional<T>(host: &OfxHost, name: &CStr, version: c_int) -> Option<&'static T> {
     // SAFETY: `host.host` is the handle the host requires; `name` is NUL terminated and
     // outlives the call.
-    let p = unsafe { (host.fetchSuite)(host.host, name.as_ptr(), 1) };
+    let p = unsafe { (host.fetchSuite)(host.host, name.as_ptr(), version) };
     if p.is_null() {
         None
     } else {
-        // SAFETY: the host returned a non-null suite pointer for this name at version 1,
+        // SAFETY: the host returned a non-null suite pointer for this name at `version`,
         // which the caller contract says has type `T` and lives until Unload.
         Some(unsafe { &*p.cast::<T>() })
     }
@@ -470,4 +473,44 @@ pub fn post_message(effect: OfxImageEffectHandle, kind: &CStr, text: &CStr) -> R
             text.as_ptr(),
         )
     })
+}
+
+/// Shows `text` on `effect` as a message of `kind` that stays until [`clear_persistent_message`].
+///
+/// # Errors
+///
+/// Returns [`OfxError`] if the host has no version 2 of the message suite (`kOfxStatErrMissingHostFeature`) or returns a
+/// non-OK status.
+pub fn set_persistent_message(
+    suites: &HostSuites,
+    effect: OfxImageEffectHandle,
+    kind: &CStr,
+    text: &CStr,
+) -> Result<()> {
+    let message = suites
+        .persistent_message
+        .ok_or(OfxError(OFX_STAT_ERR_MISSING_HOST_FEATURE))?;
+    // SAFETY: as in `post_message`; the function takes the same arguments.
+    check(unsafe {
+        (message.setPersistentMessage)(
+            effect.cast(),
+            kind.as_ptr(),
+            MESSAGE_ID.as_ptr(),
+            MESSAGE_FORMAT.as_ptr(),
+            text.as_ptr(),
+        )
+    })
+}
+
+/// Removes the message of [`set_persistent_message`] from `effect`.
+///
+/// # Errors
+///
+/// As [`set_persistent_message`].
+pub fn clear_persistent_message(suites: &HostSuites, effect: OfxImageEffectHandle) -> Result<()> {
+    let message = suites
+        .persistent_message
+        .ok_or(OfxError(OFX_STAT_ERR_MISSING_HOST_FEATURE))?;
+    // SAFETY: the function takes the handle of the effect, which the host passed to the plugin.
+    check(unsafe { (message.clearPersistentMessage)(effect.cast()) })
 }

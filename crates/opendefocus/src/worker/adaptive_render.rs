@@ -276,6 +276,7 @@ async fn render_scene(
     if settings.non_uniform.lens_dirt.enable && !runner.has_lens_dirt() {
         return Err(crate::error::Error::NoLensDirtProvided);
     }
+    runner.compile_effects_ahead(settings);
     render_effects(
         runner,
         render_specs,

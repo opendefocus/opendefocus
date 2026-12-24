@@ -9,6 +9,8 @@ mod adaptive_streaming;
 mod aperture_cache;
 /// Tile classifier dispatch.
 mod classify;
+/// Compiling of several shaders at the same time.
+mod compiling;
 /// Dispatch of the bright discs of Unified.
 mod discs;
 /// Adaptive gather dispatch and integral-tree subtree ends.
@@ -292,6 +294,9 @@ pub struct WgpuRunner {
     working_buffers: std::sync::Arc<working::KeptWorkingBuffers>,
     /// Sample offset table buffer, created by `new_adaptive`.
     adaptive_sample_offsets: Option<wgpu::Buffer>,
+    /// Threads that compile pipelines before a render needs them. Clones of the runner share them.
+    #[cfg(not(target_arch = "wasm32"))]
+    ahead: std::sync::Arc<compiling::Ahead>,
     /// Name of the graphics backend, such as Metal.
     backend_name: String,
     /// Name of the selected adapter as reported by WGPU.
@@ -574,6 +579,8 @@ impl WgpuRunner {
             transfers: std::sync::Arc::default(),
             working_buffers: std::sync::Arc::default(),
             adaptive_sample_offsets: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            ahead: std::sync::Arc::default(),
             backend_name,
             adapter_name,
         })
@@ -584,6 +591,7 @@ impl WgpuRunner {
     /// Returns the errors from [`Self::new`].
     pub async fn new_adaptive() -> Result<Self> {
         let mut runner = Self::new().await?;
+        let _compilation = crate::compiling::Compilation::start();
         runner.adaptive_classifier = Some(Self::create_adaptive_classifier(&runner.device));
         runner.adaptive_propagation = Some(Self::create_adaptive_propagation(&runner.device));
         let (initialize, jump_flood, compose_layers) =

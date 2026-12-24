@@ -13,6 +13,7 @@ mod resources;
 mod submission;
 
 use super::shimmer::ShimmerPattern;
+use crate::compiling::Compilation;
 use crate::{
     AdaptiveSampleBudget, convolve_settings::ConvolveSettings, datamodel::IVector4,
     renders::resize::MipmapBuffer,
@@ -209,9 +210,9 @@ impl WgpuRunner {
         if workgroups > self.device.limits().max_compute_workgroups_per_dimension {
             return Err(Error::SizeLimitExceeded);
         }
-        let pipeline = self
-            .adaptive_stream_compact
-            .get_or_init(|| Self::create_adaptive_stream_compact(&self.device));
+        let pipeline = self.adaptive_stream_compact.get_or_init(|| {
+            Compilation::during(|| Self::create_adaptive_stream_compact(&self.device))
+        });
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Adaptive streamed compact output bindings"),
             layout: &pipeline.get_bind_group_layout(0),

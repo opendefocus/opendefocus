@@ -2,13 +2,13 @@
 
 use super::*;
 
-/// `fetchSuite`: returns version 1 of the requested suites that are not omitted by the test.
+/// `fetchSuite`: returns version 1 of the requested suites, and version 2 of the message suite, that are not omitted by the test.
 pub(super) unsafe extern "C" fn fetch_suite(
     _host: OfxPropertySetHandle,
     name: *const c_char,
     version: c_int,
 ) -> *const c_void {
-    if version != 1 || name.is_null() {
+    if name.is_null() {
         return ptr::null();
     }
     // SAFETY: the plugin passes a NUL-terminated suite name.
@@ -16,6 +16,12 @@ pub(super) unsafe extern "C" fn fetch_suite(
         .to_string_lossy()
         .into_owned();
     if with(|s| s.omitted.contains(&name)) {
+        return ptr::null();
+    }
+    if version == 2 && name == OFX_MESSAGE_SUITE.to_string_lossy() {
+        return std::ptr::from_ref(message_suite_v2()).cast::<c_void>();
+    }
+    if version != 1 {
         return ptr::null();
     }
     let p: *const c_void = if name == OFX_PROPERTY_SUITE.to_string_lossy() {

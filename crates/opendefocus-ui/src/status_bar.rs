@@ -16,13 +16,13 @@ const STATUS_MARGIN: (i8, i8) = (12, 6);
 ///
 /// The first line shows a dot for the state (red error, blue busy, grey changed, green up to
 /// date) and `status` with its full text on hover. The second line shows the error in red if
-/// there is one, otherwise a busy or dirty-state message, otherwise a link to the `newer` release,
+/// there is one, otherwise what the viewer is `busy` with or that settings changed, otherwise a link to the `newer` release,
 /// if any.
 pub(crate) fn status_bar(
     ui: &mut egui::Ui,
     status: &str,
     dirty: bool,
-    busy: bool,
+    busy: Option<&str>,
     error: Option<&str>,
     newer: Option<&str>,
 ) {
@@ -39,7 +39,7 @@ pub(crate) fn status_bar(
         .show(ui, |ui| {
             let state = if error.is_some() {
                 ERROR
-            } else if busy {
+            } else if busy.is_some() {
                 ACCENT
             } else if dirty {
                 MUTED
@@ -56,7 +56,7 @@ pub(crate) fn status_bar(
                     .on_hover_text(status);
             });
             #[cfg(not(target_arch = "wasm32"))]
-            if let (Some(version), None, false, false) = (newer, error, busy, dirty) {
+            if let (Some(version), None, false, false) = (newer, error, busy.is_some(), dirty) {
                 ui.hyperlink_to(
                     format!("OpenDefocus {version} is available"),
                     opendefocus_update::RELEASES_URL,
@@ -66,9 +66,7 @@ pub(crate) fn status_bar(
             // The web viewer is always the version that is online.
             #[cfg(target_arch = "wasm32")]
             let _ = newer;
-            let detail = error.unwrap_or(if busy {
-                "Processing…"
-            } else if dirty {
+            let detail = error.or(busy).unwrap_or(if dirty {
                 "Settings changed — result needs rendering"
             } else {
                 " "

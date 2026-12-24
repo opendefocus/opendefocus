@@ -51,6 +51,7 @@ const COMPONENTS_ALPHA: &str = "OfxImageComponentAlpha";
 
 mod action;
 mod clip;
+mod compiling;
 mod encoding;
 mod failure;
 mod geometry;

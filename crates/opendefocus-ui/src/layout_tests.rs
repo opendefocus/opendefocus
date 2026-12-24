@@ -342,7 +342,11 @@ fn status_changes_preserve_viewer_area() {
         ),
         ("512 × 512", false, None),
     ] {
-        for (busy, newer) in [(false, None), (false, Some("99.0.0")), (true, None)] {
+        for (busy, newer) in [
+            (None, None),
+            (None, Some("99.0.0")),
+            (Some("Processing…"), None),
+        ] {
             let mut viewer_area = egui::Rect::ZERO;
             let mut output = ctx.run_ui(
                 egui::RawInput {

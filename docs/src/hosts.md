@@ -131,6 +131,7 @@ Large **Size** values and large frames cost more.
 ## <i class="fa-solid fa-triangle-exclamation"></i> Troubleshooting
 
 - **The plugin does not show up.** Restart the host after copying the bundle, and check the folder in the table above.
+- **The first frame takes longer.** OpenDefocus compiles its shaders for your graphics card on the first render and on the first use of an effect. Hosts that can show a message on the node say so. The driver normally keeps the result, so later sessions start quickly.
 - **"Rendering Failed" (Natron) or a black frame.** The reason is in the host's log. A common one is Depth mode with nothing connected to **Depth**: the log says "Depth clip is not connected".
 - **"Bokeh clip is not connected".** Filter Type is set to Image with nothing connected to **Bokeh**. Connect an image, or pick another filter type.
 - **"no layer is connected".** OpenDefocus Layered has no image on any of its **Layer** inputs.
