@@ -4,7 +4,7 @@ use crate::{
     WgpuRunner, adaptive_coc_from_owned_depth, adaptive_filter_resolution,
     datamodel::{Settings, defocus::DefocusMode, render::FilterMode},
     error::{Error, Result},
-    field_curvature::{FieldCurvature, largest_radius},
+    focus_shape::{FocusShape, largest_radius},
     renders::{
         filter::{ApertureKey, prepare_filter_image},
         resize::{MipmapBuffer, create_mipmaps},
@@ -44,7 +44,7 @@ pub(super) fn rgba_from_image(image: &ArrayView3<'_, f32>) -> Result<Array3<f32>
 
 /// Returns the CoC plane for the frame. The depth map is ignored in 2D mode and consumed otherwise;
 /// its full-frame allocation is released here, before any streamed source chunks are prepared.
-/// A constant CoC from 2D mode is expanded to the full frame. Field curvature is part of the result.
+/// A constant CoC from 2D mode is expanded to the full frame. Field curvature and focus tilt are part of the result.
 ///
 /// # Errors
 /// Returns `DepthNotFound` when depth is required but missing, and `InvalidDimensions` when it does not match the frame.
@@ -60,7 +60,11 @@ pub(super) fn coc_from_depth(
         Some(_) => return Err(Error::InvalidDimensions),
         None => return Err(Error::DepthNotFound),
     };
-    let coc = adaptive_coc_from_owned_depth(depth, settings);
+    let focus = FocusShape::new(settings);
+    // The maximum size limits the CoC that is left, not the one that the shape of the focus still brings down.
+    let max_size =
+        settings.defocus.get_max_size() + focus.map_or(0.0, |focus| focus.largest_change());
+    let coc = adaptive_coc_from_owned_depth(depth, settings, max_size);
     let mut coc = if coc.dim() == (1, 1) && shape != (1, 1) {
         Array2::from_elem(shape, coc[[0, 0]])
     } else {
@@ -69,8 +73,8 @@ pub(super) fn coc_from_depth(
     if coc.dim() != shape {
         return Err(Error::InvalidDimensions);
     }
-    if let Some(curvature) = FieldCurvature::new(settings) {
-        curvature.apply(&mut coc, [frame.full.x, frame.full.y]);
+    if let Some(focus) = focus {
+        focus.apply(&mut coc, [frame.full.x, frame.full.y]);
     }
     Ok(coc)
 }
@@ -126,7 +130,7 @@ fn is_single_level(settings: &Settings) -> bool {
         && settings.bokeh.rings.intensity > 0.0;
     settings.defocus.defocus_mode() == DefocusMode::Twod
         && !has_rings
-        && FieldCurvature::new(settings).is_none()
+        && FocusShape::new(settings).is_none()
 }
 
 /// Returns the padding in pixels around the aperture image: the largest radius, so that a texel is at most a pixel.

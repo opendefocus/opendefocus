@@ -6,7 +6,7 @@ use crate::datamodel::{
 };
 use crate::error::Error;
 use crate::error::Result;
-use crate::field_curvature::largest_radius;
+use crate::focus_shape::largest_radius;
 use crate::post::wet_lens::{MAX_PLANES, MAX_VARIATION};
 use crate::{MAX_EFFECTIVE_RADIUS, adaptive_filter_resolution, is_bokeh_filter_preview};
 
@@ -337,6 +337,11 @@ fn validate_lens_effects(lens: &datamodel::non_uniform::Settings) -> Result<()> 
     }
     if lens.field_curvature.enable && !lens.field_curvature.amount.is_finite() {
         return reject("field curvature amount must be finite");
+    }
+    if lens.focus_tilt.enable
+        && !(lens.focus_tilt.amount.is_finite() && lens.focus_tilt.angle.is_finite())
+    {
+        return reject("focus tilt amount and angle must be finite");
     }
     if lens.axial_aberration.enable {
         if !lens.axial_aberration.amount.is_finite() {

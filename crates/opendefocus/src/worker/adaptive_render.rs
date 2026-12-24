@@ -27,7 +27,7 @@ mod depth_energy_tests;
 mod exact_regions;
 #[cfg(test)]
 /// Hardware tests of field curvature.
-mod field_curvature_tests;
+mod focus_shape_tests;
 /// Extension of a frame past its edges.
 mod frame_edge;
 /// Half-resolution path of the Fast quality.

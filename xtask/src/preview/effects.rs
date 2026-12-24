@@ -39,7 +39,7 @@ const NEAR_COLOR: [f64; 3] = [0.02, 0.015, 0.012];
 /// The renders: the name, which is also the file stem below `head/`, `base/` and `diff/`, the
 /// label in the comment and the `non_uniform` settings. Each effect is at its defaults, except
 /// catseye, which at its default amount is too faint to see in the preview.
-pub const EFFECTS: [(&str, &str, &str); 10] = [
+pub const EFFECTS: [(&str, &str, &str); 11] = [
     ("effect_plain", "No effect", "{}"),
     (
         "effect_catseye",
@@ -80,6 +80,11 @@ pub const EFFECTS: [(&str, &str, &str); 10] = [
         "effect_field_curvature",
         "Field curvature, amount 30",
         r#"{"field_curvature": {"enable": true, "amount": 30.0}}"#,
+    ),
+    (
+        "effect_focus_tilt",
+        "Focus tilt, amount 30",
+        r#"{"focus_tilt": {"enable": true, "amount": 30.0}}"#,
     ),
     (
         "effect_eclipsed_bokeh",
@@ -274,7 +279,8 @@ mod tests {
             true
         );
         assert_eq!(settings(7)["non_uniform"]["shimmer"]["enable"], true);
-        assert_eq!(settings(9)["non_uniform"]["eclipsed_bokeh"], true);
+        assert_eq!(settings(9)["non_uniform"]["focus_tilt"]["enable"], true);
+        assert_eq!(settings(10)["non_uniform"]["eclipsed_bokeh"], true);
         assert!(
             workloads
                 .iter()

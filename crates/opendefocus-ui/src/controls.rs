@@ -683,6 +683,13 @@ impl Viewer {
         ui.add_enabled_ui(curvature.enable, |ui| {
             changed |= slider(ui, &mut curvature.amount, -50.0..=50.0, "curvature amount");
         });
+        section(ui, "Focus tilt");
+        let tilt = &mut non_uniform.focus_tilt;
+        changed |= ui.checkbox(&mut tilt.enable, "Enable focus tilt").changed();
+        ui.add_enabled_ui(tilt.enable, |ui| {
+            changed |= slider(ui, &mut tilt.amount, -100.0..=100.0, "tilt amount");
+            changed |= slider(ui, &mut tilt.angle, -180.0..=180.0, "tilt angle");
+        });
         section(ui, "Bokeh");
         changed |= ui
             .checkbox(

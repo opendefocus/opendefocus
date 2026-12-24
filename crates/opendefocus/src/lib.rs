@@ -11,7 +11,7 @@ mod coma;
 /// Error type and `Result` alias returned by the public API.
 mod error;
 /// Bend of the plane of focus towards the corners.
-mod field_curvature;
+mod focus_shape;
 #[cfg(feature = "wgpu")]
 /// Embedded WGSL shader sources and the kernel constants that name them.
 mod kernel;
@@ -170,7 +170,7 @@ const UNIFIED_CONTEXT: u32 = 56;
 
 /// Returns how many pixels the largest disc reaches without astigmatism, widened for axial aberration and coma.
 pub(crate) fn adaptive_aperture_padding(settings: &datamodel::Settings) -> u32 {
-    let mut aperture_padding = field_curvature::largest_radius(settings).ceil() as u32;
+    let mut aperture_padding = focus_shape::largest_radius(settings).ceil() as u32;
     if settings.non_uniform.axial_aberration.enable {
         // Large axial amounts can reverse and enlarge a color channel's CoC.
         let scale = (1.0 - settings.non_uniform.axial_aberration.amount.abs() * 0.25)
@@ -232,14 +232,16 @@ pub fn adaptive_coc_from_depth(depth: &Array2<f32>, settings: &datamodel::Settin
     if settings.defocus.defocus_mode() == datamodel::defocus::DefocusMode::Twod {
         return Array2::from_elem((1, 1), settings.defocus.get_size());
     }
-    adaptive_coc_from_owned_depth(depth.clone(), settings)
+    adaptive_coc_from_owned_depth(depth.clone(), settings, settings.defocus.get_max_size())
 }
 
-/// Like [`adaptive_coc_from_depth`], but converts the owned `depth` in place instead of a copy.
+/// Like [`adaptive_coc_from_depth`], but converts the owned `depth` in place instead of a copy, and limits the CoC to
+/// `max_size` pixels.
 #[must_use]
 pub(crate) fn adaptive_coc_from_owned_depth(
     depth: Array2<f32>,
     settings: &datamodel::Settings,
+    max_size: f32,
 ) -> Array2<f32> {
     if settings.defocus.defocus_mode() == datamodel::defocus::DefocusMode::Twod {
         return Array2::from_elem((1, 1), settings.defocus.get_size());
@@ -250,7 +252,7 @@ pub(crate) fn adaptive_coc_from_owned_depth(
     }
 
     let mut coc_settings = settings.defocus.circle_of_confusion;
-    coc_settings.max_size = settings.defocus.get_max_size();
+    coc_settings.max_size = max_size;
     coc_settings.size = settings.defocus.get_size();
     if settings.defocus.use_camera_focal
         && let Some(camera_data) = coc_settings.camera_data.as_mut()

@@ -74,6 +74,13 @@ Its parameter is **Amount**: how much the blur changes at the corners, in pixels
 
 ---
 
+## Focus tilt
+[<i class="fa-solid fa-angles-up"></i> Focus tilt](../detailed/non_uniform/focus_tilt.md) lets the plane of focus lean, as with a tilt lens. One side of the frame focuses closer than the other, which can keep a whole floor sharp.
+
+Its parameters are **Amount** (how much the blur changes, in pixels, default 10) and **Angle** (the side that focuses closer, default -90 for the bottom).
+
+---
+
 ## Inverse non uniform in foreground
 The **Inverse Foreground** parameter is on by default. This is optically accurate. This is a technical story so the explanation can be found on the [<i class="fa-solid fa-circle-half-stroke"></i> Inverse foreground](../detailed/non_uniform/inverse_foreground.md) page. In simple terms it means the light rays inverse in the foreground with respect to the background.
 
