@@ -60,6 +60,9 @@ pub mod defocus {
         /// Lifts bright parts of the source before the blur
         #[cfg_attr(feature = "serde", serde(default))]
         pub highlight_boost: super::HighlightBoost,
+        /// Shapes the bokeh by the f-stop of the camera
+        #[cfg_attr(feature = "serde", serde(default))]
+        pub iris: super::Iris,
     }
 
     impl Default for Settings {
@@ -76,6 +79,7 @@ pub mod defocus {
                 proxy_scale: None,
                 gamma_correction: 1.0,
                 highlight_boost: super::HighlightBoost::default(),
+                iris: super::Iris::default(),
             }
         }
     }
@@ -512,6 +516,8 @@ pub mod post;
 /// Highlight boost settings.
 mod highlight_boost;
 pub use highlight_boost::HighlightBoost;
+mod iris;
+pub use iris::Iris;
 
 /// Settings object that contains all `OpenDefocus` settings.
 #[derive(Clone, Debug, PartialEq, Default)]

@@ -10,6 +10,8 @@ use std::ops::Range;
 const BARNDOOR_EDGE: f32 = 1.0e-5;
 /// CoC in pixels from which catseye and barndoors reach their full amount (`0.2` in the gather).
 const EFFECT_FULL_COC: f32 = 5.0;
+/// Share of the catseye from which its mask is fully there, as in the gather.
+const CATSEYE_MASK_SHARE: f32 = 0.125;
 /// Pixels from the radius to the end of the feather, and as many again for rounding.
 const RIM: f32 = 1.0;
 /// Squared length in lens pixels of one pixel along a row below which its columns are not worked out.
@@ -143,6 +145,8 @@ pub(super) struct Shape<'a> {
     pupil: Kernel,
     /// Whether all channels have the same kernel.
     uniform: bool,
+    /// Share of the catseye that the source has, which grows from where the effect starts.
+    catseye_share: f32,
     /// Size (x, y) in texels of the aperture image.
     texels: [f32; 2],
     /// Shimmer of the disc, `None` without.
@@ -177,6 +181,9 @@ impl<'a> Shape<'a> {
                 .shimmer
                 .as_ref()
                 .and_then(|pattern| pattern.of_disc(&lens.settings, coc)),
+            catseye_share: lens
+                .settings
+                .catseye_share(glam::Vec2::from_array(lens.real_position(source))),
             place: None,
         };
         // Neither factor is below one.
@@ -198,7 +205,9 @@ impl<'a> Shape<'a> {
             place.warps = [false, true].map(|front| self.warp(real, screen, front));
         }
         if self.effects.contains(NonUniformFlags::CATSEYE_ENABLED) {
-            place.catseye = self.catseye_centre(screen);
+            place.catseye = self
+                .catseye_centre(screen)
+                .map(|at| at * self.catseye_share);
         }
         if self.effects.contains(NonUniformFlags::BARNDOORS_ENABLED) {
             place.barndoors = self.barndoors(screen);
@@ -292,12 +301,13 @@ impl<'a> Shape<'a> {
             let aperture = kernel[axis] + centre[axis];
             length += aperture * aperture;
         }
-        let mask = 1.0 - length * 0.25;
-        if softness <= 0.0 {
+        let mask = 1.0 - length * self.lens.settings.catseye_edge;
+        let mask = if softness <= 0.0 {
             if mask > 0.0 { 1.0 } else { 0.0 }
         } else {
             (mask / (softness * 0.5)).clamp(0.0, 1.0)
-        }
+        };
+        1.0 + (mask - 1.0) * (self.catseye_share / CATSEYE_MASK_SHARE).min(1.0)
     }
 
     /// Returns the offset and the strength of the barndoors per axis for a source at `screen`.

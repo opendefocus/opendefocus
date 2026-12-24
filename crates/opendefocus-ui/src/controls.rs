@@ -9,6 +9,7 @@ use crate::{
 use opendefocus::datamodel::circle_of_confusion::{CameraData, WorldUnit};
 
 mod axial_aberration;
+mod iris;
 
 /// The controls of the post effects.
 mod post;
@@ -372,6 +373,7 @@ impl Viewer {
                         1.0..=70.0,
                         "filmback height (mm)",
                     );
+                    changed |= iris::controls(ui, &mut defocus.iris);
                 }
             });
         }
@@ -473,6 +475,8 @@ impl Viewer {
         changed |= ui.checkbox(&mut catseye.enable, "Enable catseye").changed();
         ui.add_enabled_ui(catseye.enable, |ui| {
             changed |= slider(ui, &mut catseye.amount, -2.0..=2.0, "catseye amount");
+            changed |= slider(ui, &mut catseye.start, 0.0..=1.0, "catseye start");
+            changed |= slider(ui, &mut catseye.end, 0.0..=1.0, "catseye end");
             changed |= ui
                 .checkbox(&mut catseye.inverse, "Inverse catseye")
                 .changed();

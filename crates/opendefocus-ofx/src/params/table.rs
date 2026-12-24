@@ -9,11 +9,15 @@ use super::{
 mod axial_aberration;
 /// Rows of the barndoors group.
 mod barndoors;
+/// Rows of the range of the catseye.
+mod catseye;
 mod coma;
 mod field_curvature;
 mod focus_tilt;
 mod highlight_boost;
 mod input_encoding;
+/// Rows of the iris group.
+mod iris;
 mod onion_rings;
 mod shimmer;
 mod vignetting;
@@ -264,6 +268,9 @@ pub const PARAMS: &[ParamDef] = &[
         group: "nonUniform",
         apply: |s, v| s.non_uniform.eclipsed_bokeh = boolean(v),
     },
+    iris::ENABLE,
+    iris::WIDE_OPEN,
+    iris::ROTATION,
     ParamDef {
         name: "bokehFilterType",
         label: "Filter Type",
@@ -509,6 +516,8 @@ pub const PARAMS: &[ParamDef] = &[
         group: "catseye",
         apply: |s, v| s.non_uniform.catseye.inverse = boolean(v),
     },
+    catseye::START,
+    catseye::END,
     axial_aberration::ENABLE,
     axial_aberration::AMOUNT,
     axial_aberration::COLORS,

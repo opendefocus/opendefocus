@@ -17,7 +17,7 @@ fn preview_params(
     (width, height): (u32, u32),
     is_bokeh: bool,
 ) -> PreviewParams {
-    let bokeh = &settings.bokeh;
+    let bokeh = &crate::iris::bokeh(settings);
     PreviewParams {
         dimensions: [
             width,

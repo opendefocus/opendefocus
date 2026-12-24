@@ -5,6 +5,7 @@ use crate::datamodel::{
     render::{Filter, FilterMode},
 };
 use crate::error::{Error, Result};
+use crate::iris;
 use crate::renders::resize::ResizeFilter;
 use glam::UVec2;
 use ndarray::{Array3, ArrayView3, s};
@@ -40,7 +41,7 @@ impl ApertureKey {
     ) -> Self {
         Self {
             filter: filter.cloned(),
-            bokeh: settings.bokeh,
+            bokeh: iris::bokeh(settings),
             filter_settings: settings.render.filter,
             max_size,
             single_level,
@@ -82,7 +83,7 @@ pub(crate) fn prepare_filter_image(
         let resolution =
             UVec2::new(resolution[2] - resolution[0], resolution[3] - resolution[1]).as_usizevec2();
         let mut image = Array3::zeros((resolution.y, resolution.x, channels));
-        bokeh_creator::Renderer::render_to_array_f32(settings.bokeh, &mut image.view_mut());
+        bokeh_creator::Renderer::render_to_array_f32(iris::bokeh(settings), &mut image.view_mut());
         resize_array_dimensions(&image.view(), PROCESSING_CHANNEL_COUNT)?
     };
 
@@ -109,6 +110,7 @@ fn resize_array_dimensions(array: &ArrayView3<f32>, dimensions: usize) -> Result
 /// Tests for filter preparation.
 mod tests {
     use super::*;
+    use crate::datamodel::{circle_of_confusion::CameraData, defocus::DefocusMode};
 
     #[test]
     /// Verifies the aperture key is equal for equal inputs and changes with each input the aperture is built from.
@@ -208,6 +210,24 @@ mod tests {
             prepare_filter_image(Some(custom), &settings, 4, 4),
             Err(Error::InvalidChannelCount)
         ));
+    }
+
+    #[test]
+    /// Verifies a cached aperture is not used again after the f-stop changed the shape that the iris gives it.
+    fn the_f_stop_of_an_iris_changes_the_aperture() {
+        let key = |f_stop: f32, iris: bool| {
+            let mut settings = Settings::default();
+            settings.defocus.set_defocus_mode(DefocusMode::Depth);
+            settings.defocus.iris.enable = iris;
+            settings.defocus.circle_of_confusion.camera_data = Some(CameraData {
+                f_stop,
+                ..CameraData::default()
+            });
+            ApertureKey::new(None, &settings, 8, false)
+        };
+        assert_eq!(key(2.0, true), key(2.0, true));
+        assert_ne!(key(2.0, true), key(2.8, true));
+        assert_eq!(key(2.0, false), key(2.8, false));
     }
 
     #[test]

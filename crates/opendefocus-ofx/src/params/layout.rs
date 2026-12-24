@@ -73,6 +73,12 @@ pub const GROUPS: &[GroupDef] = &[
         parent: None,
     },
     GroupDef {
+        name: "iris",
+        label: "Iris",
+        page: "pageCamera",
+        parent: None,
+    },
+    GroupDef {
         name: "bokeh",
         label: "Bokeh",
         page: "pageBokeh",

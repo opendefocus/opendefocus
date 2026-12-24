@@ -12,6 +12,8 @@ mod coma;
 mod error;
 /// Bend of the plane of focus towards the corners.
 mod focus_shape;
+/// What the f-stop does to the bokeh shape.
+mod iris;
 #[cfg(feature = "wgpu")]
 /// Embedded WGSL shader sources and the kernel constants that name them.
 mod kernel;

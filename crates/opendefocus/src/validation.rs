@@ -107,6 +107,13 @@ pub fn validate_adaptive_settings(settings: &datamodel::Settings) -> Result<()> 
         return reject("lens center must be finite");
     }
     validate_highlight_boost(&defocus.highlight_boost)?;
+    let iris = &defocus.iris;
+    if iris.enable && !(iris.wide_open_f_stop.is_finite() && iris.wide_open_f_stop > 0.0) {
+        return reject("wide open f-stop must be positive and finite");
+    }
+    if iris.enable && !iris.rotation_per_stop.is_finite() {
+        return reject("iris rotation must be finite");
+    }
     validate_lens_effects(&settings.non_uniform)?;
     validate_post_effects(&settings.post)
 }
@@ -300,6 +307,13 @@ fn validate_lens_effects(lens: &datamodel::non_uniform::Settings) -> Result<()> 
     }
     if lens.catseye.enable && (!lens.catseye.gamma.is_finite() || lens.catseye.gamma <= 0.0) {
         return reject("catseye gamma must be positive");
+    }
+    if lens.catseye.enable
+        && ![lens.catseye.start, lens.catseye.end]
+            .iter()
+            .all(|distance| distance.is_finite() && *distance >= 0.0)
+    {
+        return reject("catseye start and end must be finite and nonnegative");
     }
     if lens.barndoors.enable && !lens.barndoors.amount.is_finite() {
         return reject("barndoor amount must be finite");

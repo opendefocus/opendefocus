@@ -24,6 +24,14 @@ pub struct Catseye {
     pub inverse_foreground: bool,
     /// Flag indicating whether the effect should be relative to screen size
     pub relative_to_screen: bool,
+    /// Distance from the lens centre, over half the frame diagonal, up to which the bokeh is whole: 0 is the centre, 1 the
+    /// corners of a centred lens
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub start: f32,
+    /// Distance from which the effect is as strong as without `start`. It grows evenly in between, and at once where this
+    /// is not above `start`
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub end: f32,
 }
 
 impl Default for Catseye {
@@ -36,6 +44,8 @@ impl Default for Catseye {
             inverse: false,
             inverse_foreground: true,
             relative_to_screen: false,
+            start: 0.0,
+            end: 0.0,
         }
     }
 }
