@@ -192,7 +192,7 @@ fn caught_light(
 ///
 /// # Errors
 /// Returns an error when the render fails.
-async fn blurred_layer(
+pub(super) async fn blurred_layer(
     runner: &WgpuRunner,
     mut layer: Array3<f32>,
     region: &IVector4,
@@ -205,6 +205,13 @@ async fn blurred_layer(
             render_region: *region,
         };
         let limit = adaptive_block_pixel_limit(runner);
+        let filter = filter.map(|image| {
+            if water::turns_bokeh(settings) {
+                image.slice_move(s![..;-1, ..;-1, ..])
+            } else {
+                image
+            }
+        });
         render_picture(runner, &specs, &blur, layer.view_mut(), None, filter, limit).await?;
     }
     Ok(layer)

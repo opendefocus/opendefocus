@@ -83,7 +83,7 @@ How dark the rims of the drops are. 1 is a real drop, whose rim only shows a fai
 ![Dark edges at 0, 0.4 and 1](../assets/water_drops_edges.jpg)
 
 ### Automatic Blur
-On by default. The drops are blurred as much as the focus would blur a pane of glass in front of the lens. The drops take the shape and the lens effects of your bokeh.
+On by default. The drops are blurred as much as the focus would blur a pane of glass in front of the lens. The drops take the shape and the lens effects of your bokeh, upside down like anything else in front of the focus (see [Inverse foreground](./non_uniform/inverse_foreground.md)).
 
 * **With depth**, the drops get the same blur as anything in your scene at **Distance** would get, limited by **Max Size**. When you focus closer, they get sharper.
 * **With depth that holds blur sizes** (math set to Direct), the focus is not known, so the drops get **Max Size**.
