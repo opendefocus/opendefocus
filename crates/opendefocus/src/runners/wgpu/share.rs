@@ -24,12 +24,14 @@ impl WgpuRunner {
     /// Returns a runner on the same device, with the same pipelines and kept transfer buffers.
     ///
     /// What a render works out stays separate: runners with other settings would replace each other's apertures,
-    /// shimmer pattern and topology on every frame, and an unfinished pass must fail the render that submitted it.
+    /// shimmer pattern, lens dirt and topology on every frame, and an unfinished pass must fail the render that submitted it.
     pub(crate) fn share(&self) -> Self {
         Self {
             integral_topology_cache: Arc::default(),
             aperture_cache: Arc::default(),
             shimmer: Arc::default(),
+            dirt: None,
+            kept_dirt: Arc::default(),
             ..self.with_own_checks()
         }
     }

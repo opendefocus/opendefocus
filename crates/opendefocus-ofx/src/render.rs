@@ -41,6 +41,8 @@ const CLIP_SOURCE: &core::ffi::CStr = c"Source";
 const CLIP_DEPTH: &core::ffi::CStr = c"Depth";
 /// Name of the optional clip that carries the bokeh image for the Image filter type.
 const CLIP_BOKEH: &core::ffi::CStr = c"Bokeh";
+/// Name of the clip with the dirt on the lens.
+const CLIP_LENS_DIRT: &core::ffi::CStr = c"LensDirt";
 /// Name of the output clip the render writes into.
 const CLIP_OUTPUT: &core::ffi::CStr = c"Output";
 

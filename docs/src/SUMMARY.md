@@ -36,6 +36,7 @@
       - [Spherical aberration](./detailed/non_uniform/spherical_aberration.md)
       - [Coma](./detailed/non_uniform/coma.md)
       - [Shimmer](./detailed/non_uniform/shimmer.md)
+      - [Lens dirt](./detailed/non_uniform/lens_dirt.md)
       - [Field curvature](./detailed/non_uniform/field_curvature.md)
       - [Focus tilt](./detailed/non_uniform/focus_tilt.md)
       - [Inverse foreground](./detailed/non_uniform/inverse_foreground.md)

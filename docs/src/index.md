@@ -58,6 +58,7 @@ Looking for specific features? Look at the [detailed](./detailed.md) section whi
   * [Spherical aberration](https://opendefocus.github.io/opendefocus/detailed/non_uniform/spherical_aberration.html)
   * [Coma](https://opendefocus.github.io/opendefocus/detailed/non_uniform/coma.html)
   * [Shimmer](https://opendefocus.github.io/opendefocus/detailed/non_uniform/shimmer.html)
+  * [Lens dirt](https://opendefocus.github.io/opendefocus/detailed/non_uniform/lens_dirt.html)
   * [Field curvature](https://opendefocus.github.io/opendefocus/detailed/non_uniform/field_curvature.html)
   * [Focus tilt](https://opendefocus.github.io/opendefocus/detailed/non_uniform/focus_tilt.html)
   * [Inversed bokehs in foreground](https://opendefocus.github.io/opendefocus/detailed/non_uniform/inverse_foreground.html)

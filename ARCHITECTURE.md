@@ -286,6 +286,30 @@ The size is a share of `settings.render.resolution.x`, so proxies and ROIs match
   the fold.
 - With axial aberration every channel has a disc of another size, and so another coma (`channel_warp`). Those renders are the slowest.
 
+## Lens dirt
+
+- Model (`dirt_transmission` in `adaptive_convolution.wgsl`): a ray from a source at `s` to the pixel `x` passes the pupil
+  at `a = (s - x) / coc`, with the signed CoC, which turns the image by half a turn in front of focus. The dirt sits in front of
+  the pupil, so the ray crosses it at `size * a + shift * h`, with `h` the place of `s` in the frame. Half the shorter side of the
+  image is one unit. A 2D frame lies on no side of the focus and keeps the image upright.
+- Dirt takes light away, so it weighs the sums of the colours and never the weights they are divided by: those would divide it out
+  again. Coverage stays as well, or a dirty foreground would let the background through. It fades in with the radius as shimmer does.
+- With axial aberration each colour reads the glass at its own radius. Astigmatism and coma bend the ray before it is read.
+- `lens_dirt.rs` builds the mips on the CPU, because every texel also holds the standard deviation of what it covers in its alpha.
+  A gather over clean glass then costs nothing extra: nodes are accepted there as without dirt. Images over 2048 texels are
+  reduced, and the texture is kept while the image stays the same.
+- A node is opened where `(spread + DIRT_EVEN_SPREAD) * deviation` exceeds `DIRT_NODE_TOLERANCE`. The second part is needed because
+  the filtered image reaches past the borders of a node, which errs also where the colour is even. Accurate on a ramp of 60
+  pixels of radius with 120 lights and a dusty image, against opening every node (1318 ms), 1080p on an M1 Max; off takes 166 ms:
+
+  | even spread, tolerance | p99 / p99.99 / largest error | ms |
+  | --- | --- | --- |
+  | 0, 0.003 | 0.39 % / 2.63 % / 13.2 % | 277 |
+  | 0.05, 0.003 | 0.37 % / 0.81 % / 2.0 % | 408 |
+  | **0.1, 0.003** | 0.19 % / 0.39 % / 1.0 % | 451 |
+  | 0.2, 0.003 | 0.08 % / 0.19 % / 0.5 % | 487 |
+  | 0.2, 0.01 | 0.38 % / 0.72 % / 1.6 % | 406 |
+
 ## Shimmer
 
 - Model (`shimmer_weight` in `adaptive_convolution.wgsl`): a source at `s` that reaches the pixel `x`

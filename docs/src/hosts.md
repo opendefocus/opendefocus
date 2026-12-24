@@ -115,6 +115,7 @@ Large **Size** values and large frames cost more.
 - **The plugin does not show up.** Restart the host after copying the bundle, and check the folder in the table above.
 - **"Rendering Failed" (Natron) or a black frame.** The reason is in the host's log. A common one is Depth mode with nothing connected to **Depth**: the log says "Depth clip is not connected".
 - **"Bokeh clip is not connected".** Filter Type is set to Image with nothing connected to **Bokeh**. Connect an image, or pick another filter type.
+- **"LensDirt clip is not connected".** Lens Dirt is enabled with nothing connected to **LensDirt**. Connect an image, or turn it off.
 - **Bokeh image looks stretched or small.** The image is used at the size the host delivers. Resolve 21.0.0 delivers it at its own size (checked with a 512×512 image on a 1920×822 Source). If another host scales the image to the Source format, the shape is stretched, and padding it back to the Source format makes it small, because the longer side spans the blur.
 - **Natron layers.** Only RGBA is processed. Layer selectors are ignored.
 - **Camera input.** The optional Camera input only exists in hosts that provide the Nuke camera extension. In Natron and Resolve use the parameters on the **Camera** tab.

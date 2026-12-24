@@ -39,6 +39,9 @@ pub enum Error {
     /// No filter image was supplied although the `image` filter mode is selected.
     #[error("No filter image provided but the image filter mode is selected")]
     NoFilterProvided,
+    /// Lens dirt is enabled but the renderer has no image of the dirt.
+    #[error("No lens dirt image provided but lens dirt is enabled")]
+    NoLensDirtProvided,
     /// Focal plane setup is only defined for depth-based rendering, not 2D.
     #[error("Focal plane setup is only available for depth-based operations, not 2D")]
     FocalPlaneOverlayWhile2D,

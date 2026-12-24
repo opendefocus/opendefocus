@@ -28,7 +28,7 @@ No piece of glass is perfectly even. Polishing and moulding leave tiny bumps on 
 > The thick lines mark the part of the glass that each lamp uses. When a lamp moves, that part moves along, and the bands drift through its disc.
 
 > [!TIP]
-> Shimmer is not the only texture in real bokeh. *Onion rings* are the circles that the mould of an aspherical lens leaves, and dust shows as small dark spots. Those are not part of this effect, but you can paint them in a custom bokeh image.
+> Shimmer is not the only texture in real bokeh. *Onion rings* are the circles that the mould of an aspherical lens leaves, and dust shows as small dark spots. [Lens dirt](./lens_dirt.md) adds the dust, and the [bokeh settings](../bokeh.md) the rings.
 
 ---
 

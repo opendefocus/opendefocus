@@ -82,6 +82,15 @@ Its parameters are **Amount** (0 to 1, default 0.6), **Color** (tint of the band
 
 ---
 
+## Lens dirt
+[<i class="fa-solid fa-hand-sparkles"></i> Lens dirt](../detailed/non_uniform/lens_dirt.md) shows dust, hairs and scratches on the front of the lens inside the bokeh. It takes them from an image that you connect to the **LensDirt** input: white is clean glass, black blocks the light.
+
+Its parameters are **Amount** (0 to 1, default 1), **Size** (the part of the image in one bokeh, default 0.5) and **Shift** (how far the marks move from the centre of the frame to a corner, default 0.5).
+
+![Lens dirt](../assets/lens_dirt_on.jpg)
+
+---
+
 ## Field curvature
 [<i class="fa-solid fa-circle-dot"></i> Field curvature](../detailed/non_uniform/field_curvature.md) focuses the corners of the image at another distance than the centre, as many old lenses do.
 

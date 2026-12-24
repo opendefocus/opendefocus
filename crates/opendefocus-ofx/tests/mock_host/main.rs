@@ -92,6 +92,7 @@ mod hardware;
 mod host;
 mod image_effect_suite;
 mod input_encoding;
+mod lens_dirt;
 mod lens_presets;
 mod lifecycle;
 mod memory_thread_message;

@@ -15,6 +15,8 @@ mod discs;
 mod gather;
 /// Integral tree construction on the GPU.
 mod integral_trees;
+/// The dirt on the front glass as a texture.
+mod lens_dirt;
 /// Near map upload.
 mod near_map;
 /// Compute pipeline creation for the adaptive shaders.
@@ -52,7 +54,8 @@ pub(crate) use discs::{Disc, DiscScene};
 pub(crate) use gather::GATHER_OUTPUT_CHANNELS;
 use gather::GatherPipelines;
 use pipelines::{
-    LensSpecialization, NEAR_MAP_BINDING, SHIMMER_BINDING, SHIMMER_SAMPLER_BINDING, eclipses_bokeh,
+    DIRT_BINDING, DIRT_SAMPLER_BINDING, LensSpecialization, NEAR_MAP_BINDING, SHIMMER_BINDING,
+    SHIMMER_SAMPLER_BINDING, eclipses_bokeh,
 };
 use recorder::{PassRecorder, UncheckedPasses};
 pub(crate) use summary::GatherLayers;
@@ -248,6 +251,11 @@ pub struct WgpuRunner {
     aperture_cache: std::sync::Arc<std::sync::Mutex<Vec<CachedAperture>>>,
     /// Last shimmer pattern uploaded and its softness, reused while that is unchanged. Clones of the runner share it.
     shimmer: std::sync::Arc<std::sync::Mutex<Option<(f32, shimmer::ShimmerPattern)>>>,
+    /// Dirt on the front glass, when the renderer was given an image of it.
+    dirt: Option<lens_dirt::DirtTexture>,
+    /// Last dirt image uploaded, reused while it is unchanged. Clones of the runner share it.
+    kept_dirt:
+        std::sync::Arc<std::sync::Mutex<Option<(ndarray::Array3<f32>, lens_dirt::DirtTexture)>>>,
     /// Accurate gather for streamed source cores, built on first use.
     adaptive_convolution_stream_high: std::sync::Arc<
         std::sync::Mutex<std::collections::HashMap<LensSpecialization, wgpu::ComputePipeline>>,
@@ -545,6 +553,8 @@ impl WgpuRunner {
             integral_topology_cache: std::sync::Arc::default(),
             aperture_cache: std::sync::Arc::default(),
             shimmer: std::sync::Arc::default(),
+            dirt: None,
+            kept_dirt: std::sync::Arc::default(),
             adaptive_convolution_stream_high: std::sync::Arc::default(),
             adaptive_stream_compact: std::sync::Arc::default(),
             adaptive_preview: std::sync::Arc::default(),

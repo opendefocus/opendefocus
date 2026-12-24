@@ -18,6 +18,8 @@ const SLOT_NAME_WIDTH: f32 = 200.0;
 /// Widest a file name in an input slot is drawn in the compact (phone) layout, in points, so
 /// two slots fit on a row.
 const COMPACT_SLOT_NAME_WIDTH: f32 = 80.0;
+/// Widest file name in the lens dirt slot of the settings panel, in points.
+const LENS_DIRT_NAME_WIDTH: f32 = 120.0;
 /// Distance of the floating view controls from the canvas corner, in points.
 const VIEW_CONTROLS_INSET: f32 = 10.0;
 
@@ -91,6 +93,21 @@ impl Viewer {
         match input_slot(ui, "Filter", self.filter_name.as_deref(), true, name_width) {
             SlotAction::Load => self.pick_file(Job::Filter),
             SlotAction::Clear => self.send(Job::ClearFilter),
+            SlotAction::None => {}
+        }
+    }
+
+    /// Draws the slot of the image of the dirt on the lens and acts on its clicks.
+    pub(crate) fn lens_dirt_slot(&mut self, ui: &mut egui::Ui) {
+        match input_slot(
+            ui,
+            "Dirt image",
+            self.lens_dirt_name.as_deref(),
+            true,
+            LENS_DIRT_NAME_WIDTH,
+        ) {
+            SlotAction::Load => self.pick_file(Job::LensDirt),
+            SlotAction::Clear => self.send(Job::ClearLensDirt),
             SlotAction::None => {}
         }
     }

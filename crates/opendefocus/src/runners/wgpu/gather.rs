@@ -356,6 +356,8 @@ impl WgpuRunner {
             shimmer_sampler: shimmer
                 .as_ref()
                 .map_or(&sampler, |pattern| &pattern.sampler),
+            dirt_view: self.dirt.as_ref().map_or(&source_view, |dirt| &dirt.view),
+            dirt_sampler: self.dirt.as_ref().map_or(&sampler, |dirt| &dirt.sampler),
         };
         let pipelines = self.gather_pipeline(
             use_integrals,

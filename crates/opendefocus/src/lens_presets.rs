@@ -56,8 +56,8 @@ impl LensPreset {
     /// Sets everything on the Bokeh, Non-uniform and Post tabs of `settings` to this look, whatever it was. What the
     /// look does not use goes back to its default.
     ///
-    /// Everything else keeps its value: size, focus with its tilt, camera with its iris, eclipsed bokeh, highlight
-    /// boost, quality, and the frame of the water drops and of the wet lens, which the host's time decides.
+    /// Everything else keeps its value: size, focus with its tilt, camera with its iris, eclipsed bokeh, lens dirt,
+    /// highlight boost, quality, and the frame of the water drops and of the wet lens, which the host's time decides.
     pub fn apply(&self, settings: &mut Settings) {
         let defaults = Settings::default();
         settings.bokeh = defaults.bokeh;
@@ -65,6 +65,7 @@ impl LensPreset {
         settings.non_uniform = non_uniform::Settings {
             focus_tilt: settings.non_uniform.focus_tilt,
             eclipsed_bokeh: settings.non_uniform.eclipsed_bokeh,
+            lens_dirt: settings.non_uniform.lens_dirt,
             ..defaults.non_uniform
         };
         let (drops_frame, wet_frame) = (
@@ -288,6 +289,7 @@ mod tests {
         lens.inverse_foreground = false;
         lens.eclipsed_bokeh = true;
         lens.focus_tilt.enable = true;
+        lens.lens_dirt.enable = true;
         settings.defocus.circle_of_confusion.size = 42.0;
         settings.defocus.iris.enable = true;
         settings.defocus.highlight_boost.enable = true;
@@ -321,6 +323,8 @@ mod tests {
             assert_eq!(post, fresh.post, "{name}");
             let mut lens = changed.non_uniform;
             assert!(lens.eclipsed_bokeh && lens.focus_tilt.enable, "{name}");
+            assert!(lens.lens_dirt.enable, "{name}");
+            lens.lens_dirt = fresh.non_uniform.lens_dirt;
             lens.eclipsed_bokeh = false;
             lens.focus_tilt = fresh.non_uniform.focus_tilt;
             assert_eq!(lens, fresh.non_uniform, "{name}");

@@ -318,6 +318,10 @@ mod tests {
         "focusTiltEnable",
         "focusTiltAmount",
         "focusTiltAngle",
+        "lensDirtEnable",
+        "lensDirtAmount",
+        "lensDirtSize",
+        "lensDirtShift",
     ];
 
     /// Checks that a preset writes every parameter of the Bokeh, Non-Uniform and Post tabs, but for those it leaves

@@ -23,6 +23,7 @@ are returned as errors; the renderer does not switch algorithms.
 Inputs support PNG, JPEG, TIFF, EXR and Radiance HDR. Color and custom bokeh are
 loaded as f32 RGBA; depth uses the red channel verbatim and must match the color
 size. `--depth` supplies depth for depth mode; `--bokeh` supplies an image filter.
+`--lens-dirt` supplies the image of the dirt on the lens, of any size, and enables lens dirt.
 2D mode, image and generated apertures, non-square pixels, non-uniform lens
 effects, and striped rendering use the same public renderer.
 `--quality unified` (the default) renders occlusion edges, focus transitions and

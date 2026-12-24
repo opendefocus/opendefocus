@@ -1,6 +1,8 @@
 //! Draws the bright discs of Unified: sums the weights of every disc, then adds the discs up per pixel, in bands of
 //! rows, with the lens functions of the gather shader.
-use super::pipelines::{SHIMMER_BINDING, SHIMMER_SAMPLER_BINDING};
+use super::pipelines::{
+    DIRT_BINDING, DIRT_SAMPLER_BINDING, SHIMMER_BINDING, SHIMMER_SAMPLER_BINDING,
+};
 use super::{
     Bindable, GatherParams, LensSpecialization, NEAR_MAP_BINDING, WgpuRunner, buffer_entry,
     disc_shift, view_entry,
@@ -311,6 +313,18 @@ impl WgpuRunner {
                 buffer_entry(24, &lists as &dyn Bindable),
                 view_entry(25, &coc),
                 buffer_entry(26, &front),
+                view_entry(
+                    DIRT_BINDING,
+                    self.dirt.as_ref().map_or(&coc, |dirt| &dirt.view),
+                ),
+                wgpu::BindGroupEntry {
+                    binding: DIRT_SAMPLER_BINDING,
+                    resource: wgpu::BindingResource::Sampler(
+                        self.dirt
+                            .as_ref()
+                            .map_or(&bindings.sampler, |dirt| &dirt.sampler),
+                    ),
+                },
             ];
             let layer = self.draw_band(&bindings, &pipelines, &params, &own).await?;
             add_layer(render.slice_mut(s![rows, columns, ..]), &layer);

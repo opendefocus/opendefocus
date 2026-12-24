@@ -12,6 +12,8 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use image::ImageFormat;
+#[cfg(feature = "gpu")]
+use ndarray::Array2;
 use ndarray::s;
 use opendefocus::{
     OpenDefocusRenderer,
@@ -33,6 +35,21 @@ pub async fn run(args: Args) -> Result<()> {
         return Ok(());
     }
     anyhow::bail!("GPU unavailable: CLI was built without the gpu feature");
+}
+
+/// Loads the depth map of an image of `size` (height and width) from the first channel of the file at `path`.
+///
+/// # Errors
+///
+/// Returns an error if the file cannot be loaded or its size differs from the image.
+#[cfg(feature = "gpu")]
+fn load_depth(path: &Path, size: (usize, usize)) -> Result<Array2<f32>> {
+    let depth = load(path)?.slice(s![.., .., 0]).to_owned();
+    ensure!(
+        depth.dim() == size,
+        "Depth must have the same dimensions as color"
+    );
+    Ok(depth)
 }
 
 /// Runs one render from validated arguments: loads inputs, renders `--repeat` frames,
@@ -70,15 +87,8 @@ pub async fn run(args: Args) -> Result<()> {
     let (height, width, _) = source.dim();
     let depth = args
         .depth
-        .as_ref()
-        .map(|path| -> Result<_> {
-            let depth = load(path)?.slice(s![.., .., 0]).to_owned();
-            ensure!(
-                depth.dim() == (height, width),
-                "Depth must have the same dimensions as color"
-            );
-            Ok(depth)
-        })
+        .as_deref()
+        .map(|path| load_depth(path, (height, width)))
         .transpose()?;
     let filter = args.bokeh.as_ref().map(|path| load(path)).transpose()?;
     ensure!(
@@ -91,6 +101,11 @@ pub async fn run(args: Args) -> Result<()> {
             || settings.render.filter.mode() != FilterMode::Image
             || filter.is_some(),
         "Image filter mode requires --bokeh"
+    );
+    let dirt = args.lens_dirt.as_ref().map(|path| load(path)).transpose()?;
+    ensure!(
+        !settings.non_uniform.lens_dirt.enable || dirt.is_some(),
+        "Lens dirt requires --lens-dirt"
     );
     settings.render.resolution = UVector2 {
         x: width as u32,
@@ -105,7 +120,10 @@ pub async fn run(args: Args) -> Result<()> {
     }
     let load_ms = load_start.elapsed().as_secs_f64() * 1000.0;
     let init_start = Instant::now();
-    let renderer = OpenDefocusRenderer::new(&mut settings).await?;
+    let mut renderer = OpenDefocusRenderer::new(&mut settings).await?;
+    if let Some(dirt) = &dirt {
+        renderer = renderer.with_lens_dirt(dirt)?;
+    }
     let initialization_ms = init_start.elapsed().as_secs_f64() * 1000.0;
     let stripe_height = match args.render_mode {
         RenderMode::Full => None,
@@ -184,6 +202,7 @@ pub async fn run(args: Args) -> Result<()> {
         "classifier_diagnostic": args.classifier_overlay.is_some(),
         "preview": args.preview,
         "device": settings.render.device_name, "input": input, "depth": args.depth, "bokeh": args.bokeh,
+        "lens_dirt": args.lens_dirt,
         "output": output_path, "width": width, "height": height, "stripe_height": stripe_height,
         "load_ms": load_ms, "initialization_ms": initialization_ms, "frames": frames,
         "save_ms": save_start.elapsed().as_secs_f64() * 1000.0,
@@ -213,6 +232,7 @@ fn validate_paths(args: &Args, input: &Path, output: &Path) -> Result<()> {
         Some(input),
         args.depth.as_deref(),
         args.bokeh.as_deref(),
+        args.lens_dirt.as_deref(),
         args.settings.as_deref(),
     ]
     .into_iter()
