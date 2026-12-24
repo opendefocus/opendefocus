@@ -24,7 +24,10 @@ const MIN_ASTIGMATIC_SQUEEZE: f32 = 0.25;
 const MIN_RADIUS: f32 = 2.0;
 /// Luma difference to the neighbour average at which scattering starts, and the one at which a pixel is scattered entirely.
 const START_DIFF: f32 = 1.0;
+/// The same for a light wider than a pixel. Its discs add up, so the squares of the samples show for a dimmer one too.
+const START_LIGHT_DIFF: f32 = 0.2;
 /// One scattered highlight.
+#[derive(Clone, Default)]
 pub(super) struct Highlight {
     /// Pixel row.
     y: usize,
@@ -36,6 +39,10 @@ pub(super) struct Highlight {
     coc: f32,
     /// Premultiplied RGBA to spread over the disc.
     rgba: [f32; 4],
+    /// Whether it is part of a light of several pixels, whose discs overlap so much that one per 2x2 block is enough.
+    wide: bool,
+    /// Rows and columns from the middle of the pixel to the middle of the disc, less than one.
+    shift: [f32; 2],
 }
 
 /// Returns the luma of one pixel.
@@ -85,6 +92,9 @@ pub(super) fn extract(
 /// Such dim discs changed no visible pixel on the HDR fixture but cost about a tenth of Fast's frame at large blur.
 const MIN_DISC_SHARE: f32 = 0.15;
 
+/// Largest CoC difference in pixels within a 2x2 block of a light that draws one disc.
+const SAME_DEPTH: f32 = 0.5;
+
 /// Moves half-size `highlights` onto the full-size `source`, to be drawn there with sharp edges: the energy of each
 /// is shared over the pixels of its 2x2 block by their brightness (see [`MIN_DISC_SHARE`]), and each pixel draws its own disc with its own CoC,
 /// limited to `max_radius`, as a lens draws every source point. Half-size pixel `(y, x)` covers the block from
@@ -121,11 +131,14 @@ pub(super) fn at_full_size(
             } else {
                 [0.25; 4]
             };
+            if let Some(disc) = light_disc(&highlight, source, pixels, shares, max_radius) {
+                return vec![disc];
+            }
             pixels
                 .into_iter()
                 .zip(shares)
                 .filter(|&(_, share)| share > 0.0)
-                .map(move |((y, x), share)| {
+                .map(|((y, x), share)| {
                     let coc = source.coc[[y, x]];
                     Highlight {
                         y,
@@ -133,10 +146,73 @@ pub(super) fn at_full_size(
                         radius: coc.abs().min(max_radius),
                         coc,
                         rgba: highlight.rgba.map(|value| 4.0 * value * share),
+                        ..Highlight::default()
                     }
                 })
+                .collect()
         })
         .collect()
+}
+
+/// Returns the one disc that stands for a 2x2 block of a light of several pixels: at the middle of its brightness, with
+/// the mean CoC, where `shares` are those of the `pixels` in the brightness. `None` for a point, or when the pixels lie
+/// at different depths.
+fn light_disc(
+    highlight: &Highlight,
+    source: &SourceFrame,
+    pixels: [(usize, usize); 4],
+    shares: [f32; 4],
+    max_radius: f32,
+) -> Option<Highlight> {
+    let cocs = pixels.map(|pixel| source.coc[pixel]);
+    let near = cocs.into_iter().fold(f32::MIN, f32::max);
+    let far = cocs.into_iter().fold(f32::MAX, f32::min);
+    if !highlight.wide || near - far > SAME_DEPTH {
+        return None;
+    }
+    let mean = |values: [f32; 4]| values.iter().zip(shares).map(|(v, share)| v * share).sum();
+    let coc: f32 = mean(cocs);
+    let (y, x) = pixels[0];
+    Some(Highlight {
+        y,
+        x,
+        shift: [
+            mean(pixels.map(|pixel| (pixel.0 - y) as f32)),
+            mean(pixels.map(|pixel| (pixel.1 - x) as f32)),
+        ],
+        radius: coc.abs().min(max_radius),
+        coc,
+        rgba: highlight.rgba.map(|value| 4.0 * value),
+        wide: true,
+    })
+}
+
+/// Distances in half-size pixels at which the surroundings of a light wider than a pixel are looked up.
+const LIGHT_REACHES: [usize; 3] = [2, 4, 8];
+/// Smallest disc radius, in widths of the light, for which the light is drawn as discs.
+const MIN_DISC_WIDTHS: f32 = 3.0;
+
+/// Returns the luma around the light that pixel `(y, x)` of `rgba` belongs to: the brightest of two opposite pixels on
+/// the darkest axis, at the distance where that is darkest. A pixel of a large bright area has such a pixel on one side
+/// at most, and gets a luma like its own. So does a pixel that stands out only because what lies around it is more
+/// transparent: only the colour of a highlight becomes a disc, and its alpha would no longer match.
+fn around_light(rgba: &Array3<f32>, radius: f32, y: usize, x: usize) -> f32 {
+    let (height, width, _) = rgba.dim();
+    let (here, alpha) = (luma(rgba, y, x), rgba[[y, x, ALPHA]]);
+    let behind = |row: usize, column: usize| {
+        let missing = (1.0 - rgba[[row, column, ALPHA]] / alpha.max(f32::MIN_POSITIVE)).max(0.0);
+        luma(rgba, row, column) + here * missing * f32::from(alpha > 0.0)
+    };
+    LIGHT_REACHES
+        .into_iter()
+        .take_while(|&reach| MIN_DISC_WIDTHS * reach as f32 <= radius)
+        .filter(|&reach| y >= reach && x >= reach && y + reach < height && x + reach < width)
+        .map(|reach| {
+            let across = behind(y, x - reach).max(behind(y, x + reach));
+            let along = behind(y - reach, x).max(behind(y + reach, x));
+            across.min(along)
+        })
+        .fold(f32::INFINITY, f32::min)
 }
 
 /// Returns the highlight that pixel `(y, x)` of `rgba` scatters, if any: see [`extract`]. `y` and `x` must not lie on the frame edge.
@@ -158,7 +234,10 @@ fn highlight_at(
         luma(rgba, y, x - 1),
         luma(rgba, y, x + 1),
     );
-    let share = ((here - around) / START_DIFF - 1.0).clamp(0.0, 1.0);
+    let point = ((here - around) / START_DIFF - 1.0).clamp(0.0, 1.0);
+    let light =
+        ((here - around_light(rgba, radius, y, x)) / START_LIGHT_DIFF - 1.0).clamp(0.0, 1.0);
+    let share = point.max(light);
     if share <= 0.0 {
         return None;
     }
@@ -167,6 +246,8 @@ fn highlight_at(
         x,
         radius,
         coc: coc[[y, x]],
+        wide: light > point,
+        shift: [0.0; 2],
         // Only the colour is scattered. A disc that took the alpha too drew it sharply, while the alpha the normalised
         // gather lost spread over its soft half-size kernel, so alpha around a highlight in an opaque area ranged from
         // 0.96 to 1.08. The highlight's opacity belongs to its surface and stays in the gather.
@@ -238,7 +319,7 @@ fn disc(highlight: &Highlight, canvas: &Canvas<'_>, front: Option<&Foreground<'_
     let (y, x) = (highlight.y, highlight.x);
     let [red, green, blue, _] = highlight.rgba;
     Disc {
-        source: [x as f32, y as f32],
+        source: [x as f32 + highlight.shift[1], y as f32 + highlight.shift[0]],
         // The lens divides offsets by the radius.
         radius: highlight
             .radius
@@ -289,6 +370,9 @@ pub(super) fn astigmatic_stretch(amount: f32, strength: f32) -> f32 {
 #[cfg(test)]
 /// Hardware tests for the discs.
 mod disc_tests;
+#[cfg(test)]
+/// Hardware test of lights of several pixels in both qualities.
+mod light_tests;
 #[cfg(test)]
 /// Tests for the search for highlights.
 mod tests;

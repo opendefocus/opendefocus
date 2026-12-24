@@ -32,6 +32,7 @@ fn full_size_discs_follow_each_pixel() {
         radius: 4.0,
         coc: 4.0,
         rgba: [1.0; 4],
+        ..Highlight::default()
     };
     let full = at_full_size(vec![half], &source, [0, 0], 30.0);
     let discs: Vec<_> = full
@@ -86,7 +87,7 @@ fn a_small_cluster_is_scattered_whole() {
 #[test]
 /// Pixels that are dim or have a small disc stay with the gather.
 fn other_pixels_are_left_alone() {
-    for (radius, peak) in [(6.0, 0.5), (1.0, 40.0)] {
+    for (radius, peak) in [(6.0, 0.15), (1.0, 40.0)] {
         let (mut rgba, coc) = frame(radius, peak);
         assert!(extract(&mut rgba, &coc, 32.0).is_empty());
         assert_eq!(rgba[[20, 20, 0]], peak);
@@ -144,4 +145,32 @@ fn crowded_light_stays_on_its_surface() {
     );
     let beyond = rgba.slice(s![.., split.., ..ALPHA]);
     assert!(beyond.iter().all(|&value| value == 0.0));
+}
+
+#[test]
+/// A light of several pixels is scattered whole, with one disc per 2x2 block, while a larger area and its edges stay with
+/// the gather. So does an opaque patch on a transparent background.
+fn a_wide_light_is_scattered_with_a_disc_per_block() {
+    let lit = |side: usize, around: f32| {
+        let (mut rgba, coc) = frame(-16.0, 0.0);
+        rgba.slice_mut(s![.., .., ALPHA]).fill(around);
+        let from = SIZE / 2 - side / 2;
+        rgba.slice_mut(s![from..from + side, from..from + side, ..])
+            .fill(1.0);
+        let before = total(&rgba);
+        let highlights = extract(&mut rgba, &coc, 32.0);
+        (highlights, total(&rgba) / before)
+    };
+    let (highlights, left) = lit(4, 1.0);
+    assert!(highlights.len() == 16 && left < 1e-4, "{left}");
+    let source = SourceFrame {
+        rgba: Array3::ones((2 * SIZE, 2 * SIZE, 4)),
+        coc: Array2::from_elem((2 * SIZE, 2 * SIZE), -32.0),
+    };
+    let full = at_full_size(highlights, &source, [0, 0], 64.0);
+    assert_eq!(full.len(), 16);
+    let centred = |shift: &f32| (shift - 0.5).abs() < 1e-6;
+    assert!(full.iter().all(|disc| disc.shift.iter().all(centred)));
+    assert!(lit(20, 1.0).0.is_empty());
+    assert!(lit(4, 0.0).0.is_empty());
 }
