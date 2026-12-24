@@ -7,6 +7,7 @@ use crate::datamodel::{
 use crate::error::Error;
 use crate::error::Result;
 use crate::field_curvature::largest_radius;
+use crate::post::wet_lens::{MAX_PLANES, MAX_VARIATION};
 use crate::{MAX_EFFECTIVE_RADIUS, adaptive_filter_resolution, is_bokeh_filter_preview};
 
 /// Builds the rejection error for an unsupported setting.
@@ -128,10 +129,50 @@ fn validate_highlight_boost(boost: &datamodel::HighlightBoost) -> Result<()> {
 const MAX_LATERAL_AMOUNT: f32 = 0.05;
 /// Largest radius of a water drop, as a share of the frame width.
 const MAX_WATER_SIZE: f32 = 0.25;
+/// Largest reach of the flares and largest radius of the planes of a wet lens, as a share of the frame height.
+const MAX_WET_SIZE: f32 = 2.0;
 /// Largest share by which water drops bend blue more than green.
 const MAX_WATER_DISPERSION: f32 = 0.25;
 /// Largest lateral chromatic aberration gamma.
 const MAX_LATERAL_GAMMA: f32 = 4.0;
+
+/// Rejects wet lens parameters that are non-finite, negative or above their largest value. A disabled effect is not
+/// checked.
+///
+/// # Errors
+/// Returns [`Error::AdaptiveSettingsUnsupported`] naming the rejected settings.
+fn validate_wet_lens(wet: &datamodel::post::WetLens) -> Result<()> {
+    let limited = [
+        (wet.streaks, 1.0),
+        (wet.detail, 1.0),
+        (wet.amount, 1.0),
+        (wet.drops, 1.0),
+        (wet.drop_size, MAX_WATER_SIZE),
+        (wet.flare_size, MAX_WET_SIZE),
+        (wet.plane_size, MAX_WET_SIZE),
+        (wet.variation, MAX_VARIATION),
+    ];
+    let within = limited
+        .iter()
+        .all(|(value, largest)| (0.0..=*largest).contains(value));
+    if wet.enable && !(within && wet.plane_count <= MAX_PLANES) {
+        return reject(
+            "wet lens amount, streaks, detail and drops must be between 0 and 1, drop size between 0 and 0.25, flare and plane size between 0 and 2, variation between 0 and 4, and at most 8 planes",
+        );
+    }
+    let positive = [wet.threshold, wet.flares, wet.planes, wet.speed];
+    if wet.enable
+        && !(positive
+            .iter()
+            .all(|value| value.is_finite() && *value >= 0.0)
+            && wet.frame.is_finite())
+    {
+        return reject(
+            "wet lens threshold, flares, planes and speed must be finite and nonnegative, and frame finite",
+        );
+    }
+    Ok(())
+}
 
 /// Rejects post effect parameters that are non-finite or outside their range: water drop shares, a lateral aberration amount within
 /// plus or minus 0.05 and a gamma above 0 up to 4, diffusion and bloom amounts from 0 to 1, sizes from 0 to 1 of the
@@ -171,6 +212,7 @@ fn validate_post_effects(post: &datamodel::post::Settings) -> Result<()> {
             "water drop blur, brightness and speed must be finite and nonnegative, and angle and frame finite",
         );
     }
+    validate_wet_lens(&post.wet_lens)?;
     let lateral = &post.lateral_chromatic_aberration;
     if lateral.enable
         && !((-MAX_LATERAL_AMOUNT..=MAX_LATERAL_AMOUNT).contains(&lateral.amount)

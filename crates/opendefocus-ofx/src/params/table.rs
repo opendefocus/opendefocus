@@ -15,6 +15,8 @@ mod onion_rings;
 mod shimmer;
 /// Rows of the water drops group.
 mod water_drops;
+/// Rows of the wet lens group.
+mod wet_lens;
 
 pub use input_encoding::INPUT_ENCODING_PARAM;
 
@@ -617,6 +619,21 @@ pub const PARAMS: &[ParamDef] = &[
     water_drops::BLUR,
     water_drops::BRIGHTNESS,
     water_drops::SEED,
+    wet_lens::ENABLE,
+    wet_lens::THRESHOLD,
+    wet_lens::AMOUNT,
+    wet_lens::FLARES,
+    wet_lens::FLARE_SIZE,
+    wet_lens::VARIATION,
+    wet_lens::DETAIL,
+    wet_lens::PLANES,
+    wet_lens::PLANE_COUNT,
+    wet_lens::PLANE_SIZE,
+    wet_lens::STREAKS,
+    wet_lens::DROPS,
+    wet_lens::DROP_SIZE,
+    wet_lens::SPEED,
+    wet_lens::SEED,
     ParamDef {
         name: "lateralChromaticAberrationEnable",
         label: "Enable",

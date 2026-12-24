@@ -89,7 +89,7 @@ fn copy_in_bands<T: bytemuck::Pod + Send + Sync>(destination: &mut [T], source: 
 }
 
 /// Writes the channels `image` has from the RGBA floats `rgba`.
-fn write_rgba(image: &mut ArrayViewMut3<'_, f32>, rgba: &[f32]) {
+pub(super) fn write_rgba(image: &mut ArrayViewMut3<'_, f32>, rgba: &[f32]) {
     let channels = image.dim().2;
     if channels == RGBA_CHANNELS
         && let Some(values) = image.as_slice_mut()

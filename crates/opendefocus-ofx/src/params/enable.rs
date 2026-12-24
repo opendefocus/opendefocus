@@ -66,6 +66,25 @@ pub(super) const GATED_BY_TOGGLE: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "wetLensEnable",
+        &[
+            "wetLensThreshold",
+            "wetLensAmount",
+            "wetLensFlares",
+            "wetLensFlareSize",
+            "wetLensVariation",
+            "wetLensDetail",
+            "wetLensPlanes",
+            "wetLensPlaneCount",
+            "wetLensPlaneSize",
+            "wetLensStreaks",
+            "wetLensDrops",
+            "wetLensDropSize",
+            "wetLensSpeed",
+            "wetLensSeed",
+        ],
+    ),
+    (
         "lateralChromaticAberrationEnable",
         &[
             "lateralChromaticAberrationAmount",

@@ -25,6 +25,7 @@
     - [Highlight boost](./detailed/highlight_boost.md)
     - [Post effects](./detailed/post_effects.md)
     - [Water drops](./detailed/water_drops.md)
+    - [Wet lens](./detailed/wet_lens.md)
     - [Non uniform](./detailed/non_uniform/index.md)
       - [Catseye](./detailed/non_uniform/catseye.md)
       - [Barndoors](./detailed/non_uniform/barndoors.md)

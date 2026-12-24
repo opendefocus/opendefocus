@@ -320,13 +320,14 @@ fn clip_preferences(effect: OfxImageEffectHandle, out_args: OfxPropertySetHandle
     Ok(())
 }
 
-/// Returns whether the effect changes from frame to frame when neither its inputs nor its parameters do: with water
-/// drops that move. The parameters do not animate, so their value at any time will do.
+/// Returns whether the effect changes from frame to frame when neither its inputs nor its parameters do: with
+/// moving water on the lens. The parameters do not animate, so their value at any time will do.
 fn moves_by_itself(suites: &HostSuites, effect: OfxImageEffectHandle) -> Result<bool> {
     let param_set = instance_param_set(suites, effect)?;
     // SAFETY: `param_set` was just returned by the host for this effect.
-    let water = unsafe { read_settings(param_set, 0.0) }?.post.water_drops;
-    Ok(water.enable && water.speed > 0.0)
+    let post = unsafe { read_settings(param_set, 0.0) }?.post;
+    let (drops, wet) = (post.water_drops, post.wet_lens);
+    Ok(drops.enable && drops.speed > 0.0 || wet.enable && wet.flares > 0.0 && wet.speed > 0.0)
 }
 
 /// Describes the plugin: label, grouping, contexts, pixel depths and render safety.
@@ -442,10 +443,14 @@ fn describe_in_context(effect: OfxImageEffectHandle) -> Result<()> {
     let props = effect_props(&suites, effect)?;
     set_page_order(&props).ok();
     // Best effort: without it a host may ask for the clip preferences too rarely, and drops on a still picture stay put.
-    for (index, name) in [c"waterDropsEnable", c"waterDropsSpeed"]
-        .into_iter()
-        .enumerate()
-    {
+    let names = [
+        c"waterDropsEnable",
+        c"waterDropsSpeed",
+        c"wetLensEnable",
+        c"wetLensFlares",
+        c"wetLensSpeed",
+    ];
+    for (index, name) in names.into_iter().enumerate() {
         props
             .set_string(
                 OFX_IMAGE_EFFECT_PROP_CLIP_PREFERENCES_SLAVE_PARAM,

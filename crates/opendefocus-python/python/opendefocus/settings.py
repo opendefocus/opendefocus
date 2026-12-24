@@ -636,17 +636,71 @@ class WaterDrops:
 
 
 @dataclass
+class WetLens:
+    """Water on the front glass of the lens, far out of focus.
+
+    Lights throw flares through it, large see-through planes light up when a light
+    comes near, and in daylight it shows as soft drops. Alpha does not change.
+
+    See https://opendefocus.github.io/opendefocus/detailed/wet_lens.html.
+
+    Attributes:
+        enable: Turn the effect on.
+        threshold: Luminance above which light flares and lights up planes, 0 or more.
+        flares: Share of the light that the water bends into flares, 0 or more.
+        flare_size: How far the flares reach from their light, as a share of the
+            frame height, 0 to 2.
+        variation: How much the flares at the two sides of the frame differ, 0 to 4:
+            0 is a very long lens, 2 a wide one.
+        detail: How fine the flares are, 0 (broad, smooth veils with a crisp edge) to
+            1 (many folds and rays).
+        amount: How much water that flares lies on the glass, 0 to 1 (covered). Clear
+            glass leaves a light clean.
+        planes: Share of the light that the planes catch, 0 or more.
+        plane_count: Number of planes, 0 to 8.
+        plane_size: Radius of the planes as a share of the frame height, 0 to 2.
+        streaks: Contrast of the fine streaks in the planes, 0 to 1.
+        drops: How many soft drops there are, 0 to 1.
+        drop_size: Radius of the soft drops as a share of the frame height, 0 to
+            0.25.
+        speed: How fast the water creeps down the glass; 0 stops it.
+        frame: Frame number, which with the speed decides where the water is. Set
+            it for every frame of a sequence.
+        seed: Selects the random water.
+    """
+
+    enable: bool = False
+    threshold: float = 1.0
+    flares: float = 0.5
+    flare_size: float = 0.4
+    variation: float = 2.0
+    detail: float = 0.3
+    amount: float = 0.35
+    planes: float = 0.5
+    plane_count: int = 4
+    plane_size: float = 0.33
+    streaks: float = 0.15
+    drops: float = 0.0
+    drop_size: float = 0.039
+    speed: float = 1.0
+    frame: float = 0.0
+    seed: int = 0
+
+
+@dataclass
 class Post:
     """Effects on the formed image: water drops, colour fringes, diffusion, bloom.
 
     Attributes:
         water_drops: Water drops.
+        wet_lens: Water on the front glass, out of focus.
         lateral_chromatic_aberration: Lateral chromatic aberration.
         diffusion: Diffusion filter.
         bloom: Bloom.
     """
 
     water_drops: WaterDrops = field(default_factory=WaterDrops)
+    wet_lens: WetLens = field(default_factory=WetLens)
     lateral_chromatic_aberration: LateralChromaticAberration = field(
         default_factory=LateralChromaticAberration,
     )

@@ -39,6 +39,8 @@ mod transfer;
 mod turn;
 /// Water drop dispatch.
 mod water;
+/// Dispatch of the water on the front glass.
+mod wet_lens;
 /// Buffers that only the GPU uses, kept between renders.
 mod working;
 
@@ -255,6 +257,8 @@ pub struct WgpuRunner {
     post: std::sync::Arc<std::sync::OnceLock<post::PostPipelines>>,
     /// Water drop pipelines, built on first use.
     water: std::sync::Arc<std::sync::OnceLock<water::WaterPipelines>>,
+    /// Pipelines of the water on the front glass, compiled on first use.
+    wet_lens: std::sync::Arc<std::sync::OnceLock<wet_lens::WetLensPipelines>>,
     /// Pipeline that counts finished passes, built on first use.
     pass_mark: std::sync::Arc<std::sync::OnceLock<wgpu::ComputePipeline>>,
     /// Submitted passes that the next wait checks. Clones of the runner share them, except [`Self::with_own_checks`].
@@ -537,6 +541,7 @@ impl WgpuRunner {
             adaptive_preview: std::sync::Arc::default(),
             post: std::sync::Arc::default(),
             water: std::sync::Arc::default(),
+            wet_lens: std::sync::Arc::default(),
             pass_mark: std::sync::Arc::default(),
             unchecked_passes: std::sync::Arc::default(),
             device_state,

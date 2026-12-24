@@ -37,7 +37,7 @@ pub unsafe fn effect_settings(
 }
 
 /// Reads the instance settings from the effect's parameters at `time`, and the connected camera. The time also moves the
-/// water drops.
+/// water on the lens.
 pub(super) unsafe fn read_effect_settings(
     suites: &HostSuites,
     effect: OfxImageEffectHandle,
@@ -53,6 +53,7 @@ pub(super) unsafe fn read_effect_settings(
     // SAFETY: `param_set` was just returned by the host for this effect.
     let mut settings = unsafe { read_settings_with_camera(param_set, time, camera) }?;
     settings.post.water_drops.frame = time as f32;
+    settings.post.wet_lens.frame = time as f32;
     scale_pixel_settings(&mut settings, render_scale(in_props).0);
     Ok(settings)
 }

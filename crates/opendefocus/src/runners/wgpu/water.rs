@@ -1,5 +1,5 @@
 //! Dispatches the water drops: a mip chain of the finished picture, and what every drop shows of it.
-use super::{Bindable, WgpuRunner, buffer_entry, view_entry};
+use super::{Bindable, WgpuRunner, buffer_entry, recorder::PassRecorder, view_entry};
 use crate::error::{Error, Result};
 use crate::post::water::{ALIGNMENT, LEVELS, WaterDrops};
 use ndarray::{Array3, ArrayView3};
@@ -25,6 +25,16 @@ pub(super) struct WaterParams {
     fall: [f32; 4],
     /// Spread of the colours, darkness of the edges, and zeros.
     look: [f32; 4],
+}
+
+impl WaterParams {
+    /// Returns the parameters that the mip chain of a picture of `size` needs.
+    pub(super) fn of_picture(size: [u32; 2]) -> Self {
+        Self {
+            window: [size[0], size[1], 0, 0],
+            ..bytemuck::Zeroable::zeroed()
+        }
+    }
 }
 
 /// The compute pipelines of the water shader.
@@ -81,15 +91,7 @@ impl WgpuRunner {
     ) -> Result<Array3<f32>> {
         let (height, width, _) = picture.dim();
         let size = [width, height].map(|side| u32::try_from(side).unwrap_or(u32::MAX));
-        let limits = self.device.limits();
-        let bytes = u64::from(size[0]) * u64::from(size[1]) * PIXEL_BYTES;
-        if bytes > limits.max_storage_buffer_binding_size
-            || size
-                .iter()
-                .any(|side| *side > limits.max_texture_dimension_2d - ALIGNMENT)
-        {
-            return Err(Error::SizeLimitExceeded);
-        }
+        let bytes = self.picture_bytes(size)?;
         let rounded = size.map(|side| side.next_multiple_of(ALIGNMENT));
         let pipelines = self.water.get_or_init(|| WaterPipelines::new(&self.device));
         let params = WaterParams {
@@ -120,11 +122,65 @@ impl WgpuRunner {
             bytemuck::cast_slice(&super::post::rgba_from_view(picture)),
         );
         let layer = buffer("Water layer", wgpu::BufferUsages::COPY_SRC);
+        let mut encoder = self.recorder("Water drops");
+        let (texture, sampler) = self.picture_levels(&mut encoder, &uniform, &frame, rounded);
+        let sampler = wgpu::BindGroupEntry {
+            binding: 3,
+            resource: wgpu::BindingResource::Sampler(&sampler),
+        };
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Water refract"),
+            layout: &pipelines.refract.get_bind_group_layout(0),
+            entries: &[
+                buffer_entry(0, &uniform as &dyn Bindable),
+                view_entry(
+                    2,
+                    &texture.create_view(&wgpu::TextureViewDescriptor::default()),
+                ),
+                sampler,
+                buffer_entry(5, &layer),
+            ],
+        });
+        let groups = size.map(|side| side.div_ceil(WORKGROUP_EDGE));
+        encoder.dispatch("Water refract", &pipelines.refract, &bind_group, groups);
+        let pending = self.encode_readback(&mut encoder, "Water readback", &[(&layer, 0, bytes)]);
+        encoder.submit();
+        self.wait_for_gpu()?;
+        let values = pending
+            .read(|bytes| crate::parallel::copied::<f32>(bytemuck::cast_slice(bytes)))
+            .await?;
+        Array3::from_shape_vec((height, width, 4), values).map_err(|_| Error::InvalidDimensions)
+    }
+
+    /// Returns the size in bytes of the RGBA of a picture of `size`.
+    ///
+    /// # Errors
+    /// Returns `SizeLimitExceeded` when the picture does not fit a buffer or, rounded up, a texture.
+    pub(super) fn picture_bytes(&self, size: [u32; 2]) -> Result<u64> {
+        let limits = self.device.limits();
+        let bytes = u64::from(size[0]) * u64::from(size[1]) * PIXEL_BYTES;
+        let too_wide = |side: &u32| *side > limits.max_texture_dimension_2d - ALIGNMENT;
+        if bytes > limits.max_storage_buffer_binding_size || size.iter().any(too_wide) {
+            return Err(Error::SizeLimitExceeded);
+        }
+        Ok(bytes)
+    }
+
+    /// Records the mip chain of `frame`, the RGBA of a window whose size the [`WaterParams`] in `uniform` hold, into a
+    /// texture of the size `rounded`. Returns the texture and a sampler for it.
+    pub(super) fn picture_levels(
+        &self,
+        encoder: &mut PassRecorder<'_>,
+        uniform: &wgpu::Buffer,
+        frame: &wgpu::Buffer,
+        rounded: [u32; 2],
+    ) -> (wgpu::Texture, wgpu::Sampler) {
+        let pipelines = self.water.get_or_init(|| WaterPipelines::new(&self.device));
         let texture = self.picture_texture(rounded);
-        let level_view = |base_mip_level, mip_level_count| {
+        let level_view = |level| {
             texture.create_view(&wgpu::TextureViewDescriptor {
-                base_mip_level,
-                mip_level_count,
+                base_mip_level: level,
+                mip_level_count: Some(1),
                 ..Default::default()
             })
         };
@@ -135,11 +191,6 @@ impl WgpuRunner {
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
-        let sampler = wgpu::BindGroupEntry {
-            binding: 3,
-            resource: wgpu::BindingResource::Sampler(&sampler),
-        };
-        let mut encoder = self.recorder("Water drops");
         let mut dispatch = |pipeline: &wgpu::ComputePipeline,
                             label,
                             entries: &[wgpu::BindGroupEntry<'_>],
@@ -152,14 +203,13 @@ impl WgpuRunner {
             let groups = size.map(|side| side.div_ceil(WORKGROUP_EDGE));
             encoder.dispatch(label, pipeline, &bind_group, groups);
         };
-        let uniform = buffer_entry(0, &uniform as &dyn Bindable);
         dispatch(
             &pipelines.fill,
             "Water fill",
             &[
-                uniform.clone(),
-                buffer_entry(1, &frame),
-                view_entry(4, &level_view(0, Some(1))),
+                buffer_entry(0, uniform as &dyn Bindable),
+                buffer_entry(1, frame),
+                view_entry(4, &level_view(0)),
             ],
             rounded,
         );
@@ -168,31 +218,17 @@ impl WgpuRunner {
                 &pipelines.halve,
                 "Water halve",
                 &[
-                    view_entry(2, &level_view(level - 1, Some(1))),
-                    sampler.clone(),
-                    view_entry(4, &level_view(level, Some(1))),
+                    view_entry(2, &level_view(level - 1)),
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::Sampler(&sampler),
+                    },
+                    view_entry(4, &level_view(level)),
                 ],
                 rounded.map(|side| side >> level),
             );
         }
-        dispatch(
-            &pipelines.refract,
-            "Water refract",
-            &[
-                uniform,
-                view_entry(2, &level_view(0, None)),
-                sampler,
-                buffer_entry(5, &layer),
-            ],
-            size,
-        );
-        let pending = self.encode_readback(&mut encoder, "Water readback", &[(&layer, 0, bytes)]);
-        encoder.submit();
-        self.wait_for_gpu()?;
-        let values = pending
-            .read(|bytes| crate::parallel::copied::<f32>(bytemuck::cast_slice(bytes)))
-            .await?;
-        Array3::from_shape_vec((height, width, 4), values).map_err(|_| Error::InvalidDimensions)
+        (texture, sampler)
     }
 
     /// Creates the texture of `size` that holds the mip chain of the picture.

@@ -110,6 +110,7 @@ pub async fn validate_gpu_shaders() -> Result<()> {
         "adaptive_preview.wgsl",
         "adaptive_post.wgsl",
         "adaptive_water.wgsl",
+        "adaptive_wet_lens.wgsl",
     ] {
         let source = tokio::fs::read_to_string(root.join(name)).await?;
         let module = naga::front::wgsl::parse_str(&source)
