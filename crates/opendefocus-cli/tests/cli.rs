@@ -48,6 +48,15 @@ fn fails(args: &[&str], message: &str) {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+/// Largest difference between stripes and the full frame in Unified. It samples textures, and a GPU blends texels in steps
+/// of 1/256: a position is rounded differently in a stripe, whose image is smaller, and can fall into the next step. The
+/// largest measured is 6.1e-5.
+#[cfg(feature = "gpu")]
+const UNIFIED_LIMIT: f32 = 1.0e-4;
+/// The same in Accurate, which adds up the source pixels themselves; the largest measured is 6e-7.
+#[cfg(feature = "gpu")]
+const ACCURATE_LIMIT: f32 = 5.0e-6;
+
 /// Writes a 19x21 gradient test image to `path` and returns the same pixels.
 fn source(path: &Path) -> Rgba32FImage {
     let image = Rgba32FImage::from_fn(19, 21, |x, y| {
@@ -137,33 +146,33 @@ fn test_stripes_match_full_across_edges_with_lens_effects() {
         .to_string(),
     )
     .unwrap();
-    success(&cli(&[
-        path(&input),
-        "-o",
-        path(&full),
-        "--radius",
-        "3",
-        "--settings",
-        path(&config),
-    ]));
-    let report = success(&cli(&[
-        path(&input),
-        "-o",
-        path(&striped),
-        "--radius",
-        "3",
-        "--settings",
-        path(&config),
-        "--render-mode",
-        "striped",
-        "--stripe-height",
-        "4",
-    ]));
-    assert_eq!(report["stripe_height"], 4);
-    let full = image::open(full).unwrap().to_rgba32f();
-    let striped = image::open(striped).unwrap().to_rgba32f();
-    for (a, b) in full.as_raw().iter().zip(striped.as_raw()) {
-        assert!((a - b).abs() < 1e-5, "{a} != {b}");
+    for (quality, limit) in [("unified", UNIFIED_LIMIT), ("accurate", ACCURATE_LIMIT)] {
+        let render = |output: &Path, stripes: &[&str]| {
+            let mut args = vec![
+                path(&input),
+                "-o",
+                path(output),
+                "--radius",
+                "3",
+                "--settings",
+                path(&config),
+                "--quality",
+                quality,
+            ];
+            args.extend(stripes);
+            success(&cli(&args))
+        };
+        render(&full, &[]);
+        let report = render(
+            &striped,
+            &["--render-mode", "striped", "--stripe-height", "4"],
+        );
+        assert_eq!(report["stripe_height"], 4);
+        let full = image::open(&full).unwrap().to_rgba32f();
+        let striped = image::open(&striped).unwrap().to_rgba32f();
+        for (a, b) in full.as_raw().iter().zip(striped.as_raw()) {
+            assert!((a - b).abs() < limit, "{quality}: {a} != {b}");
+        }
     }
 }
 
