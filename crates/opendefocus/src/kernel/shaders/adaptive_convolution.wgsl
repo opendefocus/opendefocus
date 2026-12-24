@@ -990,18 +990,6 @@ fn aperture_weight_with_footprint(position: vec2<u32>, distance: vec2<f32>, coc:
     return kernels * search_radius * search_radius / max(radius * radius, vec4<f32>(0.25)) * opacity;
 }
 
-// One channel of `aperture_weight` with a unit search radius, for callers
-// whose CoC differs per channel.
-fn aperture_weight_channel(position: vec2<u32>, distance: vec2<f32>, coc: f32, channel: u32) -> f32 {
-    if PLAIN_CIRCLE { return aperture_weight(position, distance, coc, 1.0).x; }
-    let non_uniform_value = non_uniform(position, distance, coc);
-    let radius = component(axial_radii(coc), channel);
-    var warped = vec3<f32>(distance + non_uniform_value.offset, 1.0);
-    if splits_channels() { warped = channel_warp(position, distance, radius); }
-    let kernel = component(aperture_sample(radius, warped.xy, 1.0), channel) * warped.z;
-    return kernel / max(radius * radius, 0.25) * non_uniform_value.opacity * component(shimmer_weight(position, distance, coc, 1.0), channel);
-}
-
 fn ceil_log2(value: u32) -> u32 {
     if value <= 1u { return 0u; }
     return 32u - countLeadingZeros(value - 1u);
@@ -2468,13 +2456,13 @@ fn walks_image(sign_value: f32) -> bool {
     return is_image_aperture() || (is_axial_image_aperture() && all(image_scales(sign_value) > vec4<f32>(0.0)));
 }
 
-// `image_tree` for the channels of `mask`, one walk per distinct axial scale:
-// each channel is the image aperture at its own scale of the CoC.
-fn image_channels(destination: vec2<u32>, sign_value: f32, near_tree: bool, potential_radius: f32, mask: u32) -> LensIntegral {
-    if !is_axial_image_aperture() { return image_tree(destination, sign_value, near_tree, potential_radius, 1.0, mask); }
+// `image_tree` for every channel, one walk per distinct axial scale: each channel is the image aperture at its own
+// scale of the CoC.
+fn image_channels(destination: vec2<u32>, sign_value: f32, near_tree: bool, potential_radius: f32) -> LensIntegral {
+    if !is_axial_image_aperture() { return image_tree(destination, sign_value, near_tree, potential_radius, 1.0, CHANNEL_MASK); }
     var result = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
     let scales = image_scales(sign_value);
-    var pending = mask;
+    var pending = CHANNEL_MASK;
     while pending != 0u {
         let scale = component(scales, firstTrailingBit(pending));
         let same = channel_bits(scales == vec4<f32>(scale)) & pending;
@@ -2637,7 +2625,7 @@ fn image_edge_weight(middle: vec2<f32>, side: u32, radius: f32, texels: f32) -> 
 // radius is `scale` times the CoC.
 fn image_leaf(position: vec2<u32>, destination: vec2<u32>, sign_value: f32, near_tree: bool, potential_radius: f32, scale: f32, mask: u32) -> LensIntegral {
     if potential_radius > 0.5 {
-        return potential_leaf(position, vec2<u32>(0u), destination, vec4<f32>(potential_radius), sign_value, true, mask);
+        return potential_leaf(position, vec2<u32>(0u), destination, potential_radius, sign_value, mask);
     }
     var result = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
     let pixel = load_leaf_meta(position, near_tree);
@@ -2783,7 +2771,7 @@ fn integrate_disk(destination: vec2<u32>, sign_value: f32, search_radius: f32, n
     if frame.x == 1u && frame.y == 1u {
         return disk_leaf(vec2<u32>(0u), origin, destination, sign_value, search_radius, near_tree, CHANNEL_MASK);
     }
-    if !STREAMED && walks_image(sign_value) { return image_channels(destination, sign_value, near_tree, 0.0, CHANNEL_MASK); }
+    if !STREAMED && walks_image(sign_value) { return image_channels(destination, sign_value, near_tree, 0.0); }
     // Stackless preorder walk: `skip` holds, per channel, the end of the
     // subtree that channel has already settled. A private stack costs every
     // pixel of the gather its register budget.
@@ -2870,139 +2858,45 @@ fn disk_leaf(position: vec2<u32>, origin: vec2<u32>, destination: vec2<u32>, sig
     return result;
 }
 
-fn integrate_potential(destination: vec2<u32>, radii: vec4<f32>, sign_value: f32, origin: vec2<u32>, extent: vec2<u32>) -> LensIntegral {
+// Largest CoC of the front sources that reach a pixel, in any channel: the radius of its potential disc. Axial
+// aberration lets each colour reach other sources, but one radius serves them all: a disc per colour took up to four
+// times as long, for a difference on single pixels where a foreground edge comes into reach.
+fn potential_radius_of(front: LensIntegral) -> f32 {
+    return max(max(front.presence.x, front.presence.y), max(front.presence.z, front.presence.w));
+}
+
+// Occupied (`premul`) and total weight (`valid`) of the near pixels in a disc of CoC `radius` around `destination`.
+fn integrate_potential(destination: vec2<u32>, radius: f32, sign_value: f32, origin: vec2<u32>, extent: vec2<u32>) -> LensIntegral {
     var result = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
-    let frame = extent;
-    if frame.x == 0u || frame.y == 0u { return result; }
-    let same_radius = all(radii == vec4<f32>(radii.x));
-    if PLAIN_CIRCLE || (!STREAMED && same_radius && (lens_flags() & (GLOBAL_SIMPLE_DISC | GLOBAL_AXIAL_ABERRATION)) == GLOBAL_SIMPLE_DISC && (frame.x > 1u || frame.y > 1u)) {
-        return circle_tree(destination, sign_value, true, radii.x);
+    if extent.x == 0u || extent.y == 0u || radius <= 0.5 { return result; }
+    let single = extent.x == 1u && extent.y == 1u;
+    if PLAIN_CIRCLE || (!STREAMED && !single && (lens_flags() & (GLOBAL_SIMPLE_DISC | GLOBAL_AXIAL_ABERRATION)) == GLOBAL_SIMPLE_DISC) {
+        return circle_tree(destination, sign_value, true, radius);
     }
-    var root_mask = 0u;
-    for (var channel = 0u; channel < 4u; channel++) {
-        if component(radii, channel) > 0.5 { root_mask |= 1u << channel; }
-    }
-    if root_mask == 0u { return result; }
-    if same_radius || STREAMED || (frame.x == 1u && frame.y == 1u) {
-        return potential_tree(destination, radii, sign_value, origin, extent, root_mask);
-    }
-    // One walk per radius classifies all of its channels at once: twice as fast
-    // as classifying each channel of every node apart.
-    var pending = root_mask;
-    while pending != 0u {
-        let radius = component(radii, firstTrailingBit(pending));
-        var mask = 0u;
-        for (var channel = 0u; channel < 4u; channel++) {
-            if component(radii, channel) == radius { mask |= 1u << channel; }
-        }
-        mask &= pending;
-        let walk = potential_tree(destination, vec4<f32>(radius), sign_value, origin, extent, mask);
-        result.premul += walk.premul;
-        result.valid += walk.valid;
-        result.presence = max(result.presence, walk.presence);
-        pending &= ~mask;
-    }
-    return result;
-}
-
-// Whether the potential disc of each channel's radius in `radii` weighs only
-// fully occupied near pixels, so that its occupancy is one whatever the
-// weights. With axial aberration the radii differ, and the proof covers every
-// radius from the smallest to the largest; a channel without a radius has no
-// potential disc.
-fn potential_fully_occupied(destination: vec2<u32>, radii: vec4<f32>) -> bool {
-    if (lens_flags() & GLOBAL_AXIAL_ABERRATION) == 0u {
-        return all(radii == vec4<f32>(radii.x)) && occupied_within(destination, radii.x, radii.x);
-    }
-    return all(radii > vec4<f32>(0.5)) && occupied_within(
-        destination, min(min(radii.x, radii.y), min(radii.z, radii.w)), max(max(radii.x, radii.y), max(radii.z, radii.w)),
-    );
-}
-
-// Whether every near pixel that a potential disc with a radius from `smallest`
-// to `largest` weighs is fully occupied. Walks the near tree without lens
-// weights: occupied nodes and nodes outside the disc end their subtree; any
-// other node it would weigh ends the walk.
-fn occupied_within(destination: vec2<u32>, smallest: f32, largest: f32) -> bool {
-    let count = tree_length();
-    var reference = 0u;
-    while reference < count {
-        let node = load_node(reference, true);
-        let area = f32((node.bounds.z - node.bounds.x) * (node.bounds.w - node.bounds.y));
-        if node.occupied_area >= area {
-            reference = node.subtree_end;
-            continue;
-        }
-        let classification = aperture_node_class(node.bounds, destination, smallest, largest, 1.0, 1.0);
-        if classification.empty_mask == CHANNEL_MASK {
-            reference = node.subtree_end;
-        } else if classification.accept_mask == CHANNEL_MASK || is_quad(node) || (node.leaves >> 28u) != 0u {
-            return false;
-        } else {
-            reference += 1u;
-        }
-    }
-    return true;
-}
-
-// `integrate_potential` for the channels of `root_mask`.
-fn potential_tree(destination: vec2<u32>, radii: vec4<f32>, sign_value: f32, origin: vec2<u32>, extent: vec2<u32>, root_mask: u32) -> LensIntegral {
-    var result = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
-    let frame = extent;
-    let same_radius = all(radii == vec4<f32>(radii.x));
-    if frame.x == 1u && frame.y == 1u {
-        return potential_leaf(vec2<u32>(0u), origin, destination, radii, sign_value, same_radius, root_mask);
-    }
-    if !STREAMED && walks_image(sign_value) && same_radius {
-        result = image_channels(destination, sign_value, true, radii.x, root_mask);
-        result.presence = radii * channel_mask_vec(root_mask);
-        return result;
-    }
-    // Stackless like `integrate_disk`; channels without a radius are settled
-    // for the whole tree.
+    if single { return potential_leaf(vec2<u32>(0u), origin, destination, radius, sign_value, CHANNEL_MASK); }
+    if !STREAMED && walks_image(sign_value) { return image_channels(destination, sign_value, true, radius); }
+    // Stackless like `integrate_disk`.
+    let inverse_area = 1.0 / (radius * radius);
     let node_count = tree_length();
-    var skip = settle_channels(vec4<u32>(0u), CHANNEL_MASK & ~root_mask, node_count);
+    var skip = vec4<u32>(0u);
     var reference = 0u;
     while reference < node_count {
         let node = load_node(reference, true);
-        let bounds = node.bounds + vec4<u32>(origin, origin);
         let subtree_end = node.subtree_end;
         let active_mask = active_channels(reference, skip);
-        var descend = active_mask;
         let area = f32((node.bounds.z - node.bounds.x) * (node.bounds.w - node.bounds.y));
-        if same_radius {
-            let classification = aperture_node_class_for(bounds, destination, radii.x, radii.x, sign_value, 1.0, CHANNEL_MASK, potential_spread(node));
-            descend &= ~classification.empty_mask;
-            let accepted = descend & classification.accept_mask;
-            let inverse_area = 1.0 / max(radii.x * radii.x, 0.25);
-            let coefficients = classification.coefficient * inverse_area * channel_mask_vec(accepted);
-            result.premul += vec4<f32>(node.occupied_area) * coefficients;
-            result.valid += vec4<f32>(area) * coefficients;
-            result.presence = max(result.presence, select(vec4<f32>(0.0), radii, coefficients > vec4<f32>(0.0)));
-            descend &= ~classification.accept_mask;
-        } else {
-            for (var channel = 0u; channel < 4u; channel++) {
-                let bit = 1u << channel;
-                if (active_mask & bit) != 0u {
-                    let radius = component(radii, channel);
-                    let classification = aperture_node_class_for(bounds, destination, radius, radius, sign_value, 1.0, bit, potential_spread(node));
-                    if (classification.empty_mask & bit) != 0u { descend &= ~bit; }
-                    else if (classification.accept_mask & bit) != 0u {
-                        let coefficient = component(classification.coefficient, channel) / max(radius * radius, 0.25);
-                        result.premul = with_added_component(result.premul, channel, node.occupied_area * coefficient);
-                        result.valid = with_added_component(result.valid, channel, area * coefficient);
-                        result.presence = with_component(result.presence, channel, radius);
-                        descend &= ~bit;
-                    }
-                }
-            }
-        }
+        let classification = aperture_node_class_for(node.bounds + vec4<u32>(origin, origin), destination, radius, radius, sign_value, 1.0, CHANNEL_MASK, potential_spread(node));
+        let reached = active_mask & ~classification.empty_mask;
+        let accepted = classification.coefficient * inverse_area * channel_mask_vec(reached & classification.accept_mask);
+        result.premul += node.occupied_area * accepted;
+        result.valid += area * accepted;
+        let descend = reached & ~classification.accept_mask;
         if descend == 0u {
             reference = subtree_end;
             continue;
         }
-        if same_radius && is_edge_potential(node, radii.x) {
-            let weights = edge_weights(node, radii.x, sign_value, destination, descend) / (radii.x * radii.x);
+        if is_edge_potential(node, radius) {
+            let weights = edge_weights(node, radius, sign_value, destination, descend) * inverse_area;
             if weights.x >= 0.0 {
                 result.premul += node.occupied_area * weights;
                 result.valid += area * weights;
@@ -3015,7 +2909,7 @@ fn potential_tree(destination: vec2<u32>, radii: vec4<f32>, sign_value: f32, ori
             let quad = load_quad(node, destination, true);
             for (var channel = 0u; channel < 4u; channel++) {
                 if (descend & (1u << channel)) != 0u {
-                    let weights = quad_potential_channel(quad, component(radii, channel), channel, sign_value, destination);
+                    let weights = quad_potential_channel(quad, radius, channel, sign_value, destination);
                     result.premul = with_added_component(result.premul, channel, weights.x);
                     result.valid = with_added_component(result.valid, channel, weights.y);
                 }
@@ -3025,7 +2919,7 @@ fn potential_tree(destination: vec2<u32>, radii: vec4<f32>, sign_value: f32, ori
         }
         for (var child = 0u; child < 4u; child++) {
             if has_leaf(node, child) {
-                let leaf_result = potential_leaf(leaf_position(node, child), origin, destination, radii, sign_value, same_radius, descend);
+                let leaf_result = potential_leaf(leaf_position(node, child), origin, destination, radius, sign_value, descend);
                 result.premul += leaf_result.premul;
                 result.valid += leaf_result.valid;
             }
@@ -3035,26 +2929,38 @@ fn potential_tree(destination: vec2<u32>, radii: vec4<f32>, sign_value: f32, ori
     return result;
 }
 
-// Potential-disc terms of the near pixel at `position` for the channels of
-// `active_mask`: occupancy-weighted and plain aperture weight.
-fn potential_leaf(position: vec2<u32>, origin: vec2<u32>, destination: vec2<u32>, radii: vec4<f32>, sign_value: f32, same_radius: bool, active_mask: u32) -> LensIntegral {
-    var result = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
-    let occupancy = load_integral_pixel(position, true).valid;
-    let distance = vec2<f32>(position + origin) - vec2<f32>(destination);
-    if same_radius {
-        let weights = aperture_weight(destination, distance, sign_value * radii.x, 1.0) * channel_mask_vec(active_mask);
-        result.premul = weights * occupancy;
-        result.valid = weights;
-    } else {
-        for (var channel = 0u; channel < 4u; channel++) {
-            if (active_mask & (1u << channel)) != 0u {
-                let weight = aperture_weight_channel(destination, distance, sign_value * component(radii, channel), channel);
-                result.premul = with_added_component(result.premul, channel, occupancy * weight);
-                result.valid = with_added_component(result.valid, channel, weight);
-            }
+// Whether every near pixel that the potential disc of `radius` weighs is fully
+// occupied, so that its occupancy is one whatever the weights. Walks the near
+// tree without lens weights: occupied nodes and nodes outside the disc end
+// their subtree; any other node it would weigh ends the walk.
+fn potential_fully_occupied(destination: vec2<u32>, radius: f32) -> bool {
+    let count = tree_length();
+    var reference = 0u;
+    while reference < count {
+        let node = load_node(reference, true);
+        let area = f32((node.bounds.z - node.bounds.x) * (node.bounds.w - node.bounds.y));
+        if node.occupied_area >= area {
+            reference = node.subtree_end;
+            continue;
+        }
+        let classification = aperture_node_class(node.bounds, destination, radius, radius, 1.0, 1.0);
+        if classification.empty_mask == CHANNEL_MASK {
+            reference = node.subtree_end;
+        } else if classification.accept_mask == CHANNEL_MASK || is_quad(node) || (node.leaves >> 28u) != 0u {
+            return false;
+        } else {
+            reference += 1u;
         }
     }
-    return result;
+    return true;
+}
+
+// Potential-disc terms of the near pixel at `position` for the channels of
+// `active_mask`: occupancy-weighted and plain aperture weight.
+fn potential_leaf(position: vec2<u32>, origin: vec2<u32>, destination: vec2<u32>, radius: f32, sign_value: f32, active_mask: u32) -> LensIntegral {
+    let distance = vec2<f32>(position + origin) - vec2<f32>(destination);
+    let weights = aperture_weight(destination, distance, sign_value * radius, 1.0) * channel_mask_vec(active_mask);
+    return LensIntegral(weights * load_integral_pixel(position, true).valid, weights, vec4<f32>(0.0));
 }
 
 fn integrate_local(destination: vec2<u32>, origin: vec2<u32>, extent: vec2<u32>) -> LocalIntegral {
@@ -3959,18 +3865,18 @@ fn exact_pixel(position: vec2<u32>) -> vec4<f32> {
         front = integrate_disk(position, 1.0, 1.0, true, vec2<u32>(0u), settings.frame.xy);
     }
     var potential = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
-    if max(max(front.valid.x, front.valid.y), max(front.valid.z, front.valid.w)) > 0.0 &&
-       max(max(front.presence.x, front.presence.y), max(front.presence.z, front.presence.w)) > 0.5 {
-        if FUSED_CAPPED_CIRCLE && front.presence.x == settings.radius.x {
+    let potential_radius = potential_radius_of(front);
+    if max(max(front.valid.x, front.valid.y), max(front.valid.z, front.valid.w)) > 0.0 && potential_radius > 0.5 {
+        if FUSED_CAPPED_CIRCLE && potential_radius == settings.radius.x {
             potential = LensIntegral(
                 vec4<f32>(fused_potential.x), vec4<f32>(fused_potential.y), vec4<f32>(0.0),
             );
-        } else if potential_fully_occupied(position, front.presence) {
+        } else if potential_fully_occupied(position, potential_radius) {
             // Inside a foreground surface the occupancy is one, which selects the
             // front's own validity as its normaliser; the walk would only confirm it.
             potential = LensIntegral(vec4<f32>(1.0), vec4<f32>(1.0), vec4<f32>(0.0));
         } else {
-            potential = integrate_potential(position, front.presence, 1.0, vec2<u32>(0u), settings.frame.xy);
+            potential = integrate_potential(position, potential_radius, 1.0, vec2<u32>(0u), settings.frame.xy);
         }
     }
     let occupancy = potential.premul / max(potential.valid, vec4<f32>(1.0e-6));
@@ -4638,10 +4544,9 @@ fn adaptive_convolution_stream_high(@builtin(global_invocation_id) gid: vec3<u32
         }
         stream_add_vec4(base, 20u, front.premul);
         stream_add_vec4(base, 24u, front.valid);
-        stream_write_vec4(base, 28u, max(stream_read_vec4(base, 28u), front.presence));
+        output[base + 28u] = max(output[base + 28u], potential_radius_of(front));
     } else if stream.phase == 1u {
-        let front_presence = stream_read_vec4(base, 28u);
-        let potential = integrate_potential(destination, front_presence, 1.0, stream.source_origin, stream.source_extent);
+        let potential = integrate_potential(destination, output[base + 28u], 1.0, stream.source_origin, stream.source_extent);
         let local_integral = integrate_local(destination, stream.source_origin, stream.source_extent);
         let center_near = LayerSample(stream_read_vec4(base, 4u), output[base + 8u], output[base + 9u]);
         let center_far = LayerSample(stream_read_vec4(base, 10u), output[base + 14u], output[base + 15u]);
