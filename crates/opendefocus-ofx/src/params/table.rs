@@ -16,6 +16,7 @@ mod highlight_boost;
 mod input_encoding;
 mod onion_rings;
 mod shimmer;
+mod vignetting;
 /// Rows of the water drops group.
 mod water_drops;
 /// Rows of the wet lens group.
@@ -724,4 +725,8 @@ pub const PARAMS: &[ParamDef] = &[
         group: "bloom",
         apply: |s, v| s.post.bloom.threshold = float(v),
     },
+    vignetting::ENABLE,
+    vignetting::AMOUNT,
+    vignetting::START,
+    vignetting::FALLOFF,
 ];

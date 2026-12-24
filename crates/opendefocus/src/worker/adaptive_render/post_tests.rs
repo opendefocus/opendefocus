@@ -290,3 +290,44 @@ async fn hardware_scatter_roi_and_stripes_match_full_frame() {
         }
     }
 }
+
+/// Vignetting darkens a flat frame by the formula in the corner, halfway and in the centre, at every size of the blur,
+/// regions match the full frame, and alpha stays.
+#[tokio::test]
+#[ignore = "requires an available hardware GPU"]
+async fn hardware_vignetting_follows_the_formula_at_every_blur() {
+    let flat = Array3::from_shape_fn((HEIGHT, WIDTH, 4), |(_, _, c)| [0.5, 0.3, 0.2, 0.8][c]);
+    for quality in [Quality::Accurate, Quality::Unified] {
+        let mut settings = settings(quality);
+        settings.post.vignetting.enable = true;
+        settings.post.vignetting.amount = 0.5;
+        settings.post.vignetting.start = 0.2;
+        for size in [0.0, 20.0] {
+            settings.defocus.circle_of_confusion.size = size;
+            let image = render_full(&settings, &flat).await;
+            for (x, y) in [(0, 0), (WIDTH / 4, HEIGHT / 4), (WIDTH / 2, HEIGHT / 2)] {
+                let across = x as f32 + 0.5 - WIDTH as f32 / 2.0;
+                let down = y as f32 + 0.5 - HEIGHT as f32 / 2.0;
+                let half = (WIDTH as f32).hypot(HEIGHT as f32) / 2.0;
+                let along = ((across.hypot(down) / half - 0.2) / 0.8).clamp(0.0, 1.0);
+                let light = 1.0 - 0.5 * along * along;
+                for (channel, gain) in [light, light, light, 1.0].into_iter().enumerate() {
+                    let (value, expected) = (image[[y, x, channel]], flat[[y, x, channel]] * gain);
+                    assert!(
+                        (value - expected).abs() < 1.0e-4,
+                        "{quality:?} {size} at {x}, {y}, {channel}: {value} for {expected}"
+                    );
+                }
+            }
+        }
+        settings.post.bloom.enable = true;
+        let requested = IVector4 {
+            x: 0,
+            y: 40,
+            z: 300,
+            w: 260,
+        };
+        check_roi_matches_full_frame(&settings, quality, &scene(), requested, PARITY_TOLERANCE)
+            .await;
+    }
+}

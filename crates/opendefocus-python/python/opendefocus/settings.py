@@ -638,6 +638,27 @@ class Bloom:
 
 
 @dataclass
+class Vignetting:
+    """Vignetting: the frame darkens towards the corners, whatever is in focus.
+
+    See https://opendefocus.github.io/opendefocus/detailed/post_effects.html.
+
+    Attributes:
+        enable: Turn the effect on.
+        amount: Share of the light that the frame corners lose, 0 to 1.
+        start: Distance from the lens centre at which the darkening starts, 0 (the
+            centre) to below 1 (the corners).
+        falloff: How the light falls off, above 0 up to 10. 1 is even, more keeps the
+            middle brighter.
+    """
+
+    enable: bool = False
+    amount: float = 0.4
+    start: float = 0.0
+    falloff: float = 2.0
+
+
+@dataclass
 class WaterDrops:
     """Water drops on glass in front of the lens, each with a small, bent view.
 
@@ -746,6 +767,7 @@ class Post:
         lateral_chromatic_aberration: Lateral chromatic aberration.
         diffusion: Diffusion filter.
         bloom: Bloom.
+        vignetting: Vignetting.
     """
 
     water_drops: WaterDrops = field(default_factory=WaterDrops)
@@ -755,6 +777,7 @@ class Post:
     )
     diffusion: Diffusion = field(default_factory=Diffusion)
     bloom: Bloom = field(default_factory=Bloom)
+    vignetting: Vignetting = field(default_factory=Vignetting)
 
 
 @dataclass
@@ -839,7 +862,7 @@ class Settings:
         bokeh: Generated bokeh shape.
         defocus: Blur size and defocus mode.
         non_uniform: Lens effects that change the bokeh across the frame.
-        post: Lateral chromatic aberration, diffusion and bloom.
+        post: Effects on the formed image, such as bloom and vignetting.
         render: How the render runs.
     """
 
