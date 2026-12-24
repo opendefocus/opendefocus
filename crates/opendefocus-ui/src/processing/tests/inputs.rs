@@ -135,13 +135,32 @@ fn pick_focus_returns_depth_at_pixel_and_rejects_invalid_picks() -> Result<()> {
 #[test]
 fn preview_converts_float_rgba_to_display_pixels() -> Result<()> {
     let image = Array3::from_shape_vec((1, 2, 4), vec![1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0])?;
-    let preview = preview(&image)?;
+    let preview = preview(&image, false)?;
     assert_eq!(preview.resolution(), [2, 1]);
     assert_eq!(
         preview.pixels(),
         vec![
             eframe::egui::Color32::from_rgb(255, 0, 0),
             eframe::egui::Color32::from_rgb(0, 0, 255),
+        ]
+    );
+    Ok(())
+}
+
+/// Checks that linear light is shown with the curve of the display, that values beyond its range are clipped and that
+/// alpha stays as it is.
+#[test]
+fn linear_light_gets_the_curve_of_the_display() -> Result<()> {
+    let image = Array3::from_shape_vec(
+        (1, 2, 4),
+        vec![0.214, 0.001, 0.0, 1.0, 1.0, 40.0, -1.0, 1.0],
+    )?;
+    let shown = preview(&image, true)?;
+    assert_eq!(
+        shown.pixels(),
+        vec![
+            eframe::egui::Color32::from_rgb(127, 3, 0),
+            eframe::egui::Color32::from_rgb(255, 255, 0),
         ]
     );
     Ok(())

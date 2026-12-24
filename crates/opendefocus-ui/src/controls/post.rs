@@ -39,7 +39,7 @@ impl Viewer {
         let wet = &mut post.wet_lens;
         changed |= ui.checkbox(&mut wet.enable, "Enable wet lens").changed();
         ui.add_enabled_ui(wet.enable, |ui| {
-            changed |= slider(ui, &mut wet.threshold, 0.0..=50.0, "light threshold");
+            changed |= slider_unclamped(ui, &mut wet.threshold, 0.0..=50.0, "light threshold");
             changed |= slider(ui, &mut wet.flares, 0.0..=2.0, "flares");
             changed |= slider(ui, &mut wet.flare_size, 0.0..=1.0, "flare size");
             changed |= slider(ui, &mut wet.variation, 0.0..=4.0, "flare variation");

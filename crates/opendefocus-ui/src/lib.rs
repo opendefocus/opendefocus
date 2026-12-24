@@ -248,7 +248,14 @@ impl Viewer {
                 context.request_repaint();
             }
         });
-        Self::from_channels(jobs, results)
+        #[cfg_attr(
+            not(target_arch = "wasm32"),
+            expect(unused_mut, reason = "only the web viewer opens with a scene")
+        )]
+        let mut viewer = Self::from_channels(jobs, results);
+        #[cfg(target_arch = "wasm32")]
+        viewer.send(Job::Sample(&samples::SAMPLES[0]));
+        viewer
     }
 
     /// Builds a viewer with default state around the given job sender and result receiver.
@@ -498,12 +505,8 @@ impl Viewer {
                 self.settings.defocus.circle_of_confusion.max_size = maximum;
                 self.settings.defocus.camera_max_size = maximum;
             }
-            if let Some(lens) = &sample.lens {
-                let coc = &mut self.settings.defocus.circle_of_confusion;
-                coc.math = lens.math;
-                coc.focal_plane = lens.focal_plane;
-                coc.size = lens.size;
-                coc.max_size = lens.max_size;
+            if let Some(set_up) = sample.lens {
+                set_up(&mut self.settings);
             }
         }
     }
