@@ -22,8 +22,13 @@ use args::Args;
 use clap::Parser;
 use opendefocus::abort;
 use run::run;
+use std::{io::IsTerminal, sync::OnceLock};
 
-/// Parses the command line, marks the render as aborted on Ctrl-C, and runs it.
+/// Version of a newer release, once the check found one.
+static NEWER: OnceLock<String> = OnceLock::new();
+
+/// Parses the command line, marks the render as aborted on Ctrl-C, and runs it. Prints a notice
+/// when a newer release is out, if somebody is there to read it.
 ///
 /// # Errors
 ///
@@ -43,5 +48,18 @@ async fn main() -> Result<()> {
             abort::set_aborted(true);
         }
     });
-    run(args).await
+    if std::io::stderr().is_terminal() {
+        opendefocus_update::start_daily("opendefocus-cli", |version| {
+            // Only this call sets the value, so it cannot be set already.
+            NEWER.set(version).ok();
+        });
+    }
+    let result = run(args).await;
+    if let Some(version) = NEWER.get() {
+        eprintln!(
+            "OpenDefocus {version} is available: {}",
+            opendefocus_update::RELEASES_URL
+        );
+    }
+    result
 }

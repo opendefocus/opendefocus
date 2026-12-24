@@ -20,6 +20,7 @@ rfd = "0.18.0"
 web-time = "1.1.0"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+opendefocus-update = { path = "../opendefocus-update" }
 tokio = { version = "1.53.2", features = ["rt-multi-thread"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
