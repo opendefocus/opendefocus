@@ -20,7 +20,7 @@ fn mirrored_lines_fold_into_the_frame() {
 }
 
 #[test]
-/// The extension mirrors surfaces and the CoC and keeps the frame itself, but leaves out a small light.
+/// The extension mirrors surfaces and the CoC behind a silhouette and keeps the frame itself, but leaves out a small light.
 fn the_extension_mirrors_all_but_lights() {
     let mut source = SourceFrame {
         rgba: Array3::from_shape_fn((40, 50, 4), |(_, x, channel)| {
@@ -30,7 +30,7 @@ fn the_extension_mirrors_all_but_lights() {
                 0.5
             }
         }),
-        coc: Array2::from_shape_fn((40, 50), |(y, _)| 8.0 + y as f32 * 0.01),
+        coc: Array2::from_shape_fn((40, 50), |(y, _)| 8.0 + (y % 2) as f32),
     };
     for channel in 0..ALPHA {
         source.rgba[[20, 3, channel]] = 500.0;
@@ -72,8 +72,41 @@ fn the_extension_fits_the_discs_near_each_side() {
     assert_eq!(edge_reach(&coc, &settings, 64.0)[3], 80 + REACH_MARGIN);
 }
 
-/// Renders rows `rows` of `image` at the uniform CoC `coc` in `quality`; the other rows keep the source.
-async fn render(image: &Array3<f32>, coc: f32, quality: Quality, rows: [i32; 2]) -> Array3<f32> {
+#[test]
+/// A slope goes on past every edge and into the corners without a kink, but not through a silhouette or the focus.
+fn the_extension_continues_slopes() {
+    let slope = |y: i64, x: i64| -20.0 + 0.25 * y as f32 - 0.125 * x as f32;
+    let inside = |at: usize, before: i64| at as i64 - before;
+    let mut source = SourceFrame {
+        rgba: Array3::ones((40, 50, 4)),
+        coc: Array2::from_shape_fn((40, 50), |(y, x)| slope(y as i64, x as i64)),
+    };
+    let padded = pad(&source, [10, 12], [9, 7]);
+    for ((y, x), &coc) in padded.coc.indexed_iter() {
+        assert_eq!(coc, slope(inside(y, 10), inside(x, 9)), "({x}, {y})");
+    }
+    source.coc.slice_mut(s![4.., ..]).fill(30.0);
+    let padded = pad(&source, [10, 0], [0, 0]);
+    for distance in 1..=10 {
+        let expected = if distance < 4 {
+            slope(-(distance as i64), 0)
+        } else {
+            source.coc[[distance - 1, 0]]
+        };
+        assert_eq!(padded.coc[[10 - distance, 0]], expected, "{distance}");
+    }
+    source.coc = Array2::from_shape_fn((40, 50), |(y, _)| 0.5 * y as f32 + 1.0);
+    let padded = pad(&source, [10, 0], [0, 0]);
+    assert_eq!(padded.coc.slice(s![..11, 0]).sum(), 1.5);
+}
+
+/// Renders rows `rows` of `image` with `coc` in `quality`; the other rows keep the source.
+async fn render(
+    image: &Array3<f32>,
+    coc: Array2<f32>,
+    quality: Quality,
+    rows: [i32; 2],
+) -> Array3<f32> {
     let mut settings = Settings::default();
     settings.defocus.set_defocus_mode(DefocusMode::Depth);
     settings.defocus.use_direct_math = true;
@@ -87,12 +120,36 @@ async fn render(image: &Array3<f32>, coc: f32, quality: Quality, rows: [i32; 2])
     );
     let mut output = image.clone();
     let renderer = OpenDefocusRenderer::new(&mut settings).await.unwrap();
-    let depth = Some(Array2::from_elem(SIZE, coc));
     renderer
-        .render_stripe(specs, settings, output.view_mut(), depth, None)
+        .render_stripe(specs, settings, output.view_mut(), Some(coc), None)
         .await
         .unwrap();
     output
+}
+
+#[tokio::test]
+#[ignore = "requires a hardware GPU"]
+/// The disc of a light beside the frame edge is even on a floor that slopes towards or away from the camera too.
+async fn hardware_a_light_on_a_floor_draws_a_uniform_disc_at_the_frame_edge() {
+    let mut image = Array3::from_elem((SIZE.0, SIZE.1, 4), 0.1);
+    image.index_axis_mut(Axis(2), ALPHA).fill(1.0);
+    let light = SIZE.0 - 8;
+    image
+        .slice_mut(s![light..light + 3, 95..98, ..ALPHA])
+        .fill(40.0);
+    for quality in [Quality::Accurate, Quality::Unified] {
+        for (coc, slope) in [(-16.0, 0.2), (-16.0, -0.2), (16.0, 0.2), (16.0, -0.2)] {
+            let floor = Array2::from_shape_fn(SIZE, |(y, _)| {
+                (coc + slope * (y as f32 - light as f32)).clamp(coc - 8.0, coc + 8.0)
+            });
+            let output = render(&image, floor, quality, [0, SIZE.0 as i32]).await;
+            let [top, bottom] = [light - 8, SIZE.0 - 3].map(|y| output[[y, 96, 0]] - 0.1);
+            assert!(
+                (bottom / top - 1.0).abs() < 0.03,
+                "{quality:?} {coc} {slope}: {bottom} at the edge, {top} away from it"
+            );
+        }
+    }
 }
 
 #[tokio::test]
@@ -107,9 +164,10 @@ async fn hardware_a_light_beside_the_frame_edge_draws_a_uniform_disc() {
         .slice_mut(s![SIZE.0 - 6..SIZE.0 - 3, SIZE.1 - 6..SIZE.1 - 3, ..ALPHA])
         .fill(40.0);
     let whole = [0, SIZE.0 as i32];
+    let flat = |coc| Array2::from_elem(SIZE, coc);
     for quality in [Quality::Accurate, Quality::Unified] {
         for coc in [-12.0, 12.0] {
-            let output = render(&image, coc, quality, whole).await;
+            let output = render(&image, flat(coc), quality, whole).await;
             let middle = output[[SIZE.0 - 9, SIZE.1 - 9, 0]] - SURFACE;
             for (y, x) in [(1, 1), (1, 5), (5, 1), (3, 3), (12, 6)] {
                 let disc = output[[SIZE.0 - y, SIZE.1 - x, 0]] - SURFACE;
@@ -122,7 +180,7 @@ async fn hardware_a_light_beside_the_frame_edge_draws_a_uniform_disc() {
                 assert!((output[corner] - SURFACE).abs() < 1e-5, "{quality:?} {coc}");
             }
             let first = SIZE.0 - 20;
-            let stripe = render(&image, coc, quality, [first as i32, whole[1]]).await;
+            let stripe = render(&image, flat(coc), quality, [first as i32, whole[1]]).await;
             for (stripe, output) in stripe
                 .slice(s![first.., .., ..])
                 .iter()
