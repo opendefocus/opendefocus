@@ -253,8 +253,8 @@ pub struct WgpuRunner {
     /// Last apertures built and their inputs, most recently used first, reused while they are unchanged. Clones of
     /// the runner share them.
     aperture_cache: std::sync::Arc<std::sync::Mutex<Vec<CachedAperture>>>,
-    /// Last shimmer pattern uploaded and its softness, reused while that is unchanged. Clones of the runner share it.
-    shimmer: std::sync::Arc<std::sync::Mutex<Option<(f32, shimmer::ShimmerPattern)>>>,
+    /// Last shimmer pattern uploaded with its softness and rainbow, reused while those are unchanged. Clones of the runner share it.
+    shimmer: std::sync::Arc<std::sync::Mutex<Option<([f32; 2], shimmer::ShimmerPattern)>>>,
     /// Dirt on the front glass, when the renderer was given an image of it.
     dirt: Option<lens_dirt::DirtTexture>,
     /// Map of the water drops, when the renderer was given one.

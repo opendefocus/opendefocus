@@ -56,6 +56,8 @@ struct ConvolveSettings {
     dirt_amount: f32,
     dirt_size: f32,
     dirt_shift: f32,
+    // Already in the pattern.
+    shimmer_rainbow: f32,
 };
 
 // Stored sums of a tree node. Where it lies is in `topology`, which the near
@@ -685,7 +687,7 @@ fn coma_at(position: vec2<u32>, distance: vec2<f32>, warped: vec2<f32>, radius: 
 // Neighbours are alike: one ray and its slopes serve all four, with an error of a fiftieth of a pixel. Blocks of
 // pixels and pixels of different radii have a ray each.
 fn quad_coma(position: vec2<u32>, quad: LeafQuad, x: vec4<f32>, y: vec4<f32>, radius: vec4<f32>) -> QuadLens {
-    var result = QuadLens(x, y, vec4<f32>(1.0), vec4<f32>(0.0));
+    var result = QuadLens(x, y, vec4<f32>(1.0), mat2x4<f32>());
     let sizes = abs(radius);
     let largest = max(max(sizes.x, sizes.y), max(sizes.z, sizes.w));
     let smallest = min(min(sizes.x, sizes.y), min(sizes.z, sizes.w));
@@ -787,8 +789,13 @@ fn spherical_weights(reach: vec4<f32>, radius: vec4<f32>) -> vec4<f32> {
 const SHIMMER_MAGNIFICATION: f32 = 2.0;
 // Radius in texels of the discs that the first layer of the pattern is for; every further layer doubles it.
 const SHIMMER_FIRST_RADIUS: f32 = 16.0;
-// What the tint of the pattern adds to red, green, blue and alpha.
-const SHIMMER_TINT: vec4<f32> = vec4<f32>(1.0, 0.0, -1.0, 0.0);
+// Share of each colour in the brightness of light, and what a red and a blue tint of one add to the channels: green takes
+// it back, so that the brightness, which alpha follows, stays.
+const SHIMMER_LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
+const SHIMMER_TINT: mat2x4<f32> = mat2x4<f32>(
+    vec4<f32>(1.0, -SHIMMER_LUMA.x / SHIMMER_LUMA.y, 0.0, 0.0),
+    vec4<f32>(0.0, -SHIMMER_LUMA.z / SHIMMER_LUMA.y, 1.0, 0.0),
+);
 const SHIMMER_SEED_STEPS: vec2<u32> = vec2<u32>(0x9e3779b1u, 0x85ebca77u);
 // Largest error of weighing a node by its mean pattern that the node's own colour variation can cause, relative to the
 // weight, widest node in texels, as the filtered pattern is wider than a node and rounder than a band, and largest
@@ -809,13 +816,13 @@ fn shimmer_deviation(side: f32) -> f32 {
 fn shimmer_weight(position: vec2<u32>, distance: vec2<f32>, coc: f32, side: f32) -> vec4<f32> {
     if !has_shimmer() { return vec4<f32>(1.0); }
     let parts = shimmer_parts(position, distance, coc, side);
-    return vec4<f32>(parts.x) + parts.y * SHIMMER_TINT;
+    return vec4<f32>(parts.x) + SHIMMER_TINT * parts.yz;
 }
 
-// The weight that all channels of `shimmer_weight` share, above zero, and what `SHIMMER_TINT` adds to it.
-fn shimmer_parts(position: vec2<u32>, distance: vec2<f32>, coc: f32, side: f32) -> vec2<f32> {
+// The weight that all channels of `shimmer_weight` share, above zero, and the red and blue tint that `SHIMMER_TINT` adds.
+fn shimmer_parts(position: vec2<u32>, distance: vec2<f32>, coc: f32, side: f32) -> vec3<f32> {
     let strength = lens.shimmer_amount * pattern_fade(coc);
-    if strength <= 0.0 { return vec2<f32>(1.0, 0.0); }
+    if strength <= 0.0 { return vec3<f32>(1.0, 0.0, 0.0); }
     let axis = lens.shimmer_axis;
     let aspect = pixel_aspect_scale();
     let reach = SHIMMER_MAGNIFICATION - 1.0;
@@ -829,10 +836,11 @@ fn shimmer_parts(position: vec2<u32>, distance: vec2<f32>, coc: f32, side: f32) 
     let lod = 0.5 * log2(side2 / 3.0);
     let last = f32(textureNumLayers(shimmer_pattern) - 1u);
     let layer = clamp(log2(abs(coc) * length(axis) / SHIMMER_FIRST_RADIUS), 0.0, last);
-    let smaller = textureSampleLevel(shimmer_pattern, shimmer_sampler, uv, i32(layer), lod).xy;
-    let larger = textureSampleLevel(shimmer_pattern, shimmer_sampler, uv, i32(ceil(layer)), lod).xy;
+    let smaller = textureSampleLevel(shimmer_pattern, shimmer_sampler, uv, i32(layer), lod).xyz;
+    let larger = textureSampleLevel(shimmer_pattern, shimmer_sampler, uv, i32(ceil(layer)), lod).xyz;
     let texel = mix(smaller, larger, fract(layer));
-    return vec2<f32>(1.0 + strength * (texel.x - 1.0), strength * lens.shimmer_color * texel.y);
+    let light = dot(texel, SHIMMER_LUMA);
+    return vec3<f32>(1.0 + strength * (light - 1.0), strength * lens.shimmer_color * (texel.xz - light));
 }
 
 // Lens dirt: the image of the front glass, seen by every ray where it passes the glass. That is where the ray passes the
@@ -1847,12 +1855,12 @@ fn load_quad(node: IntegralNode, destination: vec2<u32>, near_front: bool) -> Le
 }
 
 // Lens effects on the block: the offsets its pixels are seen at, their
-// opacity, and the share of it that `SHIMMER_TINT` adds.
+// opacity, and the red and blue share of it that `SHIMMER_TINT` adds.
 struct QuadLens {
     x: vec4<f32>,
     y: vec4<f32>,
     opacity: vec4<f32>,
-    tint: vec4<f32>,
+    tint: mat2x4<f32>,
 };
 
 fn quad_lens(quad: LeafQuad, coc: vec4<f32>, sign_value: f32, destination: vec2<u32>) -> QuadLens {
@@ -1862,9 +1870,9 @@ fn quad_lens(quad: LeafQuad, coc: vec4<f32>, sign_value: f32, destination: vec2<
 
 // `quad_lens`, with the barndoors only when `barndoors`, see `non_uniform_parts`.
 fn quad_lens_parts(quad: LeafQuad, coc: vec4<f32>, sign_value: f32, destination: vec2<u32>, barndoors: bool) -> QuadLens {
-    var result = QuadLens(quad.dx, quad.dy, vec4<f32>(1.0), vec4<f32>(0.0));
+    var result = QuadLens(quad.dx, quad.dy, vec4<f32>(1.0), mat2x4<f32>());
     if !PLAIN_CIRCLE && (lens_flags() & GLOBAL_USE_NON_UNIFORM) != 0u {
-        var pupil = QuadLens(quad.dx, quad.dy, vec4<f32>(1.0), vec4<f32>(0.0));
+        var pupil = QuadLens(quad.dx, quad.dy, vec4<f32>(1.0), mat2x4<f32>());
         if has_coma() && (!coma_splits_channels() || cuts_pupil()) { pupil = quad_coma(destination, quad, quad.dx, quad.dy, sign_value * coc); }
         let v0 = non_uniform_parts(destination, vec2<f32>(quad.dx.x, quad.dy.x), vec2<f32>(pupil.x.x, pupil.y.x), sign_value * coc.x, barndoors);
         let v1 = non_uniform_parts(destination, vec2<f32>(quad.dx.y, quad.dy.y), vec2<f32>(pupil.x.y, pupil.y.y), sign_value * coc.y, barndoors);
@@ -1892,16 +1900,20 @@ fn quad_shimmer(block: QuadLens, quad: LeafQuad, coc: vec4<f32>, sign_value: f32
     let v2 = shimmer_parts(destination, vec2<f32>(quad.dx.z, quad.dy.z), sign_value * coc.z, side);
     let v3 = shimmer_parts(destination, vec2<f32>(quad.dx.w, quad.dy.w), sign_value * coc.w, side);
     let light = vec4<f32>(v0.x, v1.x, v2.x, v3.x);
-    return QuadLens(block.x, block.y, block.opacity * light, vec4<f32>(v0.y, v1.y, v2.y, v3.y) / light);
+    let tint = mat2x4<f32>(vec4<f32>(v0.y, v1.y, v2.y, v3.y) / light, vec4<f32>(v0.z, v1.z, v2.z, v3.z) / light);
+    return QuadLens(block.x, block.y, block.opacity * light, tint);
 }
 
 // What the shimmer adds to each channel of the `weights` of a disc, whose alpha has no tint.
 fn channel_tint(weights: vec4<f32>) -> vec4<f32> { return weights - vec4<f32>(weights.w); }
 
+// What a red and a blue tint of one add to `channel`.
+fn tint_of_channel(channel: u32) -> vec2<f32> { return vec2<f32>(SHIMMER_TINT[0][channel], SHIMMER_TINT[1][channel]); }
+
 // `weights` of the pixels of `block` for `channel`.
 fn quad_tinted(block: QuadLens, weights: vec4<f32>, channel: u32) -> vec4<f32> {
     if !has_shimmer() { return weights; }
-    return weights * (vec4<f32>(1.0) + block.tint * SHIMMER_TINT[channel]);
+    return weights * (vec4<f32>(1.0) + block.tint * tint_of_channel(channel));
 }
 
 // `block`, the lens effects on `quad`, with the astigmatism of the side in `front` of the focus or behind it.
@@ -1996,6 +2008,18 @@ fn quad_reach(quad: LeafQuad, weights: vec4<f32>) -> f32 {
     return max(max(reached.x, reached.y), max(reached.z, reached.w));
 }
 
+// `weights` of the pixels of `block` for each channel.
+fn tinted_weights(block: QuadLens, weights: vec4<f32>) -> mat4x4<f32> {
+    return mat4x4<f32>(quad_tinted(block, weights, 0u), quad_tinted(block, weights, 1u), quad_tinted(block, weights, 2u), weights);
+}
+
+// Light of the block that passes the dirt, by the `weights` of its pixels for each channel.
+fn quad_channels(quad: LeafQuad, node: IntegralNode, weights: mat4x4<f32>, sign_value: f32, destination: vec2<u32>, near_tree: bool) -> vec4<f32> {
+    let inverse = quad.inverse_valid;
+    let own = mat4x4<f32>(weights[0] * inverse, weights[1] * inverse, weights[2] * inverse, weights[3] * inverse);
+    return quad_color_channels(node, dirt_quad(quad, own, sign_value, destination), near_tree);
+}
+
 // Contribution of the block to the disk integral around `destination`.
 fn quad_disk(quad: LeafQuad, node: IntegralNode, near_tree: bool, destination: vec2<u32>, phase: vec2<f32>) -> LensIntegral {
     var result = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
@@ -2004,26 +2028,28 @@ fn quad_disk(quad: LeafQuad, node: IntegralNode, near_tree: bool, destination: v
     let weights = quad_disk_weights(quad, block, 1.0, phase, sign_value);
     // The colours cost four gathers; most blocks at the disc edge need them.
     if any(weights > vec4<f32>(0.0)) {
-        result.premul = quad_light(quad, node, weights * quad.inverse_valid, sign_value, destination, near_tree);
-        result.valid = vec4<f32>(dot(weights, vec4<f32>(1.0)));
         if has_shimmer() {
-            let tinted = weights * block.tint;
-            result.premul += quad_light(quad, node, tinted * quad.inverse_valid, sign_value, destination, near_tree) * SHIMMER_TINT;
-            result.valid += dot(tinted, vec4<f32>(1.0)) * SHIMMER_TINT;
+            let tinted = tinted_weights(block, weights);
+            result.premul = quad_channels(quad, node, tinted, sign_value, destination, near_tree);
+            result.valid = vec4<f32>(1.0) * tinted;
+        } else {
+            result.premul = quad_light(quad, node, weights * quad.inverse_valid, sign_value, destination, near_tree);
+            result.valid = vec4<f32>(dot(weights, vec4<f32>(1.0)));
         }
         result.presence = vec4<f32>(quad_reach(quad, weights));
     }
     return result;
 }
 
-// Occupied and total weight of the block in the potential disc of `radius`, and what `SHIMMER_TINT` adds to them.
-fn quad_potential(quad: LeafQuad, radius: f32, phase: vec2<f32>, destination: vec2<u32>) -> vec4<f32> {
+// Occupied and total weight of the block in the potential disc of `radius`, for each channel.
+fn quad_potential(quad: LeafQuad, radius: f32, phase: vec2<f32>, destination: vec2<u32>) -> mat2x4<f32> {
     let block = quad_lens(quad, vec4<f32>(radius), 1.0, destination);
     let weights = quad_weights(block, vec4<f32>(radius), phase, 1.0);
-    let sums = vec2<f32>(dot(weights, quad.valid), dot(weights, vec4<f32>(1.0)));
-    if !has_shimmer() { return vec4<f32>(sums, 0.0, 0.0); }
-    let tinted = weights * block.tint;
-    return vec4<f32>(sums, dot(tinted, quad.valid), dot(tinted, vec4<f32>(1.0)));
+    if has_shimmer() {
+        let tinted = tinted_weights(block, weights);
+        return mat2x4<f32>(quad.valid * tinted, vec4<f32>(1.0) * tinted);
+    }
+    return mat2x4<f32>(vec4<f32>(dot(weights, quad.valid)), vec4<f32>(dot(weights, vec4<f32>(1.0))));
 }
 
 // `quad_disk` with the axial radius of each channel of `channels`.
@@ -2050,9 +2076,7 @@ fn quad_disk_channels(quad: LeafQuad, node: IntegralNode, near_tree: bool, sign_
     let alpha = weights[3];
     if any(red + green + blue + alpha > vec4<f32>(0.0)) {
         let mask = channel_mask_vec(channels);
-        result.premul = mask * quad_color_channels(node, dirt_quad(quad, mat4x4<f32>(
-            red * quad.inverse_valid, green * quad.inverse_valid, blue * quad.inverse_valid, alpha * quad.inverse_valid,
-        ), sign_value, destination), near_tree);
+        result.premul = mask * quad_channels(quad, node, mat4x4<f32>(red, green, blue, alpha), sign_value, destination, near_tree);
         let one = vec4<f32>(1.0);
         result.valid = mask * vec4<f32>(dot(red, one), dot(green, one), dot(blue, one), dot(alpha, one));
         result.presence = mask * vec4<f32>(quad_reach(quad, red), quad_reach(quad, green), quad_reach(quad, blue), quad_reach(quad, alpha));
@@ -2198,9 +2222,9 @@ fn edge_weight(blocks: QuadLens, radius: f32, shift: vec2<f32>, side: f32) -> f3
 }
 
 // What `SHIMMER_TINT` adds to `edge_weight`.
-fn edge_tint(blocks: QuadLens, radius: f32, shift: vec2<f32>, side: f32) -> f32 {
-    if !has_shimmer() { return 0.0; }
-    return 0.25 * dot(edge_kernel(blocks, radius, shift, side) * blocks.opacity, blocks.tint);
+fn edge_tint(blocks: QuadLens, radius: f32, shift: vec2<f32>, side: f32) -> vec2<f32> {
+    if !has_shimmer() { return vec2<f32>(0.0); }
+    return 0.25 * ((edge_kernel(blocks, radius, shift, side) * blocks.opacity) * blocks.tint);
 }
 
 fn edge_kernel(blocks: QuadLens, radius: f32, shift: vec2<f32>, side: f32) -> vec4<f32> {
@@ -2215,20 +2239,20 @@ fn edge_disk(node: IntegralNode, blocks: QuadLens, coc: f32, sign_value: f32) ->
     let weight = edge_weight(blocks, coc, disc_phase(sign_value), node_side(node));
     var result = LensIntegral(node.weighted_premul * weight, vec4<f32>(node.weighted_valid * weight), vec4<f32>(select(0.0, node.coc_max, weight > 0.0)));
     if has_shimmer() {
-        let tint = edge_tint(blocks, coc, disc_phase(sign_value), node_side(node)) * SHIMMER_TINT;
+        let tint = SHIMMER_TINT * edge_tint(blocks, coc, disc_phase(sign_value), node_side(node));
         result.premul += node.weighted_premul * tint;
         result.valid += node.weighted_valid * tint;
     }
     return result;
 }
 
-// Occupied and total weight of the node in the potential disc of `radius`, and what `SHIMMER_TINT` adds to them.
-fn edge_potential(node: IntegralNode, blocks: QuadLens, radius: f32) -> vec4<f32> {
+// Occupied and total weight of the node in the potential disc of `radius`, for each channel.
+fn edge_potential(node: IntegralNode, blocks: QuadLens, radius: f32) -> mat2x4<f32> {
     let side = node_side(node);
     let areas = vec2<f32>(node.occupied_area, side * side);
-    let weight = edge_weight(blocks, radius, disc_phase(1.0), side) / (radius * radius);
-    let tint = edge_tint(blocks, radius, disc_phase(1.0), side) / (radius * radius);
-    return vec4<f32>(areas * weight, areas * tint);
+    var weights = vec4<f32>(edge_weight(blocks, radius, disc_phase(1.0), side) / (radius * radius));
+    if has_shimmer() { weights += SHIMMER_TINT * edge_tint(blocks, radius, disc_phase(1.0), side) / (radius * radius); }
+    return mat2x4<f32>(areas.x * weights, areas.y * weights);
 }
 
 // `edge_weight` with the axial radius of each channel of `channels` for `coc`,
@@ -2252,7 +2276,7 @@ fn edge_weights(node: IntegralNode, coc: f32, sign_value: f32, destination: vec2
             if has_spherical() { own = spherical_blocks(own, radii[channel], sign(radius), side); }
             if !are_compact(own, side) { return vec4<f32>(-1.0); }
             weights[channel] = edge_weight(own, radii[channel], disc_phase(radius), side)
-                + SHIMMER_TINT[channel] * edge_tint(own, radii[channel], disc_phase(radius), side);
+                + dot(tint_of_channel(channel), edge_tint(own, radii[channel], disc_phase(radius), side));
         }
         return weights * (coc * coc) / (radii * radii);
     }
@@ -2263,9 +2287,11 @@ fn edge_weights(node: IntegralNode, coc: f32, sign_value: f32, destination: vec2
         edge_weight(blocks, radii.w, disc_phase(sign_value * scales.w), side),
     );
     if has_shimmer() {
-        weights += SHIMMER_TINT * vec4<f32>(
-            edge_tint(blocks, radii.x, disc_phase(sign_value * scales.x), side), 0.0,
-            edge_tint(blocks, radii.z, disc_phase(sign_value * scales.z), side), 0.0,
+        weights += vec4<f32>(
+            dot(tint_of_channel(0u), edge_tint(blocks, radii.x, disc_phase(sign_value * scales.x), side)),
+            dot(tint_of_channel(1u), edge_tint(blocks, radii.y, disc_phase(sign_value * scales.y), side)),
+            dot(tint_of_channel(2u), edge_tint(blocks, radii.z, disc_phase(sign_value * scales.z), side)),
+            0.0,
         );
     }
     return channel_mask_vec(channels) * weights * (coc * coc) / (radii * radii);
@@ -2337,12 +2363,8 @@ fn circle_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potenti
                 if are_compact(blocks, node_side(node)) {
                     if potential {
                         let weights = edge_potential(node, blocks, coc);
-                        result.premul += vec4<f32>(weights.x);
-                        result.valid += vec4<f32>(weights.y);
-                        if has_shimmer() {
-                            result.premul += weights.z * SHIMMER_TINT;
-                            result.valid += weights.w * SHIMMER_TINT;
-                        }
+                        result.premul += weights[0];
+                        result.valid += weights[1];
                     } else {
                         let group = edge_disk(node, blocks, coc, sign_value);
                         result.premul += group.premul * dirt_even_node(node, vec2<u32>(0u), destination, sign_value);
@@ -2360,12 +2382,8 @@ fn circle_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potenti
                 let phase = disc_phase(sign_value);
                 if potential {
                     let weights = quad_potential(quad, potential_radius, phase, destination);
-                    result.premul += vec4<f32>(weights.x);
-                    result.valid += vec4<f32>(weights.y);
-                    if has_shimmer() {
-                        result.premul += weights.z * SHIMMER_TINT;
-                        result.valid += weights.w * SHIMMER_TINT;
-                    }
+                    result.premul += weights[0];
+                    result.valid += weights[1];
                 } else {
                     let block = quad_disk(quad, node, near_tree, destination, phase);
                     result.premul += block.premul;
@@ -2515,7 +2533,8 @@ fn integrate_fused_capped_circle(destination: vec2<u32>) -> FusedCircleIntegral 
             front_active = false;
         }
         if potential_active && is_edge_potential(node, cap) {
-            potential += edge_potential(node, edge_blocks(node, cap, 1.0, destination), cap).xy;
+            let weights = edge_potential(node, edge_blocks(node, cap, 1.0, destination), cap);
+            potential += vec2<f32>(weights[0].w, weights[1].w);
             potential_skip_end = subtree_end;
             potential_active = false;
         }
@@ -2532,7 +2551,10 @@ fn integrate_fused_capped_circle(destination: vec2<u32>) -> FusedCircleIntegral 
                 front.valid += block.valid;
                 front.presence = max(front.presence, block.presence);
             }
-            if potential_active { potential += quad_potential(quad, cap, phase, destination).xy; }
+            if potential_active {
+                let weights = quad_potential(quad, cap, phase, destination);
+                potential += vec2<f32>(weights[0].w, weights[1].w);
+            }
             reference += 1u;
             continue;
         }

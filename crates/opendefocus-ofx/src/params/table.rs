@@ -561,6 +561,7 @@ pub const PARAMS: &[ParamDef] = &[
     shimmer::ENABLE,
     shimmer::AMOUNT,
     shimmer::COLOR,
+    shimmer::RAINBOW,
     shimmer::SOFTNESS,
     shimmer::SCALE,
     shimmer::ANGLE,

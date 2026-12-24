@@ -343,16 +343,19 @@ The size is a share of `settings.render.resolution.x`, so proxies and ROIs match
   with the radius as spherical aberration does.
 - The pattern (`shimmer/glass.rs`) is the density of light behind uneven glass: rays bent by the slope of smooth noise
   gather in bands and lines, and as none is lost the mean is one. It is a repeating tile of 1024 texels, built once per
-  process on first use and uploaded as half floats with mips, which cost less than evaluating even four cells of noise per
+  process on first use and uploaded as `Rgb9e5Ufloat` with mips, which cost less than evaluating even four cells of noise per
   source. A seed moves the start in the tile, so it needs no new one.
-- The tile has two looks, `SOFT` (a few broad bands of low contrast, orange on one side and blue on the other, as in footage
-  of real lenses) and `SHARP` (thin lines), which the softness mixes linearly. Both keep the means and take no weight below
-  zero, so every mix does. They are mixed once per softness (`Pattern::shared`): a texture with both looks made every frame
-  11 % to 18 % slower, as the gather then reads twice the data. The contrast of both drifts over distances wider than most
-  discs (`PLACE_BLUR`), so that some discs are nearly clean.
-- A texel holds the brightness and a tint around zero that adds to red what it takes from blue, never more than the
-  brightness, so no weight is negative. Each channel is weighed and normalised by its own weights, as with axial aberration,
-  so an even area stays neutral. Alpha takes the brightness only.
+- The tile has two looks, `SOFT` (a few broad bands of low contrast, as in footage of real lenses) and `SHARP` (thin
+  lines), which the softness mixes linearly. Each has two tints, with the colours close together and far apart, which
+  the rainbow mixes. All keep the means and take no weight below zero, so every mix does. They are mixed once per
+  softness and rainbow (`Pattern::shared`): a texture with both looks made every frame 11 % to 18 % slower, as the
+  gather then reads twice the data. The contrast of both drifts over distances wider than most discs (`PLACE_BLUR`), so
+  that some discs are nearly clean.
+- A tint (`shimmer/spectrum.rs`) is the brightness shifted by another distance for each of 15 wavelengths, times the
+  colour of that wavelength. It changes no brightness, so two numbers hold it, and green follows from red and blue. A
+  texel holds the weight of each channel; the shader takes the brightness and the tint out of it. Each channel is
+  weighed and normalised by its own weights, as with axial aberration, so an even area stays neutral. Alpha takes the
+  brightness only.
 - Bands wider than a disc would change the disc's light as a whole, and the gather's normaliser would divide a part of that
   out, so the qualities would disagree. The tile therefore has five layers, for disc radii of 16 to 256 texels, each evened
   out by its own mean over the surroundings (`SURROUND = 0.35` radii); single discs keep their light within 1.3 % (standard
@@ -373,6 +376,8 @@ The size is a share of `settings.render.resolution.x`, so proxies and ROIs match
   | **0, 16 texels** | 0.069 % / 1.0 %, 1074 | 0.201 % / 2.7 %, 620 |
   | 0, 32 texels | 0.125 % / 1.7 %, 1017 | 0.471 % / 4.1 %, 592 |
 
+  The colours do not add to it: on the wizard scene the error at softness 0 is 0.077 % in the mean at colour 1 and 0.064 %
+  at 0, and 2.1 % at p99.9 for both.
   At softness 0 single pixels are up to 15 % off, where a 2x2 node inside a light of a few pixels softens its finest lines.
   It does not flicker: with a light moving a pixel per frame the second difference between frames is 0.0059 against 0.0055
   with every node opened.

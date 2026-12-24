@@ -356,13 +356,14 @@ fn validate_lens_effects(lens: &datamodel::non_uniform::Settings) -> Result<()> 
         && ![
             lens.shimmer.amount,
             lens.shimmer.color,
+            lens.shimmer.rainbow,
             lens.shimmer.softness,
             lens.shimmer.angle,
         ]
         .iter()
         .all(|value| value.is_finite())
     {
-        return reject("shimmer amount, color, softness and angle must be finite");
+        return reject("shimmer amount, color, rainbow, softness and angle must be finite");
     }
     if lens.shimmer.enable && !(lens.shimmer.scale.is_finite() && lens.shimmer.scale > 0.0) {
         return reject("shimmer scale must be positive");

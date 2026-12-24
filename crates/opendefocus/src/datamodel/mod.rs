@@ -413,6 +413,7 @@ pub fn settings_to_convolve_settings(
         shimmer_seed: settings.non_uniform.shimmer.seed,
         shimmer_color: settings.non_uniform.shimmer.color.clamp(0.0, 1.0),
         shimmer_softness: settings.non_uniform.shimmer.softness.clamp(0.0, 1.0),
+        shimmer_rainbow: settings.non_uniform.shimmer.rainbow.clamp(0.0, 1.0),
         coma_amount: settings.non_uniform.coma.amount.clamp(-1.0, 1.0),
         dirt_amount: settings.non_uniform.lens_dirt.amount.clamp(0.0, 1.0),
         dirt_size: settings.non_uniform.lens_dirt.size,
