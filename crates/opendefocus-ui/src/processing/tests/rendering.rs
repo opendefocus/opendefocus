@@ -62,7 +62,10 @@ fn adaptive_processor_renders_the_full_frame_on_gpu() -> Result<()> {
             .await?
             .render(settings, expected.view_mut(), Some(depth.clone()), None)
             .await?;
-        assert_eq!(actual.pixels(), preview(&expected)?.pixels());
+        assert_eq!(
+            actual.pixels(),
+            preview(&expected, processor.linear)?.pixels()
+        );
         Ok(())
     })
 }
@@ -226,7 +229,10 @@ fn generated_preview_uses_host_format_without_source_or_depth() -> Result<()> {
             renderer
                 .render(settings.clone(), expected.view_mut(), None, None)
                 .await?;
-            assert_eq!(actual.pixels(), preview(&expected)?.pixels());
+            assert_eq!(
+                actual.pixels(),
+                preview(&expected, processor.linear)?.pixels()
+            );
         }
         assert!(processor.image.is_none());
         assert!(processor.depth.is_none());
@@ -258,7 +264,7 @@ fn ui_render_uses_one_adaptive_request_and_matches_full_frame() -> Result<()> {
         renderer
             .render(settings.clone(), full.view_mut(), None, None)
             .await?;
-        let expected = preview(&full)?;
+        let expected = preview(&full, false)?;
         let device = settings.render.device_name.clone().unwrap_or_default();
         let mut processor = Processor {
             image: Some(source.clone()),

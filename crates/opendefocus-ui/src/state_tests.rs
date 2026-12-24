@@ -281,3 +281,17 @@ fn held_pointer_renders_each_change_after_the_previous_render() {
     frame_with_button_held(&ctx, &mut viewer, Vec::new());
     assert!(matches!(input.try_recv(), Ok(Job::Render { .. })));
 }
+
+/// Checks that the scene of the web viewer sets up its camera and lens, and stays small enough to download.
+#[test]
+fn the_rainy_night_comes_with_its_lens() {
+    let sample = &samples::SAMPLES[0];
+    let mut settings = evaluation_settings();
+    sample.lens.expect("the scene has a lens")(&mut settings);
+    assert!(sample.image.len() + sample.depth.expect("a depth").len() < 6_000_000);
+    assert_eq!(settings.render.filter.mode(), FilterMode::BokehCreator);
+    let coc = &settings.defocus.circle_of_confusion;
+    let camera = coc.camera_data.expect("a camera");
+    assert_eq!(camera.resolution.width, 1280);
+    assert!(settings.post.wet_lens.enable);
+}

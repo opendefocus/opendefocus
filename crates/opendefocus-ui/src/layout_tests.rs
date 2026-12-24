@@ -14,7 +14,7 @@ fn every_depth_load_resets_direct_math_to_one_over_z() {
     assert_eq!(viewer.settings.defocus.circle_of_confusion.math, 1);
     for result in [
         Output::Sample {
-            sample: &samples::SAMPLES[2],
+            sample: &samples::SAMPLES[3],
             preview: egui::ColorImage::new([2, 2], vec![egui::Color32::BLACK; 4]),
             maximum: 10.0,
         },

@@ -16,7 +16,7 @@ pub type InputFile = ();
 use crate::samples::Sample;
 use anyhow::{Context, Result, ensure};
 use eframe::egui::ColorImage;
-use image::{DynamicImage, Rgba32FImage};
+use image::{ColorType, DynamicImage, Rgba32FImage};
 use image_ndarray::prelude::ImageArray;
 use ndarray::{Array2, Array3, s};
 use opendefocus::{
@@ -128,8 +128,10 @@ pub enum Output {
 /// Holds the loaded image, depth map, filter and cached renderer, and runs [`Job`]s against them.
 #[derive(Default)]
 pub struct Processor {
-    /// Source image as height x width x 4 linear RGBA, or `None` before anything is loaded.
+    /// Source image as height x width x 4 RGBA, or `None` before anything is loaded.
     image: Option<Array3<f32>>,
+    /// Whether `image` holds linear light, which needs the curve of the display to be shown.
+    linear: bool,
     /// Single-channel depth map with the same height and width as `image`.
     depth: Option<Array2<f32>>,
     /// Bokeh filter image used by the image filter mode.
@@ -138,9 +140,32 @@ pub struct Processor {
     renderer: Option<(RendererKey, OpenDefocusRenderer, String)>,
 }
 
-/// Converts a float RGBA image into an 8-bit egui image for display.
-fn preview(image: &Array3<f32>) -> Result<ColorImage> {
-    let pixels = DynamicImage::from(Rgba32FImage::from_ndarray(image.clone())?).to_rgba8();
+/// An image file as pixels.
+struct Decoded {
+    /// Pixels as height x width x 4 RGBA.
+    pixels: Array3<f32>,
+    /// Whether the file holds linear light, as float files do, and not values made for a display.
+    linear: bool,
+}
+
+/// Returns linear light as the value that shows it on an sRGB display.
+fn display_value(linear: f32) -> f32 {
+    if linear <= 0.003_130_8 {
+        12.92 * linear
+    } else {
+        1.055 * linear.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+/// Converts a float RGBA image into an 8-bit egui image for display, with the curve of the display for `linear` light.
+fn preview(image: &Array3<f32>, linear: bool) -> Result<ColorImage> {
+    let mut shown = image.clone();
+    if linear {
+        shown
+            .slice_mut(s![.., .., ..3])
+            .mapv_inplace(|value| display_value(value.clamp(0.0, 1.0)));
+    }
+    let pixels = DynamicImage::from(Rgba32FImage::from_ndarray(shown)?).to_rgba8();
     Ok(ColorImage::from_rgba_unmultiplied(
         [pixels.width() as usize, pixels.height() as usize],
         pixels.as_raw(),
@@ -157,7 +182,7 @@ fn preview(image: &Array3<f32>) -> Result<ColorImage> {
     clippy::unused_async,
     reason = "same signature as the wasm loader, which awaits the file dialog"
 )]
-async fn load(path: &InputFile) -> Result<Option<(Array3<f32>, String)>> {
+async fn load(path: &InputFile) -> Result<Option<(Decoded, String)>> {
     let image = image::open(path).with_context(|| format!("Could not load {}", path.display()))?;
     Ok(Some((decode(&image)?, path.display().to_string())))
 }
@@ -170,7 +195,7 @@ async fn load(path: &InputFile) -> Result<Option<(Array3<f32>, String)>> {
 ///
 /// Returns an error if the chosen file cannot be decoded.
 #[cfg(target_arch = "wasm32")]
-async fn load(_: &InputFile) -> Result<Option<(Array3<f32>, String)>> {
+async fn load(_: &InputFile) -> Result<Option<(Decoded, String)>> {
     let Some(file) = rfd::AsyncFileDialog::new()
         .add_filter(
             "Images",
@@ -193,14 +218,15 @@ async fn load(_: &InputFile) -> Result<Option<(Array3<f32>, String)>> {
 /// # Errors
 ///
 /// Returns an error if the image is empty or any converted value is NaN or infinite.
-fn decode(image: &DynamicImage) -> Result<Array3<f32>> {
+fn decode(image: &DynamicImage) -> Result<Decoded> {
     ensure!(image.width() > 0 && image.height() > 0, "Image is empty");
-    let image = image.to_rgba32f().to_ndarray();
+    let linear = matches!(image.color(), ColorType::Rgb32F | ColorType::Rgba32F);
+    let pixels = image.to_rgba32f().to_ndarray();
     ensure!(
-        image.iter().all(|v| v.is_finite()),
+        pixels.iter().all(|v| v.is_finite()),
         "Image contains NaN or infinity"
     );
-    Ok(image)
+    Ok(Decoded { pixels, linear })
 }
 
 /// Checks that `depth` matches the height and width of `image` and holds only finite values.
@@ -266,8 +292,9 @@ impl Processor {
                     return Ok(Output::Cancelled);
                 }
                 let (image, name) = loaded.context("File selection cancelled")?;
-                let preview = preview(&image)?;
-                self.image = Some(image);
+                let preview = preview(&image.pixels, image.linear)?;
+                self.image = Some(image.pixels);
+                self.linear = image.linear;
                 self.depth = None;
                 Ok(Output::Image { name, preview })
             }
@@ -280,7 +307,7 @@ impl Processor {
                     return Ok(Output::Cancelled);
                 }
                 let (depth, name) = loaded.context("File selection cancelled")?;
-                let depth = depth.slice(s![.., .., 0]).to_owned();
+                let depth = depth.pixels.slice(s![.., .., 0]).to_owned();
                 validate_depth(image, &depth)?;
                 self.depth = Some(depth);
                 Ok(Output::Depth(name))
@@ -296,7 +323,7 @@ impl Processor {
                     return Ok(Output::Cancelled);
                 }
                 let (filter, name) = loaded.context("File selection cancelled")?;
-                self.filter = Some(filter);
+                self.filter = Some(filter.pixels);
                 Ok(Output::Filter(name))
             }
             Job::ClearFilter => {
@@ -318,20 +345,22 @@ impl Processor {
             .depth
             .map(|bytes| -> Result<Array2<f32>> {
                 Ok(decode(&image::load_from_memory(bytes)?)?
+                    .pixels
                     .slice(s![.., .., 0])
                     .to_owned())
             })
             .transpose()?;
         if let Some(depth) = &depth {
-            validate_depth(&image, depth)?;
+            validate_depth(&image.pixels, depth)?;
         }
         let maximum = depth.as_ref().map_or(10.0, |depth| {
             depth
                 .iter()
                 .fold(1.0_f32, |max, value| max.max(value.abs()))
         });
-        let preview = preview(&image)?;
-        self.image = Some(image);
+        let preview = preview(&image.pixels, image.linear)?;
+        self.image = Some(image.pixels);
+        self.linear = image.linear;
         self.depth = depth;
         self.filter = None;
         Ok(Output::Sample {
@@ -421,7 +450,7 @@ impl Processor {
             .map_err(|error| anyhow::anyhow!("{error}"))?;
         let elapsed = start.elapsed();
         Ok(Output::FilterPreview {
-            preview: preview(&image)?,
+            preview: preview(&image, false)?,
             elapsed,
             device: device.clone(),
         })
@@ -537,6 +566,7 @@ impl Processor {
                         ..
                     ])
                     .to_owned(),
+                self.linear,
             )?,
             region,
             requested: region,

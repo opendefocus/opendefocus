@@ -25,14 +25,21 @@ so samples also work when the application is moved outside the repository.
 
 | Sample | Resolution | Useful for |
 | --- | --- | --- |
+| Rainy night | 1280 × 480 | What a lens does: a camera with depth, blade bokeh, lens and post effects |
 | Toad | 512 × 512 | Texture, detail, and quick 2D comparisons |
 | Color bars | 256 × 256 | Color edges, blending, and aberration |
 | Occlusion + depth | 1920 × 1080 | Foreground/background boundaries and performance |
 
+The web viewer opens with the rainy night. It comes with its own camera and lens;
+drag the focus point from the wizard to the far shore to pull the focus.
+
 Selecting a sample resets render controls and clears the custom filter. The
 occlusion sample loads its matching EXR automatically and sets the maximum
 radius to 10 px. Depth mode defaults to **1/Z**; keep this setting for the
-Nuke-rendered occlusion sample. Other samples use 2D defocus.
+Nuke-rendered occlusion sample. Samples without depth use 2D defocus.
+
+Float images (EXR, HDR, float TIFF) hold linear light, so the viewer shows them with
+the sRGB curve. Other images are shown as they are.
 
 1. Load an image (PNG, JPEG, TIFF, EXR, or HDR).
 2. Optionally load a depth image of exactly the same dimensions. The red channel
