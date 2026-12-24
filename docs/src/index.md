@@ -14,7 +14,7 @@
 ---
 
 <p align="center">
-  <a href="./donate.md">Donate</a> •
+  <a href="./get_involved.md">Get involved</a> •
   <a href="#user-features">Features</a> •
   <a href="./user_guide.md">User guide</a> •
   <a href="./demo/">Browser viewer</a> •
@@ -45,7 +45,7 @@ Looking for specific features? Look at the [detailed](./detailed.md) section whi
 
 ## <i class="fa-solid fa-star"></i> User features
 
-* Entirely free! ([but please consider donating!](./donate.md))
+* Entirely free! ([Your issues and pull requests](./get_involved.md) help the most.)
 * Native integration for camera data to match convolution to real world camera data.
 * GPU accelerated (Vulkan/Metal)
 * Both simple 2D defocus as well as depth based (1/Z, real or direct math based)
