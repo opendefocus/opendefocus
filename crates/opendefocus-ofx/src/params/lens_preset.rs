@@ -84,6 +84,7 @@ const LENS_VALUES: &[(&str, Read)] = &[
     }),
     ("shimmerAmount", |s| double(s.non_uniform.shimmer.amount)),
     ("shimmerColor", |s| double(s.non_uniform.shimmer.color)),
+    ("shimmerRainbow", |s| double(s.non_uniform.shimmer.rainbow)),
     ("shimmerSoftness", |s| {
         double(s.non_uniform.shimmer.softness)
     }),

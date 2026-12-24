@@ -538,6 +538,7 @@ impl Viewer {
         ui.add_enabled_ui(shimmer.enable, |ui| {
             changed |= slider(ui, &mut shimmer.amount, 0.0..=1.0, "shimmer amount");
             changed |= slider(ui, &mut shimmer.color, 0.0..=1.0, "shimmer color");
+            changed |= slider(ui, &mut shimmer.rainbow, 0.0..=1.0, "shimmer rainbow");
             changed |= slider(ui, &mut shimmer.softness, 0.0..=1.0, "shimmer softness");
             changed |= slider(ui, &mut shimmer.scale, 0.1..=2.0, "shimmer scale");
             changed |= slider(ui, &mut shimmer.angle, -90.0..=90.0, "shimmer angle");

@@ -215,8 +215,10 @@ pub struct ConvolveSettings {
     pub dirt_size: f32,
     /// How far that part moves for a light at field height 1, as a share of half that side
     pub dirt_shift: f32,
+    /// How far the colours of shimmer part, from 0 to 1; `shimmer::Pattern` holds it already
+    pub shimmer_rainbow: f32,
     /// Fills the uniform up to a multiple of 16 bytes
-    pub padding: [u32; 3],
+    pub padding: [u32; 2],
 }
 
 #[cfg(feature = "wgpu")]

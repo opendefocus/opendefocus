@@ -1,9 +1,10 @@
 //! The shimmer pattern: the light that lands behind uneven glass, as tiles that repeat seamlessly.
 //!
 //! A surface bends an even grid of rays by its slope. Where rays gather there are bright bands and lines, where they
-//! spread it is dim, and as no ray is lost the mean stays one. Glass bends blue more than red, so that the two part to
-//! either side of a band: one side is orange and the other blue.
+//! spread it is dim, and as no ray is lost the mean stays one. Glass bends every wavelength by another angle, so that the
+//! colours of a band lie next to each other: a little apart they show as an orange and a blue side, far apart as a rainbow.
 use super::TILE_SIZE;
+use super::spectrum::{self, GREEN_TINT, WAVELENGTHS};
 use crate::parallel;
 
 /// Rays per texel and axis.
@@ -27,10 +28,16 @@ const SURROUND: f32 = 0.35;
 /// Times that a tile is evened out by the mean of its surroundings; the second corrects what the first leaves.
 const EVENING_PASSES: usize = 2;
 
-/// One texel of the pattern: the brightness and tint of its soft look, and then those of its sharp look. A brightness is
-/// one on average; a tint is zero on average and adds to red what it takes from blue. As both looks keep these means and
-/// neither takes a colour below zero, any mix of them does too.
-pub(crate) type Texel = [f32; 4];
+/// Steps of a [`Texel`] per unit, for values up to eight.
+pub(super) const STEPS: f32 = 4096.0;
+
+/// One texel of the pattern in [`STEPS`]: the soft look, and then the sharp one. Each has its brightness, the red and the
+/// blue of its tint with the colours close together, and those with the colours far apart. A brightness is one on
+/// average and a tint zero. As every tint keeps that mean and takes no colour below zero, any mix of them does too.
+pub(super) type Texel = [[i16; 5]; 2];
+
+/// The red and the blue that a tint adds to the brightness; [`GREEN_TINT`] has its green.
+type Tint = [f32; 2];
 
 /// One set of bumps on a glass surface.
 struct Bumps {
@@ -50,12 +57,18 @@ struct Look {
     blur: f32,
     /// Contrast of the light.
     contrast: f32,
-    /// Distance in texels across the streaks by which red and blue part to either side of a band.
-    part: usize,
-    /// Standard deviation in texels of the blur that keeps the tint free of detail.
-    tint_blur: f32,
+    /// The colours close together, and far apart.
+    spreads: [Spread; 2],
     /// Standard deviation of the tint.
     tint: f32,
+}
+
+/// How far the glass parts the colours of a band.
+struct Spread {
+    /// Distance in texels across the streaks by which red and violet part to either side of a band.
+    part: f32,
+    /// Standard deviation in texels of the blur that keeps the tint free of detail.
+    blur: f32,
 }
 
 /// Broad, soft bands.
@@ -74,9 +87,17 @@ const SOFT: Look = Look {
     ],
     blur: 20.0,
     contrast: 0.9,
-    part: 26,
-    tint_blur: 16.0,
-    tint: 0.38,
+    spreads: [
+        Spread {
+            part: 14.0,
+            blur: 16.0,
+        },
+        Spread {
+            part: 52.0,
+            blur: 11.0,
+        },
+    ],
+    tint: 0.33,
 };
 /// Thin, sharp lines.
 const SHARP: Look = Look {
@@ -94,9 +115,17 @@ const SHARP: Look = Look {
     ],
     blur: 1.2,
     contrast: 0.75,
-    part: 5,
-    tint_blur: 3.0,
-    tint: 0.3,
+    spreads: [
+        Spread {
+            part: 3.0,
+            blur: 3.0,
+        },
+        Spread {
+            part: 14.0,
+            blur: 2.5,
+        },
+    ],
+    tint: 0.28,
 };
 /// Seed of the places where the brightness varies much or little.
 const LIGHT_PLACES_SEED: u32 = 5;
@@ -109,48 +138,73 @@ pub(super) fn tiles<const COUNT: usize>(radii: [f32; COUNT]) -> Vec<Vec<Texel>> 
     let looks = parallel::run_all([&SOFT, &SHARP].map(|look| move || tile(look)).into());
     let parts = looks
         .iter()
-        .flat_map(|(light, tint)| radii.map(|radius| move || evened(light, tint, radius)))
+        .flat_map(|(light, tints)| radii.map(|radius| move || evened(light, tints, radius)))
         .collect();
     let parts = parallel::run_all(parts);
     let (soft, sharp) = parts.split_at(COUNT);
     soft.iter()
         .zip(sharp)
         .map(|(soft, sharp)| {
-            soft.iter()
-                .zip(sharp)
-                .map(|(soft, sharp)| [soft[0], soft[1], sharp[0], sharp[1]])
-                .collect()
+            let texels = soft.iter().zip(sharp);
+            texels.map(|(soft, sharp)| [*soft, *sharp]).collect()
         })
         .collect()
 }
 
-/// Returns `light` and `tint` for discs of `radius` texels, evened out over the surroundings of that size.
-fn evened(light: &[f32], tint: &[f32], radius: f32) -> Vec<[f32; 2]> {
-    let (mut light, mut tint) = (light.to_vec(), tint.to_vec());
+/// Returns `light` and `tints` for discs of `radius` texels, evened out over the surroundings of that size.
+fn evened(light: &[f32], tints: &[Vec<Tint>; 2], radius: f32) -> Vec<[i16; 5]> {
+    let mut light = light.to_vec();
     for _ in 0..EVENING_PASSES {
         let around = blurred(&light, [SURROUND * radius; 2]);
         for (value, around) in light.iter_mut().zip(around) {
             *value = (*value / around).clamp(FLOOR, PEAK);
         }
-        let around = blurred(&tint, [SURROUND * radius; 2]);
-        for (value, around) in tint.iter_mut().zip(around) {
-            *value -= around;
-        }
     }
     let light = with_unit_mean(light);
-    for (value, light) in tint.iter_mut().zip(&light) {
-        *value = value.clamp(-TINT_LIMIT * light, TINT_LIMIT * light);
-    }
-    let middle = mean(&tint);
+    let [close, apart] = tints
+        .each_ref()
+        .map(|tint| evened_tint(&light, tint, radius));
     light
-        .into_iter()
-        .zip(tint)
-        .map(|(light, tint)| [light, tint - middle])
+        .iter()
+        .zip(close.iter().zip(&apart))
+        .map(|(light, (close, apart))| {
+            [*light, close[0], close[1], apart[0], apart[1]]
+                .map(|value| (value * STEPS).round() as i16)
+        })
         .collect()
 }
 
-/// Returns the brightness and the tint of `look`.
-fn tile(look: &Look) -> (Vec<f32>, Vec<f32>) {
+/// Returns `tint` for discs of `radius` texels, evened out like their `light` and without a colour below zero.
+fn evened_tint(light: &[f32], tint: &[Tint], radius: f32) -> Vec<Tint> {
+    let [red, blue] = [0, 1].map(|part| {
+        let mut values: Vec<f32> = tint.iter().map(|tint| tint[part]).collect();
+        for _ in 0..EVENING_PASSES {
+            let around = blurred(&values, [SURROUND * radius; 2]);
+            for (value, around) in values.iter_mut().zip(around) {
+                *value -= around;
+            }
+        }
+        values
+    });
+    let mut tint: Vec<Tint> = light
+        .iter()
+        .zip(red.into_iter().zip(blue))
+        .map(|(light, (red, blue))| {
+            let green = red * GREEN_TINT[0] + blue * GREEN_TINT[1];
+            let lowest = red.min(green).min(blue);
+            let share = (TINT_LIMIT * light / -lowest.min(-f32::EPSILON)).min(1.0);
+            [share * red, share * blue]
+        })
+        .collect();
+    let middle = [0, 1].map(|part| mean(&tint.iter().map(|tint| tint[part]).collect::<Vec<_>>()));
+    for tint in &mut tint {
+        *tint = [tint[0] - middle[0], tint[1] - middle[1]];
+    }
+    tint
+}
+
+/// Returns the brightness of `look` and its tints, with the colours close together and far apart.
+fn tile(look: &Look) -> (Vec<f32>, [Vec<Tint>; 2]) {
     let light = blurred(&light(&look.bumps), [look.blur; 2]);
     let brightness = places(LIGHT_PLACES_SEED, LIGHT_PLACES)
         .iter()
@@ -159,20 +213,48 @@ fn tile(look: &Look) -> (Vec<f32>, Vec<f32>) {
             (1.0 + place * look.contrast * (light.min(PEAK) - 1.0)).clamp(FLOOR, PEAK)
         })
         .collect();
-    let soft = blurred(&light, [look.tint_blur; 2]);
-    let parted: Vec<f32> = (0..soft.len())
-        .map(|index| {
-            let (x, y) = (index % TILE_SIZE, index / TILE_SIZE);
-            soft[texel(x, y + TILE_SIZE - look.part)] - soft[texel(x, y + look.part)]
+    let places = places(TINT_PLACES_SEED, TINT_PLACES);
+    let tints = look.spreads.each_ref().map(|spread| {
+        let mut tint = parted(&blurred(&light, [spread.blur; 2]), spread.part);
+        let squares: Vec<f32> = tint
+            .iter()
+            .map(|[red, blue]| {
+                let green = red * GREEN_TINT[0] + blue * GREEN_TINT[1];
+                (red * red + green * green + blue * blue) / 3.0
+            })
+            .collect();
+        let scale = look.tint / mean(&squares).sqrt();
+        for (tint, place) in tint.iter_mut().zip(&places) {
+            *tint = tint.map(|value| place * scale * value);
+        }
+        tint
+    });
+    (brightness, tints)
+}
+
+/// Returns the tint of `light` whose red lands `part` texels to one side across the streaks and whose violet as far to the
+/// other side.
+fn parted(light: &[f32], part: f32) -> Vec<Tint> {
+    let last = (WAVELENGTHS - 1) as f32;
+    let wavelengths: Vec<(usize, Tint)> = spectrum::tints()
+        .into_iter()
+        .enumerate()
+        .map(|(index, tint)| {
+            let shift = (part * (2.0 * index as f32 / last - 1.0)).round();
+            ((TILE_SIZE as f32 + shift) as usize, tint)
         })
         .collect();
-    let scale = look.tint / deviation(&parted);
-    let tint = places(TINT_PLACES_SEED, TINT_PLACES)
-        .iter()
-        .zip(parted)
-        .map(|(place, tint)| place * scale * tint)
-        .collect();
-    (brightness, tint)
+    let mut tints = vec![[0.0; 2]; light.len()];
+    parallel::fill_bands(&mut tints, TILE_SIZE, |start, tints| {
+        for (index, tint) in (start..).zip(tints) {
+            let (x, y) = (index % TILE_SIZE, index / TILE_SIZE);
+            for (shift, color) in &wavelengths {
+                let light = light[texel(x, y + shift)];
+                *tint = [tint[0] + light * color[0], tint[1] + light * color[1]];
+            }
+        }
+    });
+    tints
 }
 
 /// Returns a contrast per texel that drifts between the two values of `range`, from the random places of `seed`.

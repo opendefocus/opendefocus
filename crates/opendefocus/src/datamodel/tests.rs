@@ -337,8 +337,8 @@ fn spherical_aberration_sets_its_flag_and_amount() {
 }
 
 #[test]
-/// Verifies shimmer sets its bit only when it is enabled with an amount, that its amount is clamped, and that its
-/// pattern spans a share of the frame width at every proxy size, turned by its angle.
+/// Verifies shimmer sets its bit only when it is enabled with an amount, that its amount and rainbow are clamped, and that
+/// its pattern spans a share of the frame width at every proxy size, turned by its angle.
 fn shimmer_sets_its_flag_amount_and_axis() {
     let specs = render::RenderSpecs::from_rects(IVec4::ZERO, IVec4::ZERO);
     let convert =
@@ -346,6 +346,7 @@ fn shimmer_sets_its_flag_amount_and_axis() {
     let mut settings = Settings::default();
     settings.render.resolution = UVector2 { x: 2000, y: 1000 };
     settings.non_uniform.shimmer.amount = 3.0;
+    settings.non_uniform.shimmer.rainbow = 2.0;
     assert_eq!(convert(&settings).non_uniform_flags, 0);
     settings.non_uniform.shimmer.enable = true;
     settings.non_uniform.shimmer.seed = 9;
@@ -357,6 +358,7 @@ fn shimmer_sets_its_flag_amount_and_axis() {
         NonUniformFlags::SHIMMER_ENABLED.bits()
     );
     assert_eq!((convolve.shimmer_amount, convolve.shimmer_seed), (1.0, 9));
+    assert_eq!(convolve.shimmer_rainbow, 1.0);
     assert!((convolve.shimmer_axis - Vec2::new(1.024, 0.0)).length() < 1.0e-5);
     settings.render.resolution.x = 1000;
     settings.defocus.circle_of_confusion.pixel_aspect = 2.0;

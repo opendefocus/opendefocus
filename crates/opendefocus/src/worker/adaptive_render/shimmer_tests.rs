@@ -219,33 +219,36 @@ async fn hardware_shimmer_keeps_energy_and_flat_areas() {
 /// channel, leave an even area neutral and alpha alone, and are gone at a colour of zero.
 async fn hardware_shimmer_colours_the_bands_only() {
     let centre = (190, 192);
-    let mut tints = Vec::new();
-    for quality in QUALITIES {
-        let mut colourful = settings(quality, SIDE, 1.0, 1.0);
-        colourful.non_uniform.shimmer.color = 1.0;
-        let mut grey = colourful.clone();
-        grey.non_uniform.shimmer.color = 0.0;
-        let image = lights(SIDE, 1, &[centre]);
-        let on = render_channels(colourful.clone(), image.clone(), -RADIUS).await;
-        let without = render_channels(grey, image, -RADIUS).await;
-        let channel = |image: &Array3<f32>, index| image.index_axis(Axis(2), index).to_owned();
-        assert_eq!(channel(&on, 3), channel(&without, 3), "{quality:?} alpha");
-        assert_eq!(channel(&without, 0), channel(&without, 2), "{quality:?}");
-        let tint = pattern(&channel(&on, 0), &channel(&without, 0), centre)
-            - pattern(&channel(&on, 2), &channel(&without, 2), centre);
-        let strongest = tint.fold(0.0f32, |most, value| most.max(value.abs()));
-        assert!(strongest > 0.1, "{quality:?} tint {strongest}");
-        tints.push(tint);
-        for index in 0..3 {
-            let change = channel(&on, index).sum() / channel(&without, index).sum() - 1.0;
-            assert!(change.abs() < 0.02, "{quality:?} channel {index}: {change}");
+    for rainbow in [0.0, 1.0] {
+        let mut tints = Vec::new();
+        for quality in QUALITIES {
+            let mut colourful = settings(quality, SIDE, 1.0, 1.0);
+            colourful.non_uniform.shimmer.color = 1.0;
+            colourful.non_uniform.shimmer.rainbow = rainbow;
+            let mut grey = colourful.clone();
+            grey.non_uniform.shimmer.color = 0.0;
+            let image = lights(SIDE, 1, &[centre]);
+            let on = render_channels(colourful.clone(), image.clone(), -RADIUS).await;
+            let without = render_channels(grey, image, -RADIUS).await;
+            let channel = |image: &Array3<f32>, index| image.index_axis(Axis(2), index).to_owned();
+            assert_eq!(channel(&on, 3), channel(&without, 3), "{quality:?} alpha");
+            assert_eq!(channel(&without, 0), channel(&without, 2), "{quality:?}");
+            let tint = pattern(&channel(&on, 0), &channel(&without, 0), centre)
+                - pattern(&channel(&on, 2), &channel(&without, 2), centre);
+            let strongest = tint.fold(0.0f32, |most, value| most.max(value.abs()));
+            assert!(strongest > 0.1, "{quality:?} tint {strongest}");
+            tints.push(tint);
+            for index in 0..3 {
+                let change = channel(&on, index).sum() / channel(&without, index).sum() - 1.0;
+                assert!(change.abs() < 0.02, "{quality:?} channel {index}: {change}");
+            }
+            let flat = render_channels(colourful, Array3::ones((SIDE, SIDE, 4)), -RADIUS).await;
+            let worst = flat.fold(0.0f32, |worst, value| worst.max((value - 1.0).abs()));
+            assert!(worst < VISIBLE, "{quality:?} flat: {worst}");
         }
-        let flat = render_channels(colourful, Array3::ones((SIDE, SIDE, 4)), -RADIUS).await;
-        let worst = flat.fold(0.0f32, |worst, value| worst.max((value - 1.0).abs()));
-        assert!(worst < VISIBLE, "{quality:?} flat: {worst}");
+        let same = correlation(&tints[0], &tints[1], (0, 0));
+        assert!(same > 0.9, "tints at {rainbow}: {same}");
     }
-    let same = correlation(&tints[0], &tints[1], (0, 0));
-    assert!(same > 0.9, "tints: {same}");
 }
 
 #[tokio::test]

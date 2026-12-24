@@ -41,6 +41,7 @@ pub(super) const GATED_BY_TOGGLE: &[(&str, &[&str])] = &[
         &[
             "shimmerAmount",
             "shimmerColor",
+            "shimmerRainbow",
             "shimmerSoftness",
             "shimmerScale",
             "shimmerAngle",

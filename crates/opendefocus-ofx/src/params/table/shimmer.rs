@@ -29,7 +29,7 @@ pub(super) const AMOUNT: ParamDef = ParamDef {
 pub(super) const COLOR: ParamDef = ParamDef {
     name: "shimmerColor",
     label: "Color",
-    hint: "Strength of the orange and blue sides of the bands",
+    hint: "Strength of the colors of the bands",
     kind: ParamKind::Double {
         min: 0.0,
         max: 1.0,
@@ -37,6 +37,20 @@ pub(super) const COLOR: ParamDef = ParamDef {
     },
     group: "shimmer",
     apply: |s, v| s.non_uniform.shimmer.color = float(v),
+};
+
+/// Spread of the colours.
+pub(super) const RAINBOW: ParamDef = ParamDef {
+    name: "shimmerRainbow",
+    label: "Rainbow",
+    hint: "How far the glass parts the colors, from an orange and a blue side to every band (0) to a full rainbow (1)",
+    kind: ParamKind::Double {
+        min: 0.0,
+        max: 1.0,
+        default: 0.5,
+    },
+    group: "shimmer",
+    apply: |s, v| s.non_uniform.shimmer.rainbow = float(v),
 };
 
 /// Look of the pattern.
