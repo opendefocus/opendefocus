@@ -440,10 +440,13 @@ disc, and axial aberration has three edges. What to keep:
 - Colour deviation includes alpha, scaled to the colour. Highlights and noise
   stronger than a tenth of the node stay exact.
 - Image apertures weigh such nodes too (`is_image_edge`), with the node's colour
-  and CoC and the aperture sampled at each of its pixels in one fixed loop. The
-  gain is in not reading the pixels: reading each pixel's CoC to make the
-  weights exact cost most of it. Mean weights from the group layers were off by
-  up to 9% in a grid, and loops bounded to each row's chord were slower.
+  and CoC and the aperture sampled in at most 4x4 squares of one read each: single
+  pixels up to a node of 4x4, group layers above that. The gain is in not reading
+  the pixels: reading each pixel's CoC to make the weights exact cost most of it.
+  The group layers must be clipped to the disc as the samples are
+  (`build_aperture_groups`): unclipped they were off by up to 12% along the rim.
+  A mean of four quarters is another 20% faster but off by up to 5% at hard edges,
+  and squares of a magnified aperture by 1%, so there every pixel is sampled.
 
 Streamed gathers read every pixel. Regions that start elsewhere have another grid
 of nodes, so they differ from each other by as much as from the exact render.

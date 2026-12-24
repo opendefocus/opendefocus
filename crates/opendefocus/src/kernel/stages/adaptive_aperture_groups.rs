@@ -1,12 +1,9 @@
 //! Mean and deviation of the aperture weights in square groups of pixels, which the exact gather uses to aggregate
 //! integral tree nodes through an image aperture.
-use glam::{UVec2, Vec4};
+use glam::{UVec2, Vec2, Vec4};
 
 /// Group sizes with their own layers: squares of 2, 4, 8, 16 and 32 pixels. Matches `GROUP_LEVELS` in the gather shader.
 pub const APERTURE_GROUP_LEVELS: u32 = 5;
-
-/// Weights of a bilinear sample half a texel either side of a texel centre, along one axis.
-const HALF_TEXEL_PAIR: [f32; 3] = [0.25, 0.5, 0.25];
 
 /// One caller-prepared aperture mip level, row-major, in the same linear color
 /// space as the texture used by the gather.
@@ -25,7 +22,8 @@ pub struct ApertureGroups {
     pub deviations: Vec<Vec<f32>>,
 }
 
-/// Builds the group layers of `mip`, whose texels are taken to be one pixel wide. Texels outside repeat the border.
+/// Builds the group layers of `mip`, whose texels are taken to be one pixel wide. Samples outside the disc weigh
+/// nothing, as in the exact gather.
 #[must_use]
 pub fn build_aperture_groups(mip: &ApertureMip<'_>) -> ApertureGroups {
     let mut groups = ApertureGroups {
@@ -59,19 +57,24 @@ pub fn build_aperture_groups(mip: &ApertureMip<'_>) -> ApertureGroups {
 fn doubled_group(values: &[Vec4], mip: &ApertureMip<'_>, level: u32) -> Vec<Vec4> {
     let (width, height) = (i64::from(mip.resolution.x), i64::from(mip.resolution.y));
     let at = |x: i64, y: i64| {
-        let column = x.clamp(0, width - 1);
-        let row = y.clamp(0, height - 1);
-        values[(row * width + column) as usize]
+        if (0..width).contains(&x) && (0..height).contains(&y) {
+            values[(y * width + x) as usize]
+        } else {
+            Vec4::ZERO
+        }
+    };
+    // Bilinear sample at the corner that the texel shares with the ones above and to the left of it.
+    let corner = |x: i64, y: i64| {
+        let from_centre = Vec2::new(x as f32, y as f32) / mip.resolution.as_vec2() * 2.0 - 1.0;
+        if from_centre.length_squared() >= 1.0 {
+            return Vec4::ZERO;
+        }
+        (at(x - 1, y - 1) + at(x, y - 1) + at(x - 1, y) + at(x, y)) * 0.25
     };
     let group = |x: i64, y: i64| {
         if level == 0 {
-            let mut sum = Vec4::ZERO;
-            for (dy, weight_y) in (-1..).zip(HALF_TEXEL_PAIR) {
-                for (dx, weight_x) in (-1..).zip(HALF_TEXEL_PAIR) {
-                    sum += at(x + dx, y + dy) * (weight_x * weight_y);
-                }
-            }
-            return sum;
+            return (corner(x, y) + corner(x + 1, y) + corner(x, y + 1) + corner(x + 1, y + 1))
+                * 0.25;
         }
         let offset = 1i64 << (level - 1);
         (at(x - offset, y - offset)
@@ -122,6 +125,20 @@ mod tests {
                 "side {side}: {deviation} instead of {expected}"
             );
         }
+    }
+
+    #[test]
+    /// Verifies that samples outside the disc weigh nothing, and those inside keep their weight.
+    fn groups_are_clipped_to_the_disc() {
+        let groups = groups_of(|_, _| 1.0);
+        let (rim, centre) = (40 * SIDE as usize, (40 * SIDE + 40) as usize);
+        for level in 0..APERTURE_GROUP_LEVELS as usize {
+            assert!((groups.means[level][centre].x - 1.0).abs() < 1e-6);
+            // Half of a group centred on the rim lies inside, a little less as the rim curves away.
+            let mean = groups.means[level][rim].x;
+            assert!((0.35..0.65).contains(&mean), "level {level}: {mean}");
+        }
+        assert_eq!(groups.means[0][0], Vec4::ZERO);
     }
 
     #[test]
