@@ -57,7 +57,7 @@ similar_names = "allow"
 
 
 [workspace.package]
-version = "0.4.1"
+version = "0.5.0"
 authors = ["olivebowl <olivebowl@noreply.codeberg.org>"]
 edition = "2024"
 license = "EUPL-1.2"
