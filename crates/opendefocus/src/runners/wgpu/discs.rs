@@ -1,5 +1,8 @@
 //! Draws the bright discs of Unified: sums the weights of every disc, then adds the discs up per pixel, in bands of
 //! rows, with the lens functions of the gather shader.
+/// Depths at which surfaces can hide lights.
+mod depths;
+
 use super::pipelines::{
     DIRT_BINDING, DIRT_SAMPLER_BINDING, SHIMMER_BINDING, SHIMMER_SAMPLER_BINDING,
 };
@@ -14,6 +17,7 @@ use crate::convolve_settings::ConvolveSettings;
 use crate::error::{Error, Result};
 use crate::renders::resize::MipmapBuffer;
 use crate::runners::adaptive::{Fronts, NEAR_MAP_LEVELS};
+use depths::Depths;
 use ndarray::{Array2, ArrayView2, ArrayViewMut3, Axis, s};
 use std::ops::Range;
 
@@ -70,6 +74,10 @@ pub(super) struct DiscParams {
     front_reach: f32,
     /// Size of a pixel of the sampled gather in the discs' pixels.
     unit: f32,
+    /// CoC between two depths at which surfaces can hide lights.
+    depth_step: f32,
+    /// Explicit padding that keeps the uniform layout aligned.
+    padding: [f32; 3],
 }
 
 /// The frame that discs are drawn into.
@@ -103,7 +111,8 @@ struct Tiles {
     area: [Range<usize>; 2],
     /// Tile columns.
     columns: usize,
-    /// Where the list of each tile starts in `lists`, and of one more, then the lists (`disc_tiles`).
+    /// Where the list of each tile starts in `lists`, and of one more, then the lists. `disc_tiles` holds the
+    /// cells and the masks of [`Depths`] after them.
     lists: Vec<u32>,
 }
 
@@ -250,10 +259,13 @@ impl WgpuRunner {
         discs: &[Disc],
     ) -> Result<()> {
         let (rows, columns, _) = render.dim();
-        let tiles = Tiles::new(discs, scene.origin, [rows, columns]);
+        let mut tiles = Tiles::new(discs, scene.origin, [rows, columns]);
         if tiles.lists.len() <= tiles.lists[0] as usize {
             return Ok(());
         }
+        let depths = Depths::new(&scene.coc.view(), discs, &tiles, scene.unit);
+        tiles.lists.extend(depths.cells);
+        tiles.lists.extend(depths.masks);
         let coc = scene.coc.as_slice().ok_or(Error::NonContiguousArray)?;
         let (height, width) = scene.coc.dim();
         let size = [width, height, 1];
@@ -286,6 +298,8 @@ impl WgpuRunner {
             first: 0,
             front_reach: self.fronts().map_or(0.0, Fronts::reach),
             unit: scene.unit,
+            depth_step: depths.step,
+            padding: [0.0; 3],
         };
         for first in (0..discs.len()).step_by(MEASURED_DISCS) {
             let count = MEASURED_DISCS.min(discs.len() - first) as u32;

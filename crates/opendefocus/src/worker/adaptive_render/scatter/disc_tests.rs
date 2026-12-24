@@ -277,6 +277,37 @@ async fn hardware_a_less_blurred_far_surface_hides_a_background_highlight() {
 }
 
 #[tokio::test]
+#[ignore = "requires a hardware GPU"]
+/// A blurred strip between the focus and a light throws its sharp shadow into the disc where the rays to the light cross
+/// the strip, not where the sharp source shows it, and a stem in front of the strip lets no light through it.
+async fn hardware_a_surface_in_between_hides_the_rays_that_cross_it() {
+    let (light_at, row) = (100, 60);
+    let highlight = light(row, light_at, -60.0);
+    let strip = |columns: std::ops::Range<usize>, stem: std::ops::Range<usize>| {
+        Array2::from_shape_fn((120, 200), move |(_, x)| {
+            if stem.contains(&x) {
+                -8.0
+            } else if columns.contains(&x) {
+                -20.0
+            } else {
+                -60.0
+            }
+        })
+    };
+    let empty = draw(&strip(0..0, 0..0), std::slice::from_ref(&highlight)).await[[row, 80, 0]];
+    let narrow = draw(&strip(60..68, 0..0), std::slice::from_ref(&highlight)).await;
+    // A ray from column `x` is at `x + (100 - x) / 3` where it crosses the strip.
+    for (x, seen) in [(44, 0.0), (48, 0.0), (56, 1.0), (60, 1.0), (64, 1.0)] {
+        let pixel = narrow[[row, x, 0]] / empty;
+        assert!((pixel - seen).abs() < 0.01, "column {x}: {pixel}");
+    }
+    let behind_stem = draw(&strip(50..80, 62..65), &[highlight]).await;
+    for x in 43..48 {
+        assert_eq!(behind_stem[[row, x, 0]], 0.0, "column {x}");
+    }
+}
+
+#[tokio::test]
 #[ignore = "requires an available hardware GPU"]
 /// A sharp or foreground surface hides a background highlight, while another blurred background surface does not.
 async fn hardware_only_sharp_or_foreground_surfaces_hide_a_highlight() {

@@ -204,6 +204,15 @@ The size is a share of `settings.render.resolution.x`, so proxies and ROIs match
   leak. Streaming must subtract per chunk without clamping and apply that rule
   once to the sums. The probe cover and the hidden sum share one stackless
   far-tree walk (`far_walk`).
+- The bright discs of Unified follow the ray to their light instead: it crosses the
+  depth of `CoC` `c` at `c` over the `CoC` of the light of its way, and a surface
+  blocks it where its own `CoC` is `c`. The host lists per tile up to 32 depths at
+  which a surface is near enough to matter (`discs/depths.rs`), none over plain
+  background, and per cell of 16 px the depths that it shows, so most rays pass a
+  depth with one read. The discs of one lamp share a ray. Together that keeps the
+  search within 1 to 2 ms; without the cells it took up to 10. Testing only the
+  depth of the pixel's own surface stamped the sharp outline of blurred reeds into
+  the lights behind them.
 - Eclipsed bokeh (off by default) hides the far sources whose ray a blurred near
   surface blocks. A source at offset d of `CoC` b reaches pixel p through the
   aperture point -d / b and crosses the depth of `CoC` f at p - d f / b. The near
