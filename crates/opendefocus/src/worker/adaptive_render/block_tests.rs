@@ -188,4 +188,6 @@ fn max_axis_context_adds_halo_and_clips_to_frame() {
     assert_eq!(max_axis_context(0, 100, 0, 10, 16, 4), 14);
     assert_eq!(max_axis_context(0, 100, 0, 100, 16, 0), 16);
     assert_eq!(max_axis_context(0, 8, 0, 8, 16, 4), 8);
+    // The frame clips the first and last three blocks, so the largest is in the middle.
+    assert_eq!(max_axis_context(0, 200, 0, 200, 16, 40), 96);
 }

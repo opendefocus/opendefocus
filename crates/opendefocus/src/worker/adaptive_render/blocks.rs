@@ -227,16 +227,9 @@ pub(super) fn max_axis_context(
 ) -> i32 {
     let first = align_down(requested_min, core_size);
     let last = align_down(requested_max.saturating_sub(1), core_size);
-    let mut starts = [
-        first,
-        first.saturating_add(core_size),
-        last.saturating_sub(core_size),
-        last,
-    ];
-    starts.sort_unstable();
-    starts
-        .into_iter()
-        .filter(|start| *start <= last && start.saturating_add(core_size) > requested_min)
+    // With a halo wider than a core, the blocks in the middle are larger than the first and last two, which the frame clips.
+    (first..=last)
+        .step_by(core_size.max(1) as usize)
         .map(|start| {
             let core_end = start.saturating_add(core_size).min(requested_max);
             let block_min = start.saturating_sub(halo).max(full_min);
