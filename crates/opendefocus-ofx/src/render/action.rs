@@ -3,14 +3,15 @@
 
 use super::{
     Array2, Array3, CLIP_BOKEH, CLIP_DEPTH, CLIP_OUTPUT, CLIP_SOURCE, COMPONENTS_ALPHA,
-    COMPONENTS_RGBA, DefocusMode, Failure, FilterMode, HostSuites, Image, Instance,
+    COMPONENTS_RGBA, DefocusMode, Failure, FilterMode, HostSuites, Image, InputEncoding, Instance,
     OFX_IMAGE_CLIP_PROP_CONNECTED, OFX_PROP_TIME, OFX_STAT_FAILED, OFX_STAT_OK, OfxImageClipHandle,
     OfxImageEffectHandle, OfxPropertySetHandle, OfxStatus, OfxTime, Outcome, PixelMap, Props, Rect,
     RenderSpecs, Settings, check_abort, check_format, check_image, clear_window, clip_handles,
     clip_pixel_aspect, fail, fetch_image, instance_mut, intersect, is_unpremultiplied, lens_frame,
-    premultiply, read_effect_settings, read_window, read_window_padded, reads_remote_source,
-    rect_text, render_scale, render_window, report, run_until_aborted, s, set_frame,
-    source_padding, source_request, stored_suites, take_turn, top_down, with_context, write_window,
+    read_effect_settings, read_input_encoding, read_window, read_window_padded,
+    reads_remote_source, rect_text, render_scale, render_window, report, run_until_aborted, s,
+    set_frame, source_padding, source_request, stored_suites, take_turn, top_down, with_context,
+    write_window,
 };
 
 /// The Render action. Returns `kOfxStatFailed` on any error; never unwinds.
@@ -44,6 +45,8 @@ pub(super) fn try_render(
     let instance = instance_mut(&suites, effect)?;
     // SAFETY: `effect` and `in_props` are this action's handles, valid for the call.
     let mut settings = unsafe { read_effect_settings(&suites, effect, &in_props, time) }?;
+    // SAFETY: as above.
+    let encoding = unsafe { read_input_encoding(&suites, effect, time) }?;
     let depth_mode = settings.defocus.defocus_mode() == DefocusMode::Depth;
 
     let (depth_clip, depth_props) = clip_handles(&suites, effect, CLIP_DEPTH)?;
@@ -83,6 +86,7 @@ pub(super) fn try_render(
             time,
             window,
             source_props,
+            encoding,
             par,
             scale: (scale_x, scale_y),
         },
@@ -109,6 +113,8 @@ pub(super) struct FrameInputs {
     pub(super) window: Rect,
     /// Properties of the Source clip.
     pub(super) source_props: OfxPropertySetHandle,
+    /// How the colours of the Source and the Output are encoded.
+    pub(super) encoding: InputEncoding,
     /// Pixel aspect ratio of the Source clip.
     pub(super) par: f64,
     /// Render scale in x and y, from the render-scale in-args.
@@ -136,6 +142,7 @@ pub(super) fn render_frame(
         time,
         window,
         source_props,
+        encoding,
         par,
         scale: (scale_x, scale_y),
     } = inputs;
@@ -189,6 +196,7 @@ pub(super) fn render_frame(
             rod,
             origin: lens_frame,
             unpremultiplied,
+            encoding,
             context: &context,
         },
     )
@@ -205,6 +213,8 @@ pub(super) struct Frame<'a> {
     pub(super) origin: Rect,
     /// Whether the Source still has to be multiplied by its alpha.
     pub(super) unpremultiplied: bool,
+    /// How the colours of the Source and the Output are encoded.
+    pub(super) encoding: InputEncoding,
     /// Diagnostics appended to error messages.
     pub(super) context: &'a str,
 }
@@ -231,6 +241,7 @@ pub(super) fn draw(
         rod,
         origin,
         unpremultiplied,
+        encoding,
         context,
     } = frame;
     check_image(output, "Output", window, &[COMPONENTS_RGBA])
@@ -263,9 +274,7 @@ pub(super) fn draw(
     // SAFETY: each image was fetched in this action and its bounds cover the request, which is
     // only read here.
     let mut color = unsafe { read_window(source, request, source_channels) };
-    if unpremultiplied {
-        premultiply(&mut color);
-    }
+    encoding.decode_image(&mut color, unpremultiplied);
     let depth: Option<Array2<f32>> = match (depth_image, depth_channels) {
         // The first channel is used verbatim, like the CLI `--depth` input.
         (Some(image), Some(channels)) => {
@@ -306,13 +315,14 @@ pub(super) fn draw(
 
     let top = (request.y2 - window.y2) as usize;
     let left = (window.x1 - request.x1) as usize;
-    let rendered = result
+    let mut rendered = result
         .slice(s![
             top..top + window.height(),
             left..left + window.width(),
             ..
         ])
         .to_owned();
+    encoding.encode_image(&mut rendered);
     // SAFETY: the output image was checked to cover the window, and the host allows writes to
     // the output of a render.
     unsafe { write_window(output, window, &rendered) };

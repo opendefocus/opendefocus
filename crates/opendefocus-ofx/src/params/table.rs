@@ -10,10 +10,13 @@ use super::{
 mod barndoors;
 mod field_curvature;
 mod highlight_boost;
+mod input_encoding;
 mod onion_rings;
 mod shimmer;
 /// Rows of the water drops group.
 mod water_drops;
+
+pub use input_encoding::INPUT_ENCODING_PARAM;
 
 /// Parameters exposed by the plugin, in display order.
 ///
@@ -124,6 +127,7 @@ pub const PARAMS: &[ParamDef] = &[
         group: "defocus",
         apply: |s, v| s.defocus.size_multiplier = float(v),
     },
+    input_encoding::ENCODING,
     highlight_boost::ENABLE,
     highlight_boost::AMOUNT,
     highlight_boost::THRESHOLD,

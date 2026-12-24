@@ -80,7 +80,8 @@ After a restart, the effect is in the Effects library under **Open FX > OpenDefo
 1. Drop **OpenDefocus** on the clip (or on a node).
 2. Open the clip's **Inspector > Effects > Open FX** tab. The parameters are the same as everywhere else, in four groups: Defocus, Camera, Bokeh and Non-Uniform.
 3. Set **Size** and **Max Size**. In the default **2D** mode the whole image is blurred by that size, and no depth map is needed.
-4. Turn on Non-Uniform effects such as Catseye when you want a lens look. They centre on the middle of the frame.
+4. Set **Input Encoding** to the gamma of the image that reaches the effect: usually that of the timeline, such as **DaVinci Intermediate** or **Rec.709 (gamma 2.4)**, or the log curve of the camera when nothing has converted the clip yet. Without it, lights give dim bokeh. See [Input encoding](./quickstart/inputs.md#input-encoding).
+5. Turn on Non-Uniform effects such as Catseye when you want a lens look. They centre on the middle of the frame.
 
 > [!TIP]
 > Resolve shows the generic effect icon for OpenDefocus. Resolve refuses the plugin's icon property, so the icon cannot be changed from the plugin.
