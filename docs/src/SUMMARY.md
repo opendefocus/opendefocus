@@ -23,6 +23,7 @@
     - [Size](./detailed/defocus_size.md)
     - [Focal plane](./detailed/focal_plane_setup.md)
     - [Views](./detailed/views.md)
+    - [Layers](./detailed/layers.md)
     - [Lens presets](./detailed/lens_presets.md)
     - [Highlight boost](./detailed/highlight_boost.md)
     - [Post effects](./detailed/post_effects.md)

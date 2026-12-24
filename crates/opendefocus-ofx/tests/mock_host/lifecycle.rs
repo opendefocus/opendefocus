@@ -414,12 +414,13 @@ fn dlopen_smoke_test_of_built_cdylib() {
         let count: libloading::Symbol<unsafe extern "C" fn() -> c_int> = lib
             .get(b"OfxGetNumberOfPlugins\0")
             .expect("OfxGetNumberOfPlugins");
-        assert_eq!(count(), 1);
+        assert_eq!(count(), 2);
         let get: libloading::Symbol<unsafe extern "C" fn(c_int) -> *mut OfxPlugin> =
             lib.get(b"OfxGetPlugin\0").expect("OfxGetPlugin");
         let descriptor = get(0);
         assert!(!descriptor.is_null());
-        assert!(get(1).is_null());
+        assert!(!get(1).is_null());
+        assert!(get(2).is_null());
         let descriptor = &*descriptor;
         assert_eq!(
             CStr::from_ptr(descriptor.pluginIdentifier),

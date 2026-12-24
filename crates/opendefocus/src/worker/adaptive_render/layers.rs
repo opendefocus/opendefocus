@@ -2,21 +2,47 @@
 use super::{
     inputs::{bound_coc, coc_from_depth, validated_max_radius},
     plan::FrameGeometry,
-    region::{origin, window},
+    region::{grow_clamped, intersection, origin, window},
     render_picture,
 };
-use crate::datamodel::{Settings, render::RenderSpecs};
+use crate::adaptive_source_padding;
+use crate::datamodel::{IVector4, Settings, render::RenderSpecs};
 use crate::error::Result;
 use crate::layer::{Layer, put_over};
 use crate::runners::{
     WgpuRunner,
     adaptive::{FrontLayer, Fronts},
 };
-use ndarray::{Array3, ArrayViewMut3, Axis, s};
+use ndarray::{Array3, ArrayView1, ArrayViewMut3, Axis, s};
 use std::sync::Arc;
 
 /// Index of the alpha channel.
 const ALPHA: usize = 3;
+
+/// Returns the smallest region with every pixel of `image` that is not empty, or `None` when all are. The image starts at
+/// `origin`.
+fn content(image: &Array3<f32>, origin: [i32; 2]) -> Option<IVector4> {
+    let mut bounds: Option<IVector4> = None;
+    let shows = |pixel: ArrayView1<'_, f32>| pixel.iter().any(|value| *value != 0.0);
+    for (y, row) in (origin[1]..).zip(image.outer_iter()) {
+        let mut pixels = row.outer_iter();
+        let Some(first) = pixels.position(shows) else {
+            continue;
+        };
+        let last = pixels
+            .rposition(shows)
+            .map_or(first, |last| first + 1 + last);
+        let (left, right) = (origin[0] + first as i32, origin[0] + last as i32 + 1);
+        let rows = bounds.get_or_insert(IVector4 {
+            x: left,
+            y,
+            z: right,
+            w: y + 1,
+        });
+        (rows.x, rows.z, rows.w) = (rows.x.min(left), rows.z.max(right), y + 1);
+    }
+    bounds
+}
 
 /// Renders `layers`, from back to front, and writes `render_specs.render_region` of the composite into `image`.
 ///
@@ -42,9 +68,16 @@ pub(super) async fn render(
     let mut fronts: Vec<Arc<FrontLayer>> = Vec::new();
     let mut composite: Option<Array3<f32>> = None;
     for Layer { image, depth } in layers.into_iter().rev() {
-        if image.iter().all(|value| *value == 0.0) {
+        // A layer shows and cuts nothing further from its content than the blur reaches.
+        let Some(region) = content(&image, origin(&frame.image)).and_then(|content| {
+            let reach = adaptive_source_padding(settings) as i32;
+            intersection(
+                &grow_clamped(&content, reach, &frame.image),
+                &frame.requested,
+            )
+        }) else {
             continue;
-        }
+        };
         let coc = bound_coc(coc_from_depth(depth.clone(), settings, &frame)?, max_radius);
         let front = FrontLayer::new(image.index_axis(Axis(2), ALPHA).to_owned(), coc);
         let cut = composite.as_ref().filter(|_| !fronts.is_empty());
@@ -60,7 +93,10 @@ pub(super) async fn render(
         let mut picture = image;
         render_picture(
             cut.as_ref().unwrap_or(runner),
-            render_specs,
+            &RenderSpecs {
+                full_region: render_specs.full_region,
+                render_region: region,
+            },
             if cut.is_some() { &behind } else { settings },
             picture.view_mut(),
             depth,

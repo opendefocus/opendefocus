@@ -59,6 +59,8 @@ impl ClipImage {
 
 #[derive(Default)]
 pub(super) struct State {
+    /// Index of the plugin of the session in the library.
+    pub(super) plugin: c_int,
     pub(super) next: usize,
     pub(super) props: HashMap<(usize, String), Vec<Value>>,
     pub(super) effect: usize,
@@ -137,9 +139,11 @@ pub(super) fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
     f(guard.get_or_insert_with(State::fresh))
 }
 
+/// The plugin that the session loaded.
 pub(super) fn plugin() -> &'static OfxPlugin {
-    // SAFETY: `OfxGetPlugin(0)` returns the static descriptor, which lives for the program.
-    unsafe { OfxGetPlugin(0).as_ref() }.expect("OfxGetPlugin(0) returns the static descriptor")
+    let index = with(|s| s.plugin);
+    // SAFETY: `OfxGetPlugin` returns a static descriptor, which lives for the program.
+    unsafe { OfxGetPlugin(index).as_ref() }.expect("the library has the plugin")
 }
 
 /// Builds a property key from a handle and a NUL-terminated name.

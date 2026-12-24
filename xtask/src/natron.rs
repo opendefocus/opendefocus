@@ -31,6 +31,9 @@ const SCRIPT_DONE_MARKER: &str = "DONE";
 /// Occlusion scene settings, matching `test/natron/render_occlusion.py`.
 const SETTINGS: &str = r#"{"defocus":{"use_direct_math":true,"camera_max_size":24.0,"circle_of_confusion":{"max_size":24.0}}}"#;
 
+/// Depth of the layer in front, matching `test/natron/render_occlusion.py`.
+const FRONT_DEPTH: &str = "8";
+
 /// Natron.app locations checked before PATH; only macOS installs use app bundles.
 fn natron_app_candidates(home: Option<&Path>) -> Vec<PathBuf> {
     if !cfg!(target_os = "macos") {
@@ -114,13 +117,13 @@ pub fn test_natron() -> Result<()> {
 
     let out = target_directory().join("natron-test");
     fs::create_dir_all(&out)?;
-    let scene = crate_root().join("test/images/scenes/occlusion");
     let plugin_exr = out.join("plugin.exr");
     let project_exr = out.join("project.exr");
-    let cli_exr = out.join("cli.exr");
+    let layered_exr = out.join("layered.exr");
     let log = out.join("natron.log");
     remove_file_if_present(&plugin_exr)?;
     remove_file_if_present(&project_exr)?;
+    remove_file_if_present(&layered_exr)?;
 
     let log_file = fs::File::create(&log)?;
     let child = Command::new(&renderer)
@@ -131,6 +134,7 @@ pub fn test_natron() -> Result<()> {
         .env("OPENDEFOCUS_NATRON_OUT", &plugin_exr)
         .env("OPENDEFOCUS_NATRON_PROJECT", out.join("v0.4.0.ntp"))
         .env("OPENDEFOCUS_NATRON_PROJECT_OUT", &project_exr)
+        .env("OPENDEFOCUS_NATRON_LAYERED_OUT", &layered_exr)
         .stdin(Stdio::null())
         .stdout(log_file.try_clone()?)
         .stderr(log_file)
@@ -142,7 +146,7 @@ pub fn test_natron() -> Result<()> {
         "NatronRenderer exited with {status}; see {}",
         log.display()
     );
-    for image in [&plugin_exr, &project_exr] {
+    for image in [&plugin_exr, &project_exr, &layered_exr] {
         ensure!(
             image.is_file(),
             "NatronRenderer did not write {}; see {}",
@@ -151,34 +155,56 @@ pub fn test_natron() -> Result<()> {
         );
     }
 
+    compare_with_cli(&renderer, &out, &[&plugin_exr, &project_exr], &layered_exr)?;
+    if let Some(installed) = installed {
+        installed.uninstall()?;
+    }
+    println!("PASS: OFX plugin and CLI renders agree within {TOLERANCE}");
+    Ok(())
+}
+
+/// Renders the scenes of `render_occlusion.py` with the CLI into the folder `out`, and compares them with the renders
+/// in Natron: `single` those of OpenDefocus and `layered` that of OpenDefocus Layered.
+///
+/// # Errors
+/// Returns an error when the CLI does not build or render, or when a pair of images differs.
+fn compare_with_cli(renderer: &Path, out: &Path, single: &[&Path], layered: &Path) -> Result<()> {
     compile_cli()?;
     let settings = out.join("settings.json");
     fs::write(&settings, SETTINGS)?;
     let cli = target_directory()
         .join("release")
         .join(format!("opendefocus-cli{}", std::env::consts::EXE_SUFFIX));
-    cmd!(
-        cli,
-        scene.join("color.exr"),
-        "--output",
-        &cli_exr,
-        "--depth",
-        scene.join("coc.exr"),
-        "--quality",
-        "unified",
-        "--settings",
-        &settings
-    )
-    .run()?;
-
-    let idiff = locate_idiff(&renderer);
-    for image in [&plugin_exr, &project_exr] {
-        compare(&idiff, image, &cli_exr)?;
+    let scenes = crate_root().join("test/images/scenes");
+    let idiff = locate_idiff(renderer);
+    let front = scenes.join("alpha_edges/color.exr");
+    let layers = [
+        OsStr::new("--layer"),
+        front.as_os_str(),
+        OsStr::new("--layer-depth"),
+        OsStr::new(FRONT_DEPTH),
+    ];
+    let renders: [(&str, &[&OsStr], &[&Path]); 2] = [
+        ("cli.exr", &[], single),
+        ("cli-layered.exr", &layers, &[layered]),
+    ];
+    for (name, layers, images) in renders {
+        let reference = out.join(name);
+        let status = Command::new(&cli)
+            .arg(scenes.join("occlusion/color.exr"))
+            .arg("--output")
+            .arg(&reference)
+            .arg("--depth")
+            .arg(scenes.join("occlusion/coc.exr"))
+            .args(["--quality", "unified", "--settings"])
+            .arg(&settings)
+            .args(layers)
+            .status()?;
+        ensure!(status.success(), "The CLI render failed with {status}");
+        for image in images {
+            compare(&idiff, image, &reference)?;
+        }
     }
-    if let Some(installed) = installed {
-        installed.uninstall()?;
-    }
-    println!("PASS: OFX plugin and CLI renders agree within {TOLERANCE}");
     Ok(())
 }
 

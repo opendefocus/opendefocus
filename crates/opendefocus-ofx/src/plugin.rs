@@ -4,6 +4,7 @@
 use core::ffi::{CStr, c_char, c_int, c_uint, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use crate::layers::PluginKind;
 use crate::ofx_sys::{
     OFX_ACTION_CREATE_INSTANCE, OFX_ACTION_DESCRIBE, OFX_ACTION_DESTROY_INSTANCE,
     OFX_ACTION_INSTANCE_CHANGED, OFX_ACTION_LOAD, OFX_ACTION_UNLOAD, OFX_BIT_DEPTH_FLOAT,
@@ -39,18 +40,8 @@ use crate::suites::{
     stored_suites,
 };
 
-/// Plugin identifier, as required by the OFX plugin descriptor.
-const PLUGIN_IDENTIFIER: &CStr = c"org.opendefocus.OpenDefocus";
-/// Name the host shows for the plugin.
-const PLUGIN_LABEL: &CStr = c"OpenDefocus";
-/// Short description shown in the host's plugin information.
-const PLUGIN_DESCRIPTION: &CStr = c"Physically based defocus blur (WGPU).";
 /// Menu group the host files the plugin under.
 const PLUGIN_GROUPING: &CStr = c"OpenDefocus";
-/// Name of the input clip that carries the image to defocus.
-const CLIP_SOURCE: &CStr = c"Source";
-/// Name of the optional clip that carries the depth map.
-const CLIP_DEPTH: &CStr = c"Depth";
 /// Name of the optional clip that carries the bokeh image for the Image filter type.
 const CLIP_BOKEH: &CStr = c"Bokeh";
 /// Name of the optional clip with the dirt on the lens.
@@ -58,24 +49,41 @@ const CLIP_LENS_DIRT: &CStr = c"LensDirt";
 /// Name of the output clip the render writes into.
 const CLIP_OUTPUT: &CStr = c"Output";
 
-/// Wrapper that lets the plugin descriptor live in a `static`. The raw pointers in it
+/// The entry point through which the host sends its actions.
+type MainEntry = unsafe extern "C" fn(
+    *const c_char,
+    *const c_void,
+    OfxPropertySetHandle,
+    OfxPropertySetHandle,
+) -> OfxStatus;
+
+/// Wrapper that lets a plugin descriptor live in a `static`. The raw pointers in it
 /// point to `'static` C strings and functions, so sharing it across threads is sound.
 struct SyncPlugin(OfxPlugin);
 // SAFETY: the descriptor only holds pointers to 'static C string literals and to functions
 // in this binary, and it is never mutated after initialization.
 unsafe impl Sync for SyncPlugin {}
 
-/// The plugin descriptor the host reads through [`OfxGetPlugin`]: API, version, identifier and
-/// the `setHost` and `mainEntry` entry points.
-static PLUGIN: SyncPlugin = SyncPlugin(OfxPlugin {
-    pluginApi: OFX_IMAGE_EFFECT_PLUGIN_API.as_ptr(),
-    apiVersion: OFX_IMAGE_EFFECT_PLUGIN_API_VERSION,
-    pluginIdentifier: PLUGIN_IDENTIFIER.as_ptr(),
-    pluginVersionMajor: parse_version_part(env!("CARGO_PKG_VERSION_MAJOR")),
-    pluginVersionMinor: parse_version_part(env!("CARGO_PKG_VERSION_MINOR")),
-    setHost: set_host,
-    mainEntry: main_entry,
-});
+/// The plugin descriptors the host reads through [`OfxGetPlugin`]. OpenDefocus comes first, where it was before there
+/// was another one.
+static PLUGINS: [SyncPlugin; 2] = [
+    descriptor(c"org.opendefocus.OpenDefocus", main_entry::<false>),
+    descriptor(c"org.opendefocus.OpenDefocusLayered", main_entry::<true>),
+];
+
+/// Returns the descriptor of the plugin `identifier`: API, version, identifier and the `setHost` and `mainEntry` entry
+/// points.
+const fn descriptor(identifier: &'static CStr, main_entry: MainEntry) -> SyncPlugin {
+    SyncPlugin(OfxPlugin {
+        pluginApi: OFX_IMAGE_EFFECT_PLUGIN_API.as_ptr(),
+        apiVersion: OFX_IMAGE_EFFECT_PLUGIN_API_VERSION,
+        pluginIdentifier: identifier.as_ptr(),
+        pluginVersionMajor: parse_version_part(env!("CARGO_PKG_VERSION_MAJOR")),
+        pluginVersionMinor: parse_version_part(env!("CARGO_PKG_VERSION_MINOR")),
+        setHost: set_host,
+        mainEntry: main_entry,
+    })
+}
 
 /// Parses one decimal part of the crate version at compile time, so the descriptor reports the
 /// released version.
@@ -103,7 +111,7 @@ const fn parse_version_part(part: &str) -> c_uint {
 )]
 #[unsafe(no_mangle)]
 pub extern "C" fn OfxGetNumberOfPlugins() -> c_int {
-    1
+    PLUGINS.len() as c_int
 }
 
 /// Returns the `nth` plugin descriptor, or null when `nth` is out of range.
@@ -113,10 +121,12 @@ pub extern "C" fn OfxGetNumberOfPlugins() -> c_int {
 )]
 #[unsafe(no_mangle)]
 pub extern "C" fn OfxGetPlugin(nth: c_int) -> *mut crate::ofx_sys::OfxPlugin {
-    if nth != 0 {
-        return core::ptr::null_mut();
-    }
-    core::ptr::addr_of!(PLUGIN.0).cast_mut()
+    usize::try_from(nth)
+        .ok()
+        .and_then(|nth| PLUGINS.get(nth))
+        .map_or(core::ptr::null_mut(), |plugin| {
+            core::ptr::addr_of!(plugin.0).cast_mut()
+        })
 }
 
 /// OFX `setHost`: records the host pointer. Must not call any host function.
@@ -133,13 +143,14 @@ unsafe extern "C" fn set_host(host: *mut OfxHost) {
     .ok();
 }
 
-/// OFX `mainEntry`: dispatches one action. Never unwinds across the FFI boundary.
+/// OFX `mainEntry` of OpenDefocus, or of OpenDefocus Layered: dispatches one action. Never unwinds across the FFI
+/// boundary.
 ///
 /// # Safety
 ///
 /// The host passes a valid NUL-terminated `action` and valid property set handles for
 /// the duration of the call, as the OFX specification requires.
-unsafe extern "C" fn main_entry(
+unsafe extern "C" fn main_entry<const LAYERED: bool>(
     action: *const c_char,
     handle: *const c_void,
     in_args: OfxPropertySetHandle,
@@ -151,7 +162,18 @@ unsafe extern "C" fn main_entry(
         }
         // SAFETY: the host passes a valid NUL-terminated action string.
         let action = unsafe { CStr::from_ptr(action) };
-        dispatch(action, handle as OfxImageEffectHandle, in_args, out_args)
+        let kind = if LAYERED {
+            PluginKind::Layered
+        } else {
+            PluginKind::Single
+        };
+        dispatch(
+            kind,
+            action,
+            handle as OfxImageEffectHandle,
+            in_args,
+            out_args,
+        )
     }))
     .unwrap_or_else(|_| {
         crate::suites::diagnostic("panic in OFX action dispatch");
@@ -173,9 +195,10 @@ const HANDLE_ACTIONS: &[&CStr] = &[
     OFX_ACTION_INSTANCE_CHANGED,
 ];
 
-/// Routes one OFX action to its handler. Load and Unload are handled first, unknown actions get
+/// Routes one OFX action of the plugin `kind` to its handler. Load and Unload are handled first, unknown actions get
 /// the host default, and instance actions require a non-null handle. Returns the status to report.
 fn dispatch(
+    kind: PluginKind,
     action: &CStr,
     handle: OfxImageEffectHandle,
     in_args: OfxPropertySetHandle,
@@ -197,21 +220,21 @@ fn dispatch(
         return OFX_STAT_ERR_BAD_HANDLE;
     }
     if action == OFX_IMAGE_EFFECT_ACTION_RENDER {
-        return render::render(handle, in_args);
+        return render::render(kind, handle, in_args);
     }
     if action == OFX_IMAGE_EFFECT_ACTION_GET_REGIONS_OF_INTEREST {
-        return render::regions_of_interest(handle, in_args, out_args);
+        return render::regions_of_interest(kind, handle, in_args, out_args);
     }
     if action == OFX_IMAGE_EFFECT_ACTION_GET_REGION_OF_DEFINITION {
-        return render::region_of_definition(handle, in_args, out_args);
+        return render::region_of_definition(kind, handle, in_args, out_args);
     }
     if action == OFX_IMAGE_EFFECT_ACTION_GET_CLIP_PREFERENCES {
         return status(clip_preferences(handle, out_args));
     }
     let result = if action == OFX_ACTION_DESCRIBE {
-        describe(handle)
+        describe(handle, kind)
     } else if action == OFX_IMAGE_EFFECT_ACTION_DESCRIBE_IN_CONTEXT {
-        describe_in_context(handle)
+        describe_in_context(handle, kind)
     } else if action == OFX_ACTION_CREATE_INSTANCE {
         // Best effort: the UI state is cosmetic and must not stop the instance being created.
         sync_ui(handle).ok();
@@ -350,28 +373,40 @@ fn moves_by_itself(suites: &HostSuites, effect: OfxImageEffectHandle) -> Result<
     Ok(drops.enable && drops.speed > 0.0 || wet.enable && wet.flares > 0.0 && wet.speed > 0.0)
 }
 
-/// Describes the plugin: label, grouping, contexts, pixel depths and render safety.
+/// Describes the plugin `kind`: label, grouping, contexts, pixel depths and render safety.
 ///
 /// Label, contexts and pixel depths are required. The rest are hints, and a host that
 /// rejects one (Resolve answers `kOfxStatErrUnknown`) must not lose the whole plugin.
-fn describe(effect: OfxImageEffectHandle) -> Result<()> {
+fn describe(effect: OfxImageEffectHandle, kind: PluginKind) -> Result<()> {
+    let (label, description) = match kind {
+        PluginKind::Single => (c"OpenDefocus", c"Physically based defocus blur (WGPU)."),
+        PluginKind::Layered => (
+            c"OpenDefocus Layered",
+            c"Physically based defocus blur (WGPU) of several layers, each with its own depth.",
+        ),
+    };
     let suites = crate::suites::stored_suites()?;
     let props = effect_props(&suites, effect)?;
-    props.set_string(OFX_PROP_LABEL, 0, PLUGIN_LABEL)?;
+    props.set_string(OFX_PROP_LABEL, 0, label)?;
     // Without the path the update can still be shown, only not installed in place.
     if let Ok(path) = props.get_string(OFX_PLUGIN_PROP_FILE_PATH, 0) {
         crate::update::set_bundle_path(path.into());
     }
-    props.set_string(
-        OFX_IMAGE_EFFECT_PROP_SUPPORTED_CONTEXTS,
-        0,
-        OFX_IMAGE_EFFECT_CONTEXT_FILTER,
-    )?;
-    props.set_string(
-        OFX_IMAGE_EFFECT_PROP_SUPPORTED_CONTEXTS,
-        1,
-        OFX_IMAGE_EFFECT_CONTEXT_GENERAL,
-    )?;
+    // The filter context has one image, which must be called Source.
+    let contexts = match kind {
+        PluginKind::Single => &[
+            OFX_IMAGE_EFFECT_CONTEXT_FILTER,
+            OFX_IMAGE_EFFECT_CONTEXT_GENERAL,
+        ][..],
+        PluginKind::Layered => &[OFX_IMAGE_EFFECT_CONTEXT_GENERAL],
+    };
+    for (index, context) in contexts.iter().enumerate() {
+        props.set_string(
+            OFX_IMAGE_EFFECT_PROP_SUPPORTED_CONTEXTS,
+            index as c_int,
+            context,
+        )?;
+    }
     props.set_string(
         OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS,
         0,
@@ -384,7 +419,7 @@ fn describe(effect: OfxImageEffectHandle) -> Result<()> {
     };
     hint(
         OFX_PROP_PLUGIN_DESCRIPTION,
-        props.set_string(OFX_PROP_PLUGIN_DESCRIPTION, 0, PLUGIN_DESCRIPTION),
+        props.set_string(OFX_PROP_PLUGIN_DESCRIPTION, 0, description),
     );
     hint(
         OFX_IMAGE_EFFECT_PLUGIN_PROP_GROUPING,
@@ -412,24 +447,26 @@ fn describe(effect: OfxImageEffectHandle) -> Result<()> {
     Ok(())
 }
 
-/// Declares the clips and parameters for one context.
-fn describe_in_context(effect: OfxImageEffectHandle) -> Result<()> {
+/// Declares the clips and parameters of the plugin `kind` for one context.
+fn describe_in_context(effect: OfxImageEffectHandle, kind: PluginKind) -> Result<()> {
     let suites = crate::suites::stored_suites()?;
 
-    define_clip(
-        &suites,
-        effect,
-        CLIP_SOURCE,
-        false,
-        &[OFX_IMAGE_COMPONENT_RGBA],
-    )?;
-    define_clip(
-        &suites,
-        effect,
-        CLIP_DEPTH,
-        true,
-        &[OFX_IMAGE_COMPONENT_RGBA, OFX_IMAGE_COMPONENT_ALPHA],
-    )?;
+    for picture in kind.pictures() {
+        define_clip(
+            &suites,
+            effect,
+            picture.image,
+            kind.images_are_optional(),
+            &[OFX_IMAGE_COMPONENT_RGBA],
+        )?;
+        define_clip(
+            &suites,
+            effect,
+            picture.depth,
+            true,
+            &[OFX_IMAGE_COMPONENT_RGBA, OFX_IMAGE_COMPONENT_ALPHA],
+        )?;
+    }
     define_clip(
         &suites,
         effect,
@@ -459,7 +496,7 @@ fn describe_in_context(effect: OfxImageEffectHandle) -> Result<()> {
     // SAFETY: `effect` is the descriptor handle the host passed to this action.
     check(unsafe { (suites.image_effect.getParamSet)(effect, &raw mut param_set) })?;
     // SAFETY: `param_set` was just returned by the host for this action.
-    unsafe { define_params(&suites, param_set) }?;
+    unsafe { define_params(&suites, param_set, kind) }?;
     // Best effort: a host that rejects a label parameter only loses the update notice.
     // SAFETY: as above.
     if let Err(error) = unsafe { define_notice(&suites, param_set) } {
@@ -528,27 +565,33 @@ mod tests {
     use crate::ofx_sys::{OFX_STAT_ERR_MISSING_HOST_FEATURE, OFX_STAT_REPLY_DEFAULT};
     use core::ptr::NonNull;
 
-    /// Checks that the binary exports exactly one plugin with the expected identifier, API version and
-    /// crate version.
+    /// Checks that the binary exports both plugins with the expected identifiers, API version and crate version.
     #[test]
-    fn exports_one_plugin_with_identifier() {
-        assert_eq!(OfxGetNumberOfPlugins(), 1);
-        // SAFETY: the pointer is null or refers to the static descriptor, which is always valid.
-        let plugin = unsafe { OfxGetPlugin(0).as_ref() }.expect("plugin 0 is exported");
-        assert_eq!(plugin.apiVersion, 1);
-        // SAFETY: `pluginIdentifier` is a NUL-terminated string literal inside the static
-        // descriptor, so it is valid for reads for the rest of the program.
-        let identifier = unsafe { CStr::from_ptr(plugin.pluginIdentifier) };
-        assert_eq!(identifier, c"org.opendefocus.OpenDefocus");
-        assert_eq!(
-            plugin.pluginVersionMajor.to_string(),
-            env!("CARGO_PKG_VERSION_MAJOR")
-        );
-        assert_eq!(
-            plugin.pluginVersionMinor.to_string(),
-            env!("CARGO_PKG_VERSION_MINOR")
-        );
-        assert!(OfxGetPlugin(1).is_null());
+    fn exports_both_plugins_with_their_identifiers() {
+        let identifiers = [
+            c"org.opendefocus.OpenDefocus",
+            c"org.opendefocus.OpenDefocusLayered",
+        ];
+        assert_eq!(OfxGetNumberOfPlugins(), 2);
+        for (nth, expected) in (0..).zip(identifiers) {
+            // SAFETY: the pointer is null or refers to a static descriptor, which is always valid.
+            let plugin = unsafe { OfxGetPlugin(nth).as_ref() }.expect("the plugin is exported");
+            assert_eq!(plugin.apiVersion, 1);
+            // SAFETY: `pluginIdentifier` is a NUL-terminated string literal inside the static
+            // descriptor, so it is valid for reads for the rest of the program.
+            let identifier = unsafe { CStr::from_ptr(plugin.pluginIdentifier) };
+            assert_eq!(identifier, expected);
+            assert_eq!(
+                plugin.pluginVersionMajor.to_string(),
+                env!("CARGO_PKG_VERSION_MAJOR")
+            );
+            assert_eq!(
+                plugin.pluginVersionMinor.to_string(),
+                env!("CARGO_PKG_VERSION_MINOR")
+            );
+        }
+        assert!(OfxGetPlugin(2).is_null());
+        assert!(OfxGetPlugin(-1).is_null());
     }
 
     /// Checks that an action the plugin does not implement is passed back to the host as default.
@@ -562,6 +605,7 @@ mod tests {
     #[test]
     fn describe_before_load_reports_missing_host_feature() {
         let status = dispatch(
+            PluginKind::Single,
             OFX_ACTION_DESCRIBE,
             NonNull::dangling().as_ptr(),
             core::ptr::null_mut(),
@@ -576,6 +620,7 @@ mod tests {
         for action in HANDLE_ACTIONS {
             assert_eq!(
                 dispatch(
+                    PluginKind::Layered,
                     action,
                     core::ptr::null_mut(),
                     core::ptr::null_mut(),
@@ -590,6 +635,7 @@ mod tests {
     /// Dispatches an action with no handle or arguments, for checks that need neither.
     fn dispatch_str(action: &CStr) -> OfxStatus {
         dispatch(
+            PluginKind::Single,
             action,
             core::ptr::null_mut(),
             core::ptr::null_mut(),

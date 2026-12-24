@@ -1,22 +1,29 @@
 //! The OFX Render action: reads the render window and settings, checks the Source, Depth and Output
 //! images, and draws the window through the Adaptive WGPU renderer.
 
-use super::{
-    Array2, Array3, CLIP_BOKEH, CLIP_DEPTH, CLIP_LENS_DIRT, CLIP_OUTPUT, CLIP_SOURCE,
-    COMPONENTS_ALPHA, COMPONENTS_RGBA, DefocusMode, Failure, FilterMode, HostSuites, Image,
-    InputEncoding, Instance, OFX_IMAGE_CLIP_PROP_CONNECTED, OFX_PROP_TIME, OFX_STAT_FAILED,
-    OFX_STAT_OK, OfxImageClipHandle, OfxImageEffectHandle, OfxPropertySetHandle, OfxStatus,
-    OfxTime, Outcome, PixelMap, Props, Rect, RenderSpecs, ResultMode, Settings, check_abort,
-    check_format, check_image, clear_window, clip_handles, clip_pixel_aspect, fail, fetch_image,
-    instance_mut, intersect, is_unpremultiplied, lens_frame, read_effect_settings,
-    read_input_encoding, read_window, read_window_padded, reads_remote_source, rect_text,
-    render_scale, render_window, report, run_until_aborted, s, set_frame, source_padding,
-    source_request, stored_suites, take_turn, top_down, with_context, write_window,
-};
+use opendefocus::Layer;
 
-/// The Render action. Returns `kOfxStatFailed` on any error; never unwinds.
-pub fn render(effect: OfxImageEffectHandle, in_args: OfxPropertySetHandle) -> OfxStatus {
-    match try_render(effect, in_args) {
+use super::{
+    Array3, CLIP_BOKEH, CLIP_LENS_DIRT, CLIP_OUTPUT, COMPONENTS_ALPHA, COMPONENTS_RGBA,
+    DefocusMode, Failure, FetchedPicture, FilterMode, HostSuites, Image, InputEncoding, Instance,
+    OFX_PROP_TIME, OFX_STAT_FAILED, OFX_STAT_OK, OfxImageClipHandle, OfxImageEffectHandle,
+    OfxPropertySetHandle, OfxStatus, OfxTime, OpenDefocusRenderer, Outcome, Picture, PixelMap,
+    Props, Rect, RenderSpecs, ResultMode, Settings, check_abort, check_image, clear_window,
+    clip_handles, clip_pixel_aspect, connected_pictures, cover, fail, fetch_image, instance_mut,
+    is_connected, lens_frame, overlaps, read_effect_settings, read_input_encoding, read_window,
+    reads_remote_source, rect_text, render_scale, render_window, report, run_until_aborted, s,
+    set_frame, source_padding, source_request, stored_suites, take_turn, top_down, with_context,
+    write_window,
+};
+use crate::layers::PluginKind;
+
+/// The Render action of the plugin `kind`. Returns `kOfxStatFailed` on any error; never unwinds.
+pub fn render(
+    kind: PluginKind,
+    effect: OfxImageEffectHandle,
+    in_args: OfxPropertySetHandle,
+) -> OfxStatus {
+    match try_render(kind, effect, in_args) {
         Ok(()) => OFX_STAT_OK,
         Err(Failure::Aborted) => OFX_STAT_FAILED,
         Err(Failure::Message(text)) => {
@@ -37,6 +44,7 @@ fn reads_depth(settings: &Settings) -> bool {
 /// Performs one Render call and returns the first failure. Checks the in-args, the window and the
 /// connected Depth clip, then draws the window. On failure the output window is cleared.
 pub(super) fn try_render(
+    kind: PluginKind,
     effect: OfxImageEffectHandle,
     in_args: OfxPropertySetHandle,
 ) -> Outcome<()> {
@@ -56,21 +64,20 @@ pub(super) fn try_render(
     let mut settings = unsafe { read_effect_settings(&suites, effect, &in_props, time) }?;
     // SAFETY: as above.
     let encoding = unsafe { read_input_encoding(&suites, effect, time) }?;
-    let depth_mode = reads_depth(&settings);
+    let needs_depth = reads_depth(&settings);
 
-    let (depth_clip, depth_props) = clip_handles(&suites, effect, CLIP_DEPTH)?;
-    let depth_connected =
-        Props::new(depth_props, suites.property).get_int(OFX_IMAGE_CLIP_PROP_CONNECTED, 0)? != 0;
-    if depth_mode && !depth_connected {
-        return fail("Depth clip is not connected");
-    }
+    let clips = connected_pictures(&suites, effect, kind)?;
+    let depths = clips
+        .iter()
+        .map(|clips| clips.depth_input(&suites, effect, needs_depth, time))
+        .collect::<Outcome<Vec<_>>>()?;
 
     let image_clip = |needed: bool, name: &core::ffi::CStr| {
         if !needed {
             return Ok(None);
         }
         let (clip, props) = clip_handles(&suites, effect, name)?;
-        if Props::new(props, suites.property).get_int(OFX_IMAGE_CLIP_PROP_CONNECTED, 0)? == 0 {
+        if !is_connected(&suites, props)? {
             return fail(format!("{} clip is not connected", name.to_string_lossy()));
         }
         Ok(Some(clip))
@@ -81,11 +88,17 @@ pub(super) fn try_render(
     )?;
     let lens_dirt_clip = image_clip(settings.non_uniform.lens_dirt.enable, CLIP_LENS_DIRT)?;
 
-    let (source_clip, source_props) = clip_handles(&suites, effect, CLIP_SOURCE)?;
     let (output_clip, _) = clip_handles(&suites, effect, CLIP_OUTPUT)?;
-    let par = clip_pixel_aspect(source_props, &suites);
-
-    let source = fetch_image(&suites, source_clip, time, "Source")?;
+    let map = PixelMap {
+        scale_x,
+        scale_y,
+        par: clip_pixel_aspect(clips[0].image_props, &suites),
+    };
+    let pictures = clips
+        .into_iter()
+        .zip(depths)
+        .map(|(clips, depth)| clips.fetch(&suites, depth, time, map, kind))
+        .collect::<Outcome<Vec<_>>>()?;
     // Fetched before any check, so a failure below can clear the window the host gave us.
     let mut output = fetch_image(&suites, output_clip, time, "Output")?;
     let result = render_frame(
@@ -93,18 +106,14 @@ pub(super) fn try_render(
         effect,
         instance,
         &mut settings,
-        &source,
+        pictures,
         FrameInputs {
-            depth_mode,
-            depth_clip,
             bokeh_clip,
             lens_dirt_clip,
             time,
             window,
-            source_props,
             encoding,
-            par,
-            scale: (scale_x, scale_y),
+            map,
         },
         &mut output,
     );
@@ -114,13 +123,9 @@ pub(super) fn try_render(
     }
     result
 }
-/// The inputs of [`render_frame`] besides the Source and Output images.
+/// The inputs of [`render_frame`] besides the pictures and the Output image.
 #[derive(Clone, Copy)]
 pub(super) struct FrameInputs {
-    /// Whether the Depth clip drives the defocus.
-    pub(super) depth_mode: bool,
-    /// Handle of the Depth clip; only fetched when `depth_mode` is set.
-    pub(super) depth_clip: OfxImageClipHandle,
     /// Handle of the Bokeh clip; set only when the Image filter type needs it.
     pub(super) bokeh_clip: Option<OfxImageClipHandle>,
     /// Handle of the `LensDirt` clip; set only when lens dirt is on.
@@ -129,17 +134,13 @@ pub(super) struct FrameInputs {
     pub(super) time: OfxTime,
     /// Output window in full-frame pixel coordinates.
     pub(super) window: Rect,
-    /// Properties of the Source clip.
-    pub(super) source_props: OfxPropertySetHandle,
     /// How the colours of the Source and the Output are encoded.
     pub(super) encoding: InputEncoding,
-    /// Pixel aspect ratio of the Source clip.
-    pub(super) par: f64,
-    /// Render scale in x and y, from the render-scale in-args.
-    pub(super) scale: (f64, f64),
+    /// Render scale and pixel aspect ratio.
+    pub(super) map: PixelMap,
 }
 
-/// The checks and the render of one Render call, after the Source and Output are fetched.
+/// The checks and the render of one Render call, after the images of the `pictures` and the Output are asked for.
 #[allow(
     clippy::too_many_arguments,
     reason = "the render step takes the independent host handles, instance state and frame inputs it needs"
@@ -149,55 +150,55 @@ pub(super) fn render_frame(
     effect: OfxImageEffectHandle,
     instance: &mut Instance,
     settings: &mut Settings,
-    source: &Image<'_>,
+    pictures: Vec<FetchedPicture<'_>>,
     inputs: FrameInputs,
     output: &mut Image<'_>,
 ) -> Outcome<()> {
     let FrameInputs {
-        depth_mode,
-        depth_clip,
         bokeh_clip,
         lens_dirt_clip,
         time,
         window,
-        source_props,
         encoding,
-        par,
-        scale: (scale_x, scale_y),
+        map,
     } = inputs;
-    // The frame is the Source region of definition, in pixels from the image. The window must
-    // lie inside it, because the renderer's frame coordinates are defined there.
-    let rod = source.region_of_definition;
-    let context = format!(
-        "(window {}, Source region of definition {}, Source bounds {}, render scale {scale_x} {scale_y}, PAR {par})",
-        rect_text(window),
-        rect_text(rod),
-        rect_text(source.bounds)
-    );
-    if !rod.contains(window) {
-        return fail(format!(
-            "render window must lie inside the Source region of definition {context}"
-        ));
-    }
-    let map = PixelMap {
+    // The frame is the region in which the pictures are defined, in pixels. The window must lie inside it, because the
+    // renderer's frame coordinates are defined there.
+    let Some(rod) = pictures.iter().map(|picture| picture.rod).reduce(cover) else {
+        return fail("there is no picture");
+    };
+    let regions: String = pictures.iter().map(FetchedPicture::regions_text).collect();
+    let PixelMap {
         scale_x,
         scale_y,
         par,
-    };
+    } = map;
+    let context = format!(
+        "(window {}{regions}, render scale {scale_x} {scale_y}, PAR {par})",
+        rect_text(window),
+    );
+    if !rod.contains(window) {
+        let names: Vec<_> = pictures.iter().map(FetchedPicture::name).collect();
+        let what = names.join(", ");
+        return fail(format!(
+            "render window must lie inside the {what} region of definition {context}"
+        ));
+    }
     let (_, output_props) = clip_handles(suites, effect, CLIP_OUTPUT)?;
     let lens_frame = set_frame(settings, rod, lens_frame(suites, effect, output_props, map));
-    check_image(source, "Source", window, &[COMPONENTS_RGBA])
-        .map_err(|e| with_context(e, &context))?;
-    let unpremultiplied = is_unpremultiplied(source, source_props, "Source")?;
-    let depth_image = if depth_mode {
-        let image = fetch_image(suites, depth_clip, time, "Depth")?;
-        // Depth need not cover the window: pixels outside its bounds read as zero in `draw`.
-        check_format(&image, "Depth", &[COMPONENTS_RGBA, COMPONENTS_ALPHA])
-            .map_err(|e| with_context(e, &context))?;
-        Some(image)
-    } else {
-        None
-    };
+    let mut prepared = Vec::with_capacity(pictures.len());
+    for picture in pictures {
+        let (rod, needed) = (picture.rod, overlaps(picture.rod, window));
+        let picture = picture
+            .prepare(suites, time, window)
+            .map_err(|error| with_context(error, &context));
+        // A host may have nothing of a layer that only the edge of the blur could need.
+        prepared.push(if needed {
+            (rod, Ok(picture?))
+        } else {
+            (rod, picture)
+        });
+    }
     let read = |clip: Option<OfxImageClipHandle>, name| {
         clip.map(|clip| {
             read_whole(suites, clip, name, time).map_err(|error| with_context(error, &context))
@@ -213,15 +214,13 @@ pub(super) fn render_frame(
         effect,
         instance,
         settings,
-        source,
-        depth_image.as_ref(),
+        prepared,
         images,
         output,
         Frame {
             window,
             rod,
             origin: lens_frame,
-            unpremultiplied,
             encoding,
             context: &context,
         },
@@ -241,20 +240,19 @@ pub(super) struct LensImages {
 pub(super) struct Frame<'a> {
     /// Output window in full-frame pixel coordinates.
     pub(super) window: Rect,
-    /// Source region of definition; the frame the renderer's coordinates are defined in.
+    /// Region in which the pictures are defined; the frame the renderer's coordinates are defined in.
     pub(super) rod: Rect,
     /// Origin of the renderer's frame coordinates; see `set_frame`.
     pub(super) origin: Rect,
-    /// Whether the Source still has to be multiplied by its alpha.
-    pub(super) unpremultiplied: bool,
     /// How the colours of the Source and the Output are encoded.
     pub(super) encoding: InputEncoding,
     /// Diagnostics appended to error messages.
     pub(super) context: &'a str,
 }
 /// Renders the window into `output`. The request is the window grown by the renderer's padding and
-/// clamped to the region of definition and to the Source bounds, so a Source a pixel smaller than
-/// the padded request still renders the window. Depth outside its own bounds reads as zero.
+/// clamped to the region of definition and to the bounds of the images, so an image a pixel smaller than
+/// the padded request still renders the window. Depth outside its own bounds reads as zero. Pictures that the request
+/// does not touch are left out.
 #[allow(
     clippy::too_many_arguments,
     reason = "the draw step takes the independent host handles, instance state and frame inputs it needs"
@@ -264,8 +262,7 @@ pub(super) fn draw(
     effect: OfxImageEffectHandle,
     instance: &mut Instance,
     settings: &Settings,
-    source: &Image<'_>,
-    depth_image: Option<&Image<'_>>,
+    pictures: Vec<(Rect, Outcome<Picture<'_>>)>,
     images: LensImages,
     output: &mut Image<'_>,
     frame: Frame<'_>,
@@ -274,7 +271,6 @@ pub(super) fn draw(
         window,
         rod,
         origin,
-        unpremultiplied,
         encoding,
         context,
     } = frame;
@@ -290,68 +286,53 @@ pub(super) fn draw(
         renderer = dirty;
     }
     // The renderer needs pristine source context around the window; see `source_request`.
-    let padded = source_request(
+    let mut request = source_request(
         window,
         rod,
         source_padding(renderer.padding(settings), settings, rod),
         reads_remote_source(settings),
     );
-    let request = intersect(padded, source.bounds);
-    if !request.contains(window) {
-        return fail(format!(
-            "Source image bounds do not cover the requested region {context}"
-        ));
+    let pictures = pictures
+        .into_iter()
+        .filter(|(rod, _)| overlaps(*rod, request))
+        .map(|(_, picture)| picture)
+        .collect::<Outcome<Vec<_>>>()?;
+    for picture in &pictures {
+        request = picture
+            .limit(request, window)
+            .map_err(|error| with_context(error, context))?;
     }
-    let source_channels = check_image(source, "Source", request, &[COMPONENTS_RGBA])
-        .map_err(|e| with_context(e, context))?;
-    let depth_channels = match depth_image {
-        Some(image) => Some(
-            check_format(image, "Depth", &[COMPONENTS_RGBA, COMPONENTS_ALPHA])
-                .map_err(|e| with_context(e, context))?,
-        ),
-        None => None,
-    };
     check_abort(suites, effect)?;
-
-    // SAFETY: each image was fetched in this action and its bounds cover the request, which is
-    // only read here.
-    let mut color = unsafe { read_window(source, request, source_channels) };
-    encoding.decode_image(&mut color, unpremultiplied);
-    let depth: Option<Array2<f32>> = match (depth_image, depth_channels) {
-        // The first channel is used verbatim, like the CLI `--depth` input.
-        (Some(image), Some(channels)) => {
-            // SAFETY: as above; the depth image is fetched, and the padded read stays inside its
-            // bounds and zero-fills the rest of the request.
-            let values = unsafe { read_window_padded(image, request, channels) };
-            Some(values.slice(s![.., .., 0]).to_owned())
-        }
-        _ => None,
-    };
+    // Each image goes back to the host as soon as it is read.
+    let layers: Vec<Layer> = pictures
+        .into_iter()
+        .map(|picture| picture.read(request, encoding))
+        .collect();
     let turn = take_turn(|| check_abort(suites, effect))?;
     check_abort(suites, effect)?;
 
-    // Frame coordinates follow the CLI `--render-mode striped` split: `color` covers the padded
+    // Frame coordinates follow the CLI `--render-mode striped` split: the layers cover the padded
     // request, and only `render_region` is written.
     let specs = RenderSpecs {
         full_region: top_down(request, origin),
         render_region: top_down(window, origin),
     };
-    // The renderer works in place: the colour input goes in and the rendered result comes out.
-    let mut result = color;
-    run_until_aborted(
+    let empty = (request.height(), request.width(), 4);
+    let result = run_until_aborted(
         &turn,
         || check_abort(suites, effect),
         || {
-            pollster::block_on(renderer.render_stripe(
+            pollster::block_on(render_pictures(
+                renderer,
                 specs,
                 settings.clone(),
-                result.view_mut(),
-                depth,
+                layers,
                 images.bokeh,
             ))
         },
     )?
-    .map_err(|error| Failure::Message(format!("OpenDefocus render failed: {error} {context}")))?;
+    .map_err(|error| Failure::Message(format!("OpenDefocus render failed: {error} {context}")))?
+    .unwrap_or_else(|| Array3::zeros(empty));
     drop(turn);
     check_abort(suites, effect)?;
 
@@ -369,6 +350,37 @@ pub(super) fn draw(
     // the output of a render.
     unsafe { write_window(output, window, &rendered) };
     Ok(())
+}
+
+/// Renders `layers`, from back to front. Returns nothing when there is none.
+///
+/// # Errors
+///
+/// Returns the error of the renderer.
+async fn render_pictures(
+    renderer: &OpenDefocusRenderer,
+    specs: RenderSpecs,
+    settings: Settings,
+    mut layers: Vec<Layer>,
+    bokeh: Option<Array3<f32>>,
+) -> opendefocus::Result<Option<Array3<f32>>> {
+    match layers.pop() {
+        None => Ok(None),
+        // The renderer works in place: the colour input goes in and the rendered result comes out.
+        Some(Layer { mut image, depth }) if layers.is_empty() => {
+            renderer
+                .render_stripe(specs, settings, image.view_mut(), depth, bokeh)
+                .await?;
+            Ok(Some(image))
+        }
+        Some(front) => {
+            layers.push(front);
+            renderer
+                .render_layers(specs, settings, layers, bokeh)
+                .await
+                .map(Some)
+        }
+    }
 }
 
 /// Reads the whole clip called `name` as a top-down RGBA array, whatever window is rendered. An

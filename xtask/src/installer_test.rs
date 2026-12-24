@@ -1,6 +1,6 @@
 //! Builds the OFX installer of the host platform, installs it into a scratch location, checks
 //! and loads the installed plugin library, and uninstalls it again.
-use crate::package::package_ofx;
+use crate::{consts::PLUGIN_ICONS, package::package_ofx};
 use anyhow::{Context, Result, bail, ensure};
 use duct::cmd;
 use std::{
@@ -13,8 +13,6 @@ use std::{
 const BUNDLE_NAME: &str = "OpenDefocus.ofx.bundle";
 /// File name of the plugin library inside the bundle's architecture folder.
 const PLUGIN_BINARY: &str = "OpenDefocus.ofx";
-/// Icon the hosts show for the plugin, named after the plugin identifier.
-const PLUGIN_ICON: &str = "org.opendefocus.OpenDefocus.png";
 /// Smallest size of a real plugin library; an empty or truncated file is a broken package.
 const MINIMUM_BINARY_BYTES: u64 = 1_000_000;
 /// Folder the macOS package must install into.
@@ -38,7 +36,7 @@ const UNINSTALL_TIMEOUT: Duration = Duration::from_secs(60);
 /// Pause between checks while waiting for the uninstaller.
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// Number of plugins the library exposes through `OfxGetNumberOfPlugins`.
-const EXPECTED_PLUGIN_COUNT: c_int = 1;
+const EXPECTED_PLUGIN_COUNT: c_int = 2;
 
 /// A plugin bundle installed from the host's installer into a scratch folder.
 pub struct InstalledPlugin {
@@ -276,8 +274,10 @@ fn check_bundle(bundle: &Path) -> Result<()> {
         "{} is only {size} bytes",
         binary.display()
     );
-    let icon = bundle.join("Contents").join("Resources").join(PLUGIN_ICON);
-    ensure!(icon.is_file(), "The bundle has no {PLUGIN_ICON}");
+    let resources = bundle.join("Contents").join("Resources");
+    for icon in PLUGIN_ICONS {
+        ensure!(resources.join(icon).is_file(), "The bundle has no {icon}");
+    }
     if std::env::consts::OS == "macos" {
         let plist = bundle.join("Contents").join("Info.plist");
         ensure!(plist.is_file(), "The bundle has no Info.plist");
@@ -410,7 +410,9 @@ mod tests {
         let resources = bundle.join("Contents").join("Resources");
         std::fs::create_dir_all(&resources).unwrap();
         if icon {
-            std::fs::write(resources.join(PLUGIN_ICON), b"png").unwrap();
+            for icon in PLUGIN_ICONS {
+                std::fs::write(resources.join(icon), b"png").unwrap();
+            }
         }
         bundle
     }

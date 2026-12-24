@@ -247,3 +247,13 @@ pub(super) fn intersect(a: Rect, b: Rect) -> Rect {
         y2: a.y2.min(b.y2),
     }
 }
+
+/// Smallest rectangle around two rectangles.
+pub(super) fn cover(a: Rect, b: Rect) -> Rect {
+    Rect {
+        x1: a.x1.min(b.x1),
+        y1: a.y1.min(b.y1),
+        x2: a.x2.max(b.x2),
+        y2: a.y2.max(b.y2),
+    }
+}

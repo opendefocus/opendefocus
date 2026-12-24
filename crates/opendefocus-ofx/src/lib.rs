@@ -6,6 +6,7 @@
 #![warn(clippy::print_stdout, clippy::print_stderr)]
 
 pub mod camera;
+pub mod layers;
 pub mod ofx_sys;
 pub mod params;
 pub mod plugin;

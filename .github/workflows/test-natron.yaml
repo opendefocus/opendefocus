@@ -17,6 +17,7 @@ on:
       - 'crates/opendefocus/src/datamodel/**'
       - 'crates/opendefocus-cli/**'
       - 'test/natron/**'
+      - 'test/images/scenes/alpha_edges/**'
       - 'test/images/scenes/occlusion/**'
       - 'xtask/src/natron.rs'
       - 'xtask/src/installer_test.rs'
@@ -60,6 +61,7 @@ jobs:
             platforms:
               - 'crates/opendefocus-ofx/**'
               - 'test/natron/**'
+              - 'test/images/scenes/alpha_edges/**'
               - 'test/images/scenes/occlusion/**'
               - 'xtask/src/natron.rs'
               - 'xtask/src/installer_test.rs'

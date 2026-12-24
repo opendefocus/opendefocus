@@ -30,6 +30,29 @@ print("BITDEPTH", bd.getOptions() if bd else None)
 w.connectInput(0, node)
 app1.render(w, 1, 1)
 
+# OpenDefocus Layered with the same picture at the back, and one in front with one depth.
+front = app1.createNode("fr.inria.openfx.ReadOIIO")
+front.getParam("filename").setValue(
+    os.path.join(repo, "test", "images", "scenes", "alpha_edges", "color.exr")
+)
+layered = app1.createNode("org.opendefocus.OpenDefocusLayered")
+layered.connectInput(0, read)
+layered.connectInput(1, depth)
+layered.connectInput(2, front)
+for n, v in [
+    ("math", 2),
+    ("maxSize", 24.0),
+    ("cameraMaxSize", 24.0),
+    ("quality", 0),
+    ("layer2Depth", 8.0),
+]:
+    layered.getParam(n).setValue(v)
+w2 = app1.createNode("fr.inria.openfx.WriteOIIO")
+w2.getParam("filename").setValue(os.environ["OPENDEFOCUS_NATRON_LAYERED_OUT"])
+w2.getParam("bitDepth").setValue(7)
+w2.connectInput(0, layered)
+app1.render(w2, 1, 1)
+
 # A project saved by v0.4.0 holds a Gamma value, which the plugin no longer has. Natron saves changed
 # values only, so changing Size Multiplier and renaming it in the file gives such a project, in which
 # Size Multiplier is back at its default. It must open and render like the project above.

@@ -35,10 +35,6 @@ use crate::suites::{
     HostSuites, OfxError, Props, Result as HostResult, c_string, message_error, stored_suites,
 };
 
-/// Name of the input clip that carries the image to defocus.
-const CLIP_SOURCE: &core::ffi::CStr = c"Source";
-/// Name of the optional clip that carries the depth map.
-const CLIP_DEPTH: &core::ffi::CStr = c"Depth";
 /// Name of the optional clip that carries the bokeh image for the Image filter type.
 const CLIP_BOKEH: &core::ffi::CStr = c"Bokeh";
 /// Name of the clip with the dirt on the lens.
@@ -60,6 +56,7 @@ mod failure;
 mod geometry;
 mod images;
 mod instance;
+mod pictures;
 mod regions;
 mod settings;
 #[cfg(test)]
@@ -71,14 +68,15 @@ use clip::{clip_handles, clip_region_of_definition, read_doubles, read_ints, ren
 use encoding::InputEncoding;
 use failure::{Failure, Outcome, fail, report, with_context};
 use geometry::{
-    PixelMap, Rect, clip_pixel_aspect, intersect, lens_frame, reads_remote_source, rect_text,
-    render_scale, set_frame, source_padding, source_request, top_down,
+    PixelMap, Rect, clip_pixel_aspect, cover, intersect, lens_frame, reads_remote_source,
+    rect_text, render_scale, set_frame, source_padding, source_request, top_down,
 };
 use images::{
     Image, check_abort, check_format, check_image, clear_window, fetch_image, is_unpremultiplied,
     read_window, read_window_padded, write_window,
 };
 pub use instance::*;
+use pictures::{FetchedPicture, Picture, connected_pictures, frame_region, is_connected, overlaps};
 pub use regions::*;
 pub use settings::*;
 use turn::{run_until_aborted, take_turn};
