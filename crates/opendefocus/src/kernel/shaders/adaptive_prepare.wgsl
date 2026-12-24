@@ -19,14 +19,24 @@ struct Params {
 // Smallest step in CoC between a near surface and the one it hides, in pixels and as a share of the larger CoC.
 const NEAR_STEP: f32 = 0.5;
 const NEAR_STEP_SHARE: f32 = 0.25;
+// CoC over which a near surface beside a more blurred one moves to the layer behind it.
+const BESIDE_FROM: f32 = 1.0;
+const BESIDE_TO: f32 = 2.0;
+// CoC step, relative to the smallest one between two surfaces, from which it moves there entirely.
+const BESIDE_FULL_STEP: f32 = 1.3;
+// Distance, as a share of its CoC, at which a pixel looks for the seeds of other silhouettes.
+const BESIDE_PROBE: f32 = 0.5;
 
 fn pixel_index(x: u32, y: u32) -> u32 { return y * params.width + x; }
 
-// A pixel holds two seeds, far then near, each a position packed into one word: x in the low half, y in the high half.
-// The far seed lies on a surface behind the focus, the near seed on one in focus or in front of it that a clearly more
-// blurred surface hides. Frames are at most 16384 pixels on a side. The jump flood reads nine pixels' seeds per pass and is bound by
+// A pixel holds three seeds, each a position packed into one word: x in the low half, y in the high half. The far seed
+// lies on a surface behind the focus. The other two lie on one in focus or in front of it, beside a clearly more
+// blurred surface: the near seed where the pixel hides it, the own seed where it is the surface of the pixel. Frames are at most 16384 pixels on a side. The jump flood reads nine pixels' seeds per pass and is bound by
 // memory: as four 32-bit coordinates they cost twice the time.
-const SEEDS_PER_PIXEL: u32 = 2u;
+const SEEDS_PER_PIXEL: u32 = 3u;
+const FAR_SEED: u32 = 0u;
+const NEAR_SEED: u32 = 1u;
+const OWN_SEED: u32 = 2u;
 const NO_SEED: u32 = 0xffffffffu;
 // Set in the near seed of a pixel that is a near seed for others.
 const IS_NEAR_SEED: u32 = 0x8000u;
@@ -61,6 +71,11 @@ fn foreground(value: f32) -> bool {
 // in focus, as the pixels beside a silhouette pass the seeds of their surface on to those that it hides.
 fn continues_behind(seed: f32, own: f32) -> bool {
     return is_hidden_by(seed, own) || max(seed, own) <= NEAR_STEP;
+}
+
+// Whether a pixel with the CoC `own` keeps an own seed with the CoC `seed`: one that may lie on the same near surface.
+fn continues_beside(seed: f32, own: f32) -> bool {
+    return seed >= 0.0 && own > 0.0 && !is_hidden_by(own, seed) && !is_hidden_by(seed, own);
 }
 
 // CoC at `position`, or zero outside the frame, with `inside` telling them apart.
@@ -268,7 +283,8 @@ fn initialize(@builtin(global_invocation_id) gid: vec3<u32>) {
     // CoC. Its seeds are the pixels one pixel away from such a silhouette, and those in exact focus. The silhouette is
     // a step from one pixel to the next: over two pixels the slope of a single surface can be as large.
     let near_seed = !is_hidden_by(pixel_coc, beside) && (pixel_coc == 0.0 || is_hidden_by(beside, around));
-    seeds_out[i + 1u] = select(NO_NEAR_SEED, NO_SEED, near_seed);
+    seeds_out[i + NEAR_SEED] = select(NO_NEAR_SEED, NO_SEED, near_seed);
+    seeds_out[i + OWN_SEED] = NO_SEED;
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -285,12 +301,18 @@ fn jump_flood(@builtin(global_invocation_id) gid: vec3<u32>) {
         best_dist2 = dx * dx + dy * dy;
     }
     let own_coc = coc[out_i / SEEDS_PER_PIXEL];
-    let own_near = seeds_in[out_i + 1u];
+    let own_near = seeds_in[out_i + NEAR_SEED];
     var near_best = unpack_seed(own_near);
     var near_best_dist2 = 3.402823e+38;
     if (near_best.x >= 0) {
         let offset = vec2<f32>(near_best - vec2<i32>(gid.xy));
         near_best_dist2 = dot(offset, offset);
+    }
+    var own_seed = unpack_seed(seeds_in[out_i + OWN_SEED]);
+    var own_seed_dist2 = 3.402823e+38;
+    if (own_seed.x >= 0) {
+        let offset = vec2<f32>(own_seed - vec2<i32>(gid.xy));
+        own_seed_dist2 = dot(offset, offset);
     }
     let step = i32(params.jump_step);
     for (var oy = -1; oy <= 1; oy += 1) {
@@ -313,26 +335,34 @@ fn jump_flood(@builtin(global_invocation_id) gid: vec3<u32>) {
                     best_y = candidate_y;
                 }
             }
-            // Both the neighbour and the seed it found, which lie on surfaces of their own.
-            let near_word = seeds_in[source_i + 1u];
-            if (near_word == NO_NEAR_SEED) { continue; }
-            let candidates = array<vec2<i32>, 2>(
-                select(vec2<i32>(-1), vec2<i32>(sx, sy), (near_word & IS_NEAR_SEED) != 0u), unpack_seed(near_word),
+            // The neighbour, and the seeds it found, which lie on surfaces of their own.
+            let near_word = seeds_in[source_i + NEAR_SEED];
+            let own_word = seeds_in[source_i + OWN_SEED];
+            if (near_word == NO_NEAR_SEED && own_word == NO_SEED) { continue; }
+            let candidates = array<vec2<i32>, 3>(
+                select(vec2<i32>(-1), vec2<i32>(sx, sy), (near_word & IS_NEAR_SEED) != 0u), unpack_seed(near_word), unpack_seed(own_word),
             );
-            for (var k = 0; k < 2; k += 1) {
+            for (var k = 0; k < 3; k += 1) {
                 let near_candidate = candidates[k];
                 if (near_candidate.x < 0) { continue; }
                 let offset = vec2<f32>(near_candidate - vec2<i32>(gid.xy));
                 let dist2 = dot(offset, offset);
-                if (dist2 < near_best_dist2 && continues_behind(coc[pixel_index(u32(near_candidate.x), u32(near_candidate.y))], own_coc)) {
+                if (dist2 >= max(near_best_dist2, own_seed_dist2)) { continue; }
+                let candidate_coc = coc[pixel_index(u32(near_candidate.x), u32(near_candidate.y))];
+                if (dist2 < near_best_dist2 && continues_behind(candidate_coc, own_coc)) {
                     near_best_dist2 = dist2;
                     near_best = near_candidate;
+                }
+                if (dist2 < own_seed_dist2 && continues_beside(candidate_coc, own_coc)) {
+                    own_seed_dist2 = dist2;
+                    own_seed = near_candidate;
                 }
             }
         }
     }
     seeds_out[out_i] = pack_seed(vec2<i32>(best_x, best_y));
-    seeds_out[out_i + 1u] = (pack_seed(near_best) & ~IS_NEAR_SEED) | (own_near & IS_NEAR_SEED);
+    seeds_out[out_i + OWN_SEED] = pack_seed(own_seed);
+    seeds_out[out_i + NEAR_SEED] = (pack_seed(near_best) & ~IS_NEAR_SEED) | (own_near & IS_NEAR_SEED);
 }
 
 // Pixels to either side of a seed at which the CoC is compared. Seeds keep one
@@ -346,7 +376,8 @@ const SILHOUETTE_RATIO: f32 = 0.5;
 
 // One where the surface at `seed` runs on through the focal plane as the
 // foreground at `pixel`, zero where `pixel` belongs to a silhouette in front of
-// it: the CoC is linear across the seed and extrapolates to the pixel's own.
+// it: the CoC is linear across the seed and extrapolates to the pixel's own, and past the seed it reaches the focal
+// plane. Three surfaces at even steps in depth are as linear, but all in front of the focus.
 fn ramp_weight(seed: vec2<i32>, pixel: vec2<i32>) -> f32 {
     let direction = vec2<f32>(pixel - seed);
     let distance = length(direction);
@@ -362,7 +393,7 @@ fn ramp_weight(seed: vec2<i32>, pixel: vec2<i32>) -> f32 {
     let pixel_coc = coc[pixel_index(u32(pixel.x), u32(pixel.y))];
     let expected = min(center + (ahead - behind) * (0.5 * distance / length(vec2<f32>(step))), params.max_radius);
     let mismatch = abs(pixel_coc - expected) / max(max(pixel_coc, expected), 1.0);
-    return 1.0 - smoothstep(RAMP_RATIO, SILHOUETTE_RATIO, max(curvature, mismatch));
+    return 1.0 - smoothstep(RAMP_RATIO, SILHOUETTE_RATIO, max(max(curvature, mismatch), behind / change));
 }
 
 // Colour with which a ramp continues as itself at `pixel`: its own, without
@@ -398,12 +429,12 @@ const BLEND_MIN_WEIGHT: f32 = 1e-4;
 // band. A shorter reach brought back the hard cells between far and focused seeds.
 const BLEND_RELATIVE_REACH: f32 = 3.0;
 
-// Nearest far seed that the jump flood found for `position`, or with `near` its near seed: itself where it is one.
-fn seed_at(position: vec2<i32>, near: bool) -> vec2<i32> {
+// Nearest seed of the given `kind` that the jump flood found for `position`: itself where others start from it.
+fn seed_at(position: vec2<i32>, kind: u32) -> vec2<i32> {
     let inside = clamp(position, vec2<i32>(0), vec2<i32>(i32(params.width), i32(params.height)) - vec2<i32>(1));
-    let word = seeds_in[pixel_index(u32(inside.x), u32(inside.y)) * SEEDS_PER_PIXEL + select(0u, 1u, near)];
-    if (near && (word & IS_NEAR_SEED) != 0u) { return inside; }
-    return unpack_seed(word);
+    let i = pixel_index(u32(inside.x), u32(inside.y)) * SEEDS_PER_PIXEL;
+    if (kind != FAR_SEED && (seeds_in[i + NEAR_SEED] & IS_NEAR_SEED) != 0u) { return inside; }
+    return unpack_seed(seeds_in[i + kind]);
 }
 
 // Colour with which `seed` continues over `distance` pixels: its own, without highlights smaller than that. A light
@@ -459,8 +490,8 @@ fn blended_continuation(pixel: vec2<i32>, ring: f32, use_near: bool, far_reach: 
     for (var k = 0; k <= 8; k += 1) {
         var position = pixel;
         if (k > 0) { position = pixel + vec2<i32>(round(BLEND_DIRECTIONS[k - 1] * ring)); }
-        add_continuation_seed(pixel, seed_at(position, false), false, far_reach, ring, &sums, &weight_sum);
-        if (use_near) { add_continuation_seed(pixel, seed_at(position, true), true, near_reach, ring, &sums, &weight_sum); }
+        add_continuation_seed(pixel, seed_at(position, FAR_SEED), false, far_reach, ring, &sums, &weight_sum);
+        if (use_near) { add_continuation_seed(pixel, seed_at(position, NEAR_SEED), true, near_reach, ring, &sums, &weight_sum); }
     }
     if (weight_sum <= 0.0) { return sums; }
     return Continuation(sums.color / weight_sum, sums.coc / weight_sum);
@@ -487,6 +518,121 @@ fn compose_edge_mixture(pixel: vec2<i32>, output_i: u32) {
     prepared[output_i + 10u] = covered;
 }
 
+// Colour of the near `pixel`: right beside a more blurred surface its own may still hold that surface, which its smaller
+// blur would draw as a line along the silhouette, so it takes that of the seed next to it, but not a light there.
+fn clean_near_color(pixel: vec2<i32>) -> vec4<f32> {
+    let own = coc[pixel_index(u32(pixel.x), u32(pixel.y))];
+    let seed = seed_at(pixel, OWN_SEED);
+    let offset = seed - pixel;
+    if (seed.x < 0 || dot(offset, offset) > 4 || is_hidden_by(coc[pixel_index(u32(seed.x), u32(seed.y))], own)) { return source_at(pixel); }
+    for (var k = 0; k < 8; k += 1) {
+        var inside = true;
+        if (is_hidden_by(own, coc_at(pixel + vec2<i32>(round(BLEND_DIRECTIONS[k])), &inside))) { return seed_color(seed, true, 2.0); }
+    }
+    return source_at(pixel);
+}
+
+// Share of a near pixel at `pixel` with the CoC `own` that belongs behind the more blurred surface beside `seed`: one
+// where the blur of both meets and their CoC is far enough apart.
+fn beside_seed(pixel: vec2<i32>, own: f32, seed: vec2<i32>) -> f32 {
+    if (seed.x < 0) { return 0.0; }
+    let seed_coc = coc[pixel_index(u32(seed.x), u32(seed.y))];
+    let same_surface = 1.0 - smoothstep(0.5, 1.0, abs(own - seed_coc) / max(NEAR_STEP, NEAR_STEP_SHARE * max(own, seed_coc)));
+    if (same_surface <= 0.0) { return 0.0; }
+    var front = 0.0;
+    for (var k = 0; k < 8; k += 1) {
+        var inside = true;
+        front = max(front, coc_at(seed + vec2<i32>(round(BLEND_DIRECTIONS[k] * 2.0)), &inside));
+        front = max(front, coc_at(seed + vec2<i32>(round(BLEND_DIRECTIONS[k] * 2.9)), &inside));
+    }
+    // Not past the largest radius, which is what tiles are padded for.
+    let reach = min(front + own, params.max_radius) + 2.5;
+    let apart = 1.0 - smoothstep(BLEND_FADE_START * reach, reach, length(vec2<f32>(seed - pixel)));
+    return same_surface * apart * smoothstep(1.0, BESIDE_FULL_STEP, (front - own) / max(NEAR_STEP, NEAR_STEP_SHARE * front));
+}
+
+// Share of the near `pixel` that belongs behind a more blurred surface beside it. The largest share of several seeds
+// around it: one pixel that stays in front among pixels that moved behind has lost the light around it.
+fn beside_silhouette(pixel: vec2<i32>) -> f32 {
+    let own = coc[pixel_index(u32(pixel.x), u32(pixel.y))];
+    if (own <= BESIDE_FROM) { return 0.0; }
+    var seed = seed_at(pixel, OWN_SEED);
+    var share = beside_seed(pixel, own, seed);
+    for (var k = 0; k < 8 && share < 1.0; k += 1) {
+        let other = seed_at(pixel + vec2<i32>(round(BLEND_DIRECTIONS[k] * max(BESIDE_PROBE * own, 2.0))), OWN_SEED);
+        if (all(other == seed)) { continue; }
+        seed = other;
+        share = max(share, beside_seed(pixel, own, seed));
+    }
+    return share * smoothstep(BESIDE_FROM, BESIDE_TO, own);
+}
+
+// Fills the layer behind the near `pixel` at `output_i` with what it hides, and writes its distance to the silhouette to
+// `edge_i`.
+fn continue_hidden(pixel: vec2<i32>, output_i: u32, edge_i: u32) {
+    let own = coc[pixel_index(u32(pixel.x), u32(pixel.y))];
+    let seed_i = pixel_index(u32(pixel.x), u32(pixel.y)) * SEEDS_PER_PIXEL;
+    let far_seed = unpack_seed(seeds_in[seed_i]);
+    let near_seed = unpack_seed(seeds_in[seed_i + NEAR_SEED]);
+    let sx = far_seed.x;
+    let sy = far_seed.y;
+    let near_sx = near_seed.x;
+    let near_sy = near_seed.y;
+    // The defocused far plate continues behind focused occluders as before.
+    // The color of a near seed is used only beneath a positive defocused near layer;
+    // copying it into focused pixels would spread that silhouette through mips.
+    // It must also be nearer than the far plate: preferring it over a closer far
+    // surface switches plates at the reach and draws a line there.
+    var continuation_x = sx;
+    var continuation_y = sy;
+    var continuation_is_near = false;
+    // Near seeds exclude a one-pixel edge neighborhood; allow that inset
+    // and the half-pixel aperture tent when deciding whether to fill the plate.
+    let near_reach = params.max_radius + 2.5;
+    if (own > NEAR_STEP && near_sx >= 0 && near_sy >= 0) {
+        let near_dx = f32(near_sx - pixel.x);
+        let near_dy = f32(near_sy - pixel.y);
+        let near_dist2 = near_dx * near_dx + near_dy * near_dy;
+        let far_dx = f32(sx - pixel.x);
+        let far_dy = f32(sy - pixel.y);
+        let nearest = sx < 0 || sy < 0 || near_dist2 <= far_dx * far_dx + far_dy * far_dy;
+        if (nearest && near_dist2 <= near_reach * near_reach) {
+            continuation_x = near_sx;
+            continuation_y = near_sy;
+            continuation_is_near = true;
+        }
+    }
+    if (continuation_x < 0 || continuation_y < 0) { return; }
+    let dx = f32(continuation_x - pixel.x);
+    let dy = f32(continuation_y - pixel.y);
+    let distance_to_silhouette = max(sqrt(dx * dx + dy * dy) - 1.0, 0.0);
+    let continuation_reach = select(params.max_radius, near_reach, continuation_is_near);
+    if (dx * dx + dy * dy > continuation_reach * continuation_reach) { return; }
+    // A surface that runs through the focal plane hides nothing. Copying its
+    // focused row under its own blur draws that row's texture as sharp blocks,
+    // so it continues as itself, blurred only as far as the crossing: a wider
+    // disc would bleed the foreground into the focused row.
+    var ramp = 0.0;
+    if (own > 0.5) {
+        ramp = ramp_weight(vec2<i32>(continuation_x, continuation_y), pixel);
+    }
+    let use_near = own > NEAR_STEP && near_sx >= 0;
+    let blend = blended_continuation(pixel, max(sqrt(dx * dx + dy * dy), 1.0), use_near, params.max_radius, near_reach);
+    // Far seeds lie up to two pixels before the crossing; one of them is already subtracted.
+    let ramp_coc = -min(own, max(distance_to_silhouette - 1.0, 0.0));
+    var ramp_plate = vec4<f32>(0.0);
+    if (ramp > 0.0) { ramp_plate = ramp_color(pixel, -ramp_coc); }
+    // The continuation fades out towards its reach rather than ending: seen through a thin, blurred near layer,
+    // its end drew a hard line (a step of 0.5 in alpha on the alpha_edges fixture).
+    let reach_fade = 1.0 - smoothstep(BLEND_FADE_START * continuation_reach, continuation_reach, sqrt(dx * dx + dy * dy));
+    for (var c = 0u; c < 4u; c += 1u) {
+        prepared[output_i + 4u + c] = mix(blend.color[c] * reach_fade, ramp_plate[c], ramp);
+    }
+    prepared[output_i + 9u] = mix(blend.coc, ramp_coc, ramp);
+    prepared[edge_i] = distance_to_silhouette;
+    prepared[output_i + 11u] = 1.0;
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn compose_layers(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= params.width || gid.y >= params.height) { return; }
@@ -499,11 +645,8 @@ fn compose_layers(@builtin(global_invocation_id) gid: vec3<u32>) {
     prepared[edge_i] = -1.0;
     let seed_i = pixel * SEEDS_PER_PIXEL;
     let far_seed = unpack_seed(seeds_in[seed_i]);
-    let near_seed_position = unpack_seed(seeds_in[seed_i + 1u]);
     let sx = far_seed.x;
     let sy = far_seed.y;
-    let near_sx = near_seed_position.x;
-    let near_sy = near_seed_position.y;
     var near_edge = false;
     if (is_foreground && sx >= 0 && sy >= 0) {
         let dx = f32(sx - i32(gid.x));
@@ -514,12 +657,8 @@ fn compose_layers(@builtin(global_invocation_id) gid: vec3<u32>) {
         near_edge = dx * dx + dy * dy <= 8.0;
     }
     var near_coverage = 1.0;
-    var near_color = vec4<f32>(
-        source[source_i],
-        source[source_i + 1u],
-        source[source_i + 2u],
-        source[source_i + 3u],
-    );
+    var near_color = source_at(vec2<i32>(gid.xy));
+    if (coc[pixel] > NEAR_STEP) { near_color = clean_near_color(vec2<i32>(gid.xy)); }
     // A focus crossing is a continuous depth ramp, so its color differences
     // must not be interpreted as a partially covered object silhouette.
     var focus_crossing = false;
@@ -620,57 +759,18 @@ fn compose_layers(@builtin(global_invocation_id) gid: vec3<u32>) {
         compose_edge_mixture(vec2<i32>(gid.xy), output_i);
         return;
     }
-    // The defocused far plate continues behind focused occluders as before.
-    // The color of a near seed is used only beneath a positive defocused near layer;
-    // copying it into focused pixels would spread that silhouette through mips.
-    // It must also be nearer than the far plate: preferring it over a closer far
-    // surface switches plates at the reach and draws a line there.
-    var continuation_x = sx;
-    var continuation_y = sy;
-    var continuation_is_near = false;
-    // Near seeds exclude a one-pixel edge neighborhood; allow that inset
-    // and the half-pixel aperture tent when deciding whether to fill the plate.
-    let near_reach = params.max_radius + 2.5;
-    if (coc[pixel] > NEAR_STEP && near_sx >= 0 && near_sy >= 0) {
-        let near_dx = f32(near_sx - i32(gid.x));
-        let near_dy = f32(near_sy - i32(gid.y));
-        let near_dist2 = near_dx * near_dx + near_dy * near_dy;
-        let far_dx = f32(sx - i32(gid.x));
-        let far_dy = f32(sy - i32(gid.y));
-        let nearest = sx < 0 || sy < 0 || near_dist2 <= far_dx * far_dx + far_dy * far_dy;
-        if (nearest && near_dist2 <= near_reach * near_reach) {
-            continuation_x = near_sx;
-            continuation_y = near_sy;
-            continuation_is_near = true;
-        }
-    }
-    if (continuation_x < 0 || continuation_y < 0) { return; }
-    let dx = f32(continuation_x - i32(gid.x));
-    let dy = f32(continuation_y - i32(gid.y));
-    let distance_to_silhouette = max(sqrt(dx * dx + dy * dy) - 1.0, 0.0);
-    let continuation_reach = select(params.max_radius, near_reach, continuation_is_near);
-    if (dx * dx + dy * dy > continuation_reach * continuation_reach) { return; }
-    // A surface that runs through the focal plane hides nothing. Copying its
-    // focused row under its own blur draws that row's texture as sharp blocks,
-    // so it continues as itself, blurred only as far as the crossing: a wider
-    // disc would bleed the foreground into the focused row.
-    var ramp = 0.0;
-    if (coc[pixel] > 0.5) {
-        ramp = ramp_weight(vec2<i32>(continuation_x, continuation_y), vec2<i32>(gid.xy));
-    }
-    let use_near = coc[pixel] > NEAR_STEP && near_sx >= 0;
-    let blend = blended_continuation(vec2<i32>(gid.xy), max(sqrt(dx * dx + dy * dy), 1.0), use_near, params.max_radius, near_reach);
-    // Far seeds lie up to two pixels before the crossing; one of them is already subtracted.
-    let ramp_coc = -min(coc[pixel], max(distance_to_silhouette - 1.0, 0.0));
-    var ramp_plate = vec4<f32>(0.0);
-    if (ramp > 0.0) { ramp_plate = ramp_color(vec2<i32>(gid.xy), -ramp_coc); }
-    // The continuation fades out towards its reach rather than ending: seen through a thin, blurred near layer,
-    // its end drew a hard line (a step of 0.5 in alpha on the alpha_edges fixture).
-    let reach_fade = 1.0 - smoothstep(BLEND_FADE_START * continuation_reach, continuation_reach, sqrt(dx * dx + dy * dy));
+    continue_hidden(vec2<i32>(gid.xy), output_i, edge_i);
+    let behind = beside_silhouette(vec2<i32>(gid.xy));
+    if (behind <= 0.0) { return; }
+    // Behind, the surface reaches further than where it leaves the front: a disc over the end of one part would
+    // otherwise miss light.
+    let shown = select(1.0, smoothstep(0.0, 0.5, behind), prepared[output_i + 11u] > 0.0);
+    let left = 1.0 - smoothstep(0.5, 1.0, behind);
     for (var c = 0u; c < 4u; c += 1u) {
-        prepared[output_i + 4u + c] = mix(blend.color[c] * reach_fade, ramp_plate[c], ramp);
+        prepared[output_i + 4u + c] = mix(prepared[output_i + 4u + c], prepared[output_i + c], shown);
+        prepared[output_i + c] *= left;
     }
-    prepared[output_i + 9u] = mix(blend.coc, ramp_coc, ramp);
-    prepared[edge_i] = distance_to_silhouette;
+    prepared[output_i + 9u] = mix(prepared[output_i + 9u], -coc[pixel], shown);
+    prepared[output_i + 10u] *= left;
     prepared[output_i + 11u] = 1.0;
 }
