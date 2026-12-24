@@ -3,10 +3,13 @@
 use super::post_applies;
 use crate::{
     adaptive_coc_from_owned_depth, adaptive_source_padding,
-    datamodel::{Settings, circle_of_confusion::Math, defocus::DefocusMode, post},
+    datamodel::{Settings, circle_of_confusion::Math, defocus::DefocusMode, post, post::WaterMap},
     lens_field::LensField,
 };
 use ndarray::Array2;
+
+#[cfg(feature = "wgpu")]
+pub(crate) mod map;
 
 #[cfg(test)]
 mod tests;
@@ -53,14 +56,19 @@ pub(crate) struct WaterDrops {
     pub(crate) dispersion: f32,
     /// How dark the edges are.
     pub(crate) edges: f32,
+    /// What the map of the drops means.
+    pub(crate) map: WaterMap,
+    /// Width and height of the frame in pixels.
+    pub(crate) frame: [u32; 2],
 }
 
 impl WaterDrops {
     /// Plans the drops of `settings`, or `None` when they are off, there are none, or the render is a setup overlay.
     pub(crate) fn new(settings: &Settings) -> Option<Self> {
         let water = &settings.post.water_drops;
+        let map = water.map();
         if !water.enable
-            || water.amount <= 0.0 && water.running <= 0.0
+            || map != WaterMap::Height && water.amount <= 0.0 && water.running <= 0.0
             || water.size <= 0.0
             || !post_applies(settings)
         {
@@ -88,6 +96,8 @@ impl WaterDrops {
             ],
             dispersion: water.dispersion,
             edges: water.edges,
+            map,
+            frame: [settings.render.resolution.x, settings.render.resolution.y],
         })
     }
 

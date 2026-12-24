@@ -226,6 +226,9 @@ fn validate_post_effects(post: &datamodel::post::Settings) -> Result<()> {
             "water drop blur, brightness and speed must be finite and nonnegative, distance above 0, and angle and frame finite",
         );
     }
+    if water.enable && datamodel::post::WaterMap::try_from(water.map).is_err() {
+        return reject("unknown use of the water map");
+    }
     validate_wet_lens(&post.wet_lens)?;
     let lateral = &post.lateral_chromatic_aberration;
     if lateral.enable

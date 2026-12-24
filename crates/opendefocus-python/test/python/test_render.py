@@ -101,6 +101,32 @@ def test_lens_dirt_needs_an_image(renderer: opendefocus.Renderer) -> None:
         renderer.render(_point_image(), settings=settings)
 
 
+def test_water_map_places_the_drops(renderer: opendefocus.Renderer) -> None:
+    """A white map has drops and a black one none, without other settings."""
+    image = np.zeros((128, 128, 4), dtype=np.float32)
+    image[...] = np.linspace(0.0, 1.0, 128, dtype=np.float32)[:, None]
+    settings = opendefocus.Settings()
+    settings.defocus.circle_of_confusion.size = 0.0
+    settings.post.water_drops.amount = 1.0
+    settings.post.water_drops.size = 0.1
+    settings.post.water_drops.auto_blur = False
+    dry = renderer.render(image, settings=settings)
+    white = np.ones((8, 8, 1), dtype=np.float32)
+    wet = renderer.render(image, settings=settings, water_map=white)
+    assert not np.array_equal(wet, dry)
+    black = renderer.render(image, settings=settings, water_map=0.0 * white)
+    assert np.array_equal(black, dry)
+
+
+def test_own_drops_need_a_water_map(renderer: opendefocus.Renderer) -> None:
+    """Drops that come from a map without one are an error."""
+    settings = opendefocus.Settings()
+    settings.post.water_drops.enable = True
+    settings.post.water_drops.map = opendefocus.settings.WaterMap.HEIGHT
+    with pytest.raises(opendefocus.Error, match="water map"):
+        renderer.render(_point_image(), settings=settings)
+
+
 def test_render_accepts_non_contiguous_input(renderer: opendefocus.Renderer) -> None:
     """A Fortran-ordered image renders the same as a C-ordered one."""
     image = np.asfortranarray(_point_image())

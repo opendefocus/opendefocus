@@ -4,6 +4,7 @@ use super::post_tests::{
     HEIGHT, WIDTH, check_roi_matches_full_frame, render_full, scene, settings,
 };
 use super::*;
+use crate::OpenDefocusRenderer;
 use crate::datamodel::bokeh_creator::FilterType;
 use crate::datamodel::render::{FilterMode, Quality};
 use crate::datamodel::{IVector4, UVector2};
@@ -185,6 +186,26 @@ async fn hardware_drops_in_a_roi_match_the_full_frame() {
 #[ignore = "requires an available hardware GPU"]
 /// A half-size proxy shows the same drops in the same places as the full frame.
 async fn hardware_drops_look_the_same_in_a_proxy() {
+    check_proxy_matches_full_frame(&with_drops(Quality::Accurate, 0.0), None).await;
+}
+
+/// Asserts that a half-size proxy with `full_settings`, whose drops use `map`, shows the same as the full frame.
+pub(super) async fn check_proxy_matches_full_frame(
+    full_settings: &Settings,
+    map: Option<&Array3<f32>>,
+) {
+    let renderer = OpenDefocusRenderer::new(&mut full_settings.clone())
+        .await
+        .unwrap();
+    let renderer = map.map_or(renderer.clone(), |map| {
+        renderer.with_water_map(map, None).unwrap()
+    });
+    let render = async |settings: &Settings, source: &Array3<f32>| {
+        let mut image = source.clone();
+        let result = renderer.render(settings.clone(), image.view_mut(), None, None);
+        result.await.unwrap();
+        image
+    };
     let halved = |image: &Array3<f32>| {
         Array3::from_shape_fn((HEIGHT / 2, WIDTH / 2, 4), |(y, x, channel)| {
             image
@@ -198,15 +219,14 @@ async fn hardware_drops_look_the_same_in_a_proxy() {
         1 => y as f32 / HEIGHT as f32,
         _ => 1.0,
     });
-    let full_settings = with_drops(Quality::Accurate, 0.0);
     let mut proxy_settings = full_settings.clone();
     proxy_settings.render.resolution = UVector2 {
         x: WIDTH as u32 / 2,
         y: HEIGHT as u32 / 2,
     };
     proxy_settings.defocus.proxy_scale = Some(0.5);
-    let full = halved(&render_full(&full_settings, &ramp).await);
-    let proxy = render_full(&proxy_settings, &halved(&ramp)).await;
+    let full = halved(&render(full_settings, &ramp).await);
+    let proxy = render(&proxy_settings, &halved(&ramp)).await;
     let plain = halved(&ramp);
     let distance = |a: &Array3<f32>, b: &Array3<f32>| (a - b).mapv(f32::abs).sum() / a.len() as f32;
     let (error, effect) = (distance(&full, &proxy), distance(&full, &plain));

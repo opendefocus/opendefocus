@@ -46,6 +46,8 @@ const PLUGIN_GROUPING: &CStr = c"OpenDefocus";
 const CLIP_BOKEH: &CStr = c"Bokeh";
 /// Name of the optional clip with the dirt on the lens.
 const CLIP_LENS_DIRT: &CStr = c"LensDirt";
+/// Name of the optional clip with the map of the water drops.
+const CLIP_WATER_MAP: &CStr = c"WaterMap";
 /// Name of the output clip the render writes into.
 const CLIP_OUTPUT: &CStr = c"Output";
 
@@ -483,14 +485,17 @@ fn describe_in_context(effect: OfxImageEffectHandle, kind: PluginKind) -> Result
     )?;
     // SAFETY: `effect` is the descriptor handle this DescribeInContext action received.
     unsafe { crate::camera::define_camera_input(&suites, effect) }?;
-    // After the camera: hosts number the inputs in this order, and saved scripts connect them by number.
-    define_clip(
-        &suites,
-        effect,
-        CLIP_LENS_DIRT,
-        true,
-        &[OFX_IMAGE_COMPONENT_RGBA, OFX_IMAGE_COMPONENT_ALPHA],
-    )?;
+    // After the camera: hosts number the inputs in this order, and saved scripts connect them by number. New inputs come
+    // last.
+    for name in [CLIP_LENS_DIRT, CLIP_WATER_MAP] {
+        define_clip(
+            &suites,
+            effect,
+            name,
+            true,
+            &[OFX_IMAGE_COMPONENT_RGBA, OFX_IMAGE_COMPONENT_ALPHA],
+        )?;
+    }
 
     let mut param_set = core::ptr::null_mut();
     // SAFETY: `effect` is the descriptor handle the host passed to this action.

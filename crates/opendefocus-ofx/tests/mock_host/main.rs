@@ -113,6 +113,7 @@ pub mod session;
 mod state;
 mod tiles;
 mod views;
+mod water_map;
 
 use camera_suite::*;
 use hardware::*;

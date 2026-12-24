@@ -45,6 +45,8 @@ mod transfer;
 mod turn;
 /// Water drop dispatch.
 mod water;
+/// The map of the water drops as a texture.
+mod water_map;
 /// Dispatch of the water on the front glass.
 mod wet_lens;
 /// Buffers that only the GPU uses, kept between renders.
@@ -255,6 +257,11 @@ pub struct WgpuRunner {
     shimmer: std::sync::Arc<std::sync::Mutex<Option<(f32, shimmer::ShimmerPattern)>>>,
     /// Dirt on the front glass, when the renderer was given an image of it.
     dirt: Option<lens_dirt::DirtTexture>,
+    /// Map of the water drops, when the renderer was given one.
+    water_map: Option<water_map::WaterMapTexture>,
+    /// Last image of a water map and its texture, reused while it is unchanged. Clones of the runner share it.
+    kept_water_map:
+        std::sync::Arc<std::sync::Mutex<Option<(ndarray::Array3<f32>, wgpu::TextureView)>>>,
     /// Picture layers in front of the one that is rendered, when there are any.
     fronts: Option<std::sync::Arc<crate::runners::adaptive::Fronts>>,
     /// Pixels of the layers in front per pixel of the gather along one axis: two while a frame renders at half size.
@@ -563,6 +570,8 @@ impl WgpuRunner {
             aperture_cache: std::sync::Arc::default(),
             shimmer: std::sync::Arc::default(),
             dirt: None,
+            water_map: None,
+            kept_water_map: std::sync::Arc::default(),
             fronts: None,
             front_scale: 1,
             kept_dirt: std::sync::Arc::default(),

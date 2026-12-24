@@ -77,7 +77,7 @@ fn check_limits(on: impl Fn(&ParamDef, &ParamDef) -> bool) {
     let session = ready_session();
     let side = IMAGE as c_int;
     let image = vec![0.5; IMAGE * IMAGE * 4];
-    for clip in ["Bokeh", "LensDirt"] {
+    for clip in ["Bokeh", "LensDirt", "WaterMap"] {
         session.set_clip_image(clip, [0, 0, side, side], 4, &image, false);
     }
     let mut faults = Vec::new();

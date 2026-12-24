@@ -101,6 +101,9 @@ mod spherical_tests;
 /// Streamed executor for astigmatic frames that exceed the block limits.
 mod streamed;
 #[cfg(test)]
+/// Hardware tests of the map of the water drops.
+mod water_map_tests;
+#[cfg(test)]
 /// Hardware tests of water drops.
 mod water_tests;
 #[cfg(test)]
@@ -110,6 +113,7 @@ mod wet_lens_tests;
 use crate::datamodel::{
     Settings,
     defocus::DefocusMode,
+    post::WaterMap,
     render::{RenderSpecs, ResultMode},
 };
 use crate::layer::Layer;
@@ -278,6 +282,10 @@ async fn render_scene(
     let settings = &*crate::view::resolved(settings);
     if settings.non_uniform.lens_dirt.enable && !runner.has_lens_dirt() {
         return Err(crate::error::Error::NoLensDirtProvided);
+    }
+    let water = &settings.post.water_drops;
+    if water.enable && water.map() != WaterMap::None && !runner.has_water_map() {
+        return Err(crate::error::Error::NoWaterMapProvided);
     }
     runner.compile_effects_ahead(settings);
     render_effects(

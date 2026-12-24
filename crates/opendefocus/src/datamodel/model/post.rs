@@ -1,5 +1,8 @@
 //! Settings of the post effects that act on the image the lens forms: water drops, lateral chromatic aberration,
 //! diffusion, bloom and vignetting.
+mod water_map;
+
+pub use water_map::WaterMap;
 
 /// Fraction of the light that diffusion moves into the halo by default.
 const DEFAULT_DIFFUSION_AMOUNT: f32 = 0.2;
@@ -148,6 +151,22 @@ pub struct WaterDrops {
     pub brightness: f32,
     /// Selects the random drops.
     pub seed: u32,
+    /// What the map of the drops means ([`WaterMap`]). Every use but none needs the image of
+    /// [`with_water_map`](crate::OpenDefocusRenderer::with_water_map).
+    pub map: i32,
+}
+
+impl WaterDrops {
+    /// Returns the value of `map`, or the default if it is set to an invalid enum value.
+    #[must_use]
+    pub fn map(&self) -> WaterMap {
+        TryFrom::try_from(self.map).unwrap_or_default()
+    }
+
+    /// Sets `map` to the provided enum value.
+    pub fn set_map(&mut self, value: WaterMap) {
+        self.map = value.into();
+    }
 }
 
 impl Default for WaterDrops {
@@ -170,6 +189,7 @@ impl Default for WaterDrops {
             blur: 0.0,
             brightness: 1.0,
             seed: 0,
+            map: WaterMap::None as i32,
         }
     }
 }

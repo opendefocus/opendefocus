@@ -6,6 +6,7 @@ use anyhow::{Context, Result, ensure};
 use opendefocus::datamodel::{
     Settings,
     defocus::DefocusMode,
+    post::WaterMap,
     render::{FilterMode, Quality, ResultMode},
 };
 use serde_json::Value;
@@ -52,6 +53,13 @@ pub fn settings(args: &Args) -> Result<Settings> {
     }
     if args.lens_dirt.is_some() {
         settings.non_uniform.lens_dirt.enable = true;
+    }
+    if args.water_map.is_some() {
+        let water = &mut settings.post.water_drops;
+        water.enable = true;
+        if water.map() == WaterMap::None {
+            water.set_map(WaterMap::Placement);
+        }
     }
     settings.render.use_gpu_if_available = true;
     validate(&settings)?;

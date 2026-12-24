@@ -411,6 +411,70 @@ fn test_lens_dirt_image_dims_the_blur() {
 
 #[cfg(feature = "gpu")]
 #[test]
+/// Checks that drops which need a map fail by naming the option that supplies it.
+fn test_a_water_map_needs_its_image() {
+    let dir = TempDir::new().unwrap();
+    let [input, output, config] =
+        ["input.exr", "output.exr", "settings.json"].map(|name| dir.path().join(name));
+    Rgba32FImage::new(8, 8).save(&input).unwrap();
+    let settings = r#"{"post":{"water_drops":{"enable":true,"map":2}}}"#;
+    std::fs::write(&config, settings).unwrap();
+    fails(
+        &[
+            path(&input),
+            "-o",
+            path(&output),
+            "--settings",
+            path(&config),
+        ],
+        "A map of the water drops requires --water-map",
+    );
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+#[ignore = "requires a WGPU adapter; run with the shared validation lock"]
+/// Checks that a map turns the drops on where it is white, and keeps the use that the settings give it.
+fn test_water_map_places_the_drops() {
+    let dir = TempDir::new().unwrap();
+    let [input, map, output, config] =
+        ["input.exr", "map.exr", "output.exr", "settings.json"].map(|name| dir.path().join(name));
+    let ramp = Rgba32FImage::from_fn(128, 128, |x, y| {
+        Rgba([x as f32 / 128.0, y as f32 / 128.0, 0.5, 1.0])
+    });
+    ramp.save(&input).unwrap();
+    let common = |settings: &str| {
+        std::fs::write(&config, settings).unwrap();
+        let report = success(&cli(&[
+            path(&input),
+            "-o",
+            path(&output),
+            "--radius",
+            "0",
+            "--water-map",
+            path(&map),
+            "--settings",
+            path(&config),
+        ]));
+        let changed = image::open(&output).unwrap().to_rgba32f() != ramp;
+        (
+            report["settings"]["post"]["water_drops"]["map"].clone(),
+            changed,
+        )
+    };
+    let sharp = r#"{"post":{"water_drops":{"amount":1.0,"size":0.1,"auto_blur":false}}}"#;
+    let own = r#"{"post":{"water_drops":{"map":2,"auto_blur":false}}}"#;
+    for (value, wet) in [(1.0, true), (0.0, false)] {
+        Rgba32FImage::from_pixel(8, 8, Rgba([value, value, value, 1.0]))
+            .save(&map)
+            .unwrap();
+        assert_eq!(common(sharp), (json!(1), wet), "a map of {value}");
+    }
+    assert_eq!(common(own), (json!(2), false));
+}
+
+#[cfg(feature = "gpu")]
+#[test]
 #[ignore = "requires a WGPU adapter; run with the shared validation lock"]
 /// Checks that a sharp layer covers the input by its alpha, in one piece and in stripes, and that a layer needs a depth.
 fn test_layers_cover_the_input() {

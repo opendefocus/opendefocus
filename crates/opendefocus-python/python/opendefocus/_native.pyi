@@ -38,6 +38,7 @@ class Renderer:
         bokeh: npt.NDArray[np.float32] | None = None,
         settings: Settings | dict[str, Any] | None = None,
         lens_dirt: npt.NDArray[np.float32] | None = None,
+        water_map: npt.NDArray[np.float32] | None = None,
     ) -> npt.NDArray[np.float32]:
         """Renders `image` and returns the result as a new array.
 
@@ -53,6 +54,9 @@ class Renderer:
                 the layout of `default_settings`.
             lens_dirt: Image of the dirt on the lens, `float32` with shape (height, width,
                 channels), white where the glass is clean. Enables lens dirt.
+            water_map: Map of the water drops, `float32` with shape (height, width, channels),
+                over the whole image; the first channel counts. Enables water drops. It decides
+                where they lie, unless `settings.post.water_drops.map` makes it their height.
 
         Returns:
             The rendered image, `float32` with the shape of `image`.

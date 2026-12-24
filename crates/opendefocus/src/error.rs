@@ -42,6 +42,9 @@ pub enum Error {
     /// Lens dirt is enabled but the renderer has no image of the dirt.
     #[error("No lens dirt image provided but lens dirt is enabled")]
     NoLensDirtProvided,
+    /// The water drops use a map but the renderer has no image of it.
+    #[error("No water map image provided but the water drops use one")]
+    NoWaterMapProvided,
     /// Focal plane setup is only defined for depth-based rendering, not 2D.
     #[error("Focal plane setup is only available for depth-based operations, not 2D")]
     FocalPlaneOverlayWhile2D,

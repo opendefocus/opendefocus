@@ -18,8 +18,22 @@ struct Params {
     // Direction in which the drops run, as the cosine and sine of its angle to the frame, and the point in physical
     // pixels that the glass turns about.
     fall: vec4<f32>,
-    // Share by which blue bends more than green, how dark the rims are, 0, 0.
+    // Share by which blue bends more than green, how dark the rims are, what the map means (MAP_*), 0.
     look: vec4<f32>,
+    // Full-frame pixel at which the map starts, and its size in pixels of the frame.
+    map: vec4<f32>,
+}
+
+// The water at a point of the glass.
+struct Surface {
+    // Whether there is water.
+    covered: bool,
+    // How far from its place it looks, in physical pixels of the frame.
+    bent: vec2<f32>,
+    // Pixels of the picture per pixel of the water.
+    shrink: f32,
+    // How much of its light comes from the other side, as at the rim of a drop.
+    edge: f32,
 }
 
 // A drop near a pixel.
@@ -47,6 +61,16 @@ struct Drop {
 @group(0) @binding(3) var picture_sampler: sampler;
 @group(0) @binding(4) var level: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(5) var<storage, read_write> layer: array<vec4<f32>>;
+// Height of the water, its slopes per texel (x, y) and how much they change per texel, or placeholder.
+@group(0) @binding(6) var water_map: texture_2d<f32>;
+
+// Meanings of the map: the share of the drops that lie at every place, and the water itself.
+const MAP_PLACEMENT: f32 = 1.0;
+const MAP_HEIGHT: f32 = 2.0;
+// Height up to which the glass of a map is dry.
+const DRY: f32 = 0.001;
+// Share of the drops that shrink as the map gets darker, before they are gone.
+const MAP_SHRINKING: f32 = 0.2;
 
 const LARGEST_HALF: f32 = 65504.0;
 // Sizes of drops, each `SIZE_STEP` times the one before.
@@ -167,10 +191,25 @@ fn path(column: Column, y: f32) -> f32 {
     return params.drops.x * (COLUMN * (f32(column.index) + 0.5) + wind);
 }
 
+// `offset` on the glass as an offset in the frame, in physical pixels.
+fn in_frame(offset: vec2<f32>) -> vec2<f32> {
+    return offset.x * params.fall.xy + offset.y * vec2<f32>(-params.fall.y, params.fall.x);
+}
+
+// Share of the drops that the map leaves at `place` on the glass. Around the map its edge goes on: drops that hang into
+// the frame have their middle outside.
+fn allowed(place: vec2<f32>) -> f32 {
+    if params.look.z != MAP_PLACEMENT { return 1.0; }
+    let pixel = (in_frame(place) + params.fall.zw) / params.place.zw;
+    return min(textureSampleLevel(water_map, picture_sampler, (pixel - params.map.xy) / params.map.zw, 0.0).x, 1.0);
+}
+
 // Radius of the drop with this `number` in a column, or zero where there is none.
 fn running_radius(column: Column, number: f32) -> f32 {
     let own = random(vec2<i32>(column.index, i32(number)), 6u, 0u);
-    return select(0.0, params.drops.x * mix(0.75, 1.15, own.y), own.x < params.motion.y);
+    if own.x >= params.motion.y { return 0.0; }
+    let y = number * RUN_GAP * params.drops.x + column.travel;
+    return params.drops.x * mix(0.75, 1.15, own.y) * sqrt(allowed(vec2<f32>(path(column, y), y)));
 }
 
 // How far the last drop that ran through a column is past the height `y`, and its radius, zero without one.
@@ -216,8 +255,9 @@ fn running(place: vec2<f32>, found: ptr<function, array<Drop, MAX_NEAR>>) -> u32
             let last = passed(column, height);
             let left = 1.0 - last.x / (TRAIL * unit);
             if last.y <= 0.0 || left <= 0.0 || last.x < last.y || own.y > 0.8 { continue; }
-            let size = last.y * mix(0.14, 0.42, own.z) * sqrt(left);
             let at = vec2<f32>(path(column, height) + 0.5 * (own.y - 0.4) * unit, height);
+            let size = last.y * mix(0.14, 0.42, own.z) * sqrt(left) * sqrt(allowed(at));
+            if size <= 0.0 { continue; }
             if distance(place, at) > 2.2 * size + 1.0 { continue; }
             (*found)[count] = Drop(at, vec2<f32>(1.1, 0.9) / size, vec2<f32>(1.0, 0.0), size,
                 mix(STEEP.x, STEEP.y, own.x), TAU * own.xz, params.motion.w, 0.0);
@@ -246,11 +286,16 @@ fn nearby(place: vec2<f32>, found: ptr<function, array<Drop, MAX_NEAR>>) -> u32 
             let patch_place = (vec2<f32>(cell) + 0.5) * cell_side / (12.0 * params.drops.x);
             let patches = 0.5 + 0.5 * sin(patch_place.x + 2.1 * sin(patch_place.y * 0.8)) * sin(1.3 * patch_place.y + f32(params.window.z % 64u));
             let fine = select(2.0 * params.motion.z * (1.0 - 0.13 * f32(size)), 1.0, size == 0u);
-            if first.z >= params.drops.y * (0.35 + 1.3 * patches) * fine { continue; }
+            let most = params.drops.y * (0.35 + 1.3 * patches) * fine;
+            if first.z >= most { continue; }
             let second = random(born, size, 1u);
-            let full_radius = largest * mix(0.55, 1.0, second.x);
+            var full_radius = largest * mix(0.55, 1.0, second.x);
             let middle = (vec2<f32>(cell) + 0.5 + STRAY * (2.0 * first.xy - 1.0)) * cell_side;
             if distance(place, middle) > LARGEST_OUTLINE * full_radius + 1.0 { continue; }
+            let share = allowed(middle);
+            if first.z >= most * share { continue; }
+            // A drop shrinks away under a map that turns dark, and does not vanish at once.
+            if share < 1.0 { full_radius *= sqrt(min((most * share - first.z) / (most * min(1.0 - share, MAP_SHRINKING)), 1.0)); }
             let size_now = smoothstep(0.0, 0.01, fract(age)) * sqrt(1.0 - 0.95 * smoothstep(0.5, 1.0, fract(age)));
             let radius = full_radius * size_now * wiped(middle);
             if radius <= 0.0 { continue; }
@@ -315,6 +360,56 @@ fn view(from_here: vec2<f32>, offset: vec2<f32>, shrink: f32, sample: u32) -> ve
     return color;
 }
 
+// The water of the first `count` drops of `near` at `place` on the glass.
+fn drops_at(near: ptr<function, array<Drop, MAX_NEAR>>, count: u32, place: vec2<f32>) -> Surface {
+    // Where drops touch, their water flows together: the surface follows the higher one, with a soft change between.
+    var covered = false;
+    var edge = 1.0;
+    var glass = vec2<f32>(0.0);
+    var shrink = 0.0;
+    var weights = 0.0;
+    for (var candidate = 0u; candidate < count; candidate++) {
+        let drop = (*near)[candidate];
+        let offset = place - drop.middle;
+        let share = length(within(drop, offset));
+        if share >= 1.0 { continue; }
+        covered = true;
+        let height = drop.height * (1.0 - share * share);
+        let weight = pow(height + 1.0e-3 * drop.height, JOIN);
+        let look = bend(share * drop.steep);
+        // The view through the drop is upside down: its left side looks to the right.
+        glass -= weight * params.drops.z * look.x * downhill(drop, offset, share);
+        shrink += weight * params.drops.z * look.y * drop.steep * max(drop.scale.x, drop.scale.y);
+        weights += weight;
+        edge = min(edge, rim(share * drop.steep));
+    }
+    if !covered { return Surface(); }
+    return Surface(true, in_frame(glass / weights), shrink / weights, edge);
+}
+
+// Share of the light that a surface reflects back, where the sine of its tilt is `tilt`.
+fn rim(tilt: f32) -> f32 { return pow(min(tilt / LARGEST_TILT, 1.0), RIM); }
+
+// The water that the map holds at the full-frame position `pixel`.
+fn mapped_at(pixel: vec2<f32>) -> Surface {
+    let uv = (pixel - params.map.xy) / params.map.zw;
+    // The glass around the map is dry.
+    if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) { return Surface(); }
+    let texel = textureSampleLevel(water_map, picture_sampler, uv, 0.0);
+    if texel.x <= DRY { return Surface(); }
+    // From texels to physical pixels. White is as high as the radius of the largest drops.
+    let scale = vec2<f32>(textureDimensions(water_map)) / (params.map.zw * params.place.zw);
+    let slope = params.drops.x * scale * texel.yz;
+    let steepness = length(slope);
+    let slant = inverseSqrt(1.0 + steepness * steepness);
+    let tilt = steepness * slant;
+    let look = params.drops.z * bend(tilt);
+    // The view through the water is upside down: where it falls away to the left, it looks to the right.
+    let bent = look.x * slope / max(steepness, 1.0e-6);
+    let turning = params.drops.x * max(scale.x, scale.y) * max(scale.x, scale.y) * texel.w * slant * slant * slant;
+    return Surface(true, bent, look.y * turning, rim(tilt));
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn refract(@builtin(global_invocation_id) id: vec3<u32>) {
     if id.x >= params.window.x || id.y >= params.window.y { return; }
@@ -322,47 +417,27 @@ fn refract(@builtin(global_invocation_id) id: vec3<u32>) {
     layer[index] = vec4<f32>(0.0);
     let aspect = params.place.zw;
     let corner = params.place.xy + vec2<f32>(id.xy);
+    let mapped = params.look.z == MAP_HEIGHT;
     var near: array<Drop, MAX_NEAR>;
-    let count = nearby(on_glass((corner + 0.5) * aspect), &near);
-    if count == 0u { return; }
+    var count = 0u;
+    if !mapped {
+        count = nearby(on_glass((corner + 0.5) * aspect), &near);
+        if count == 0u { return; }
+    }
     var sum = vec4<f32>(0.0);
     for (var sample = 0u; sample < SAMPLES * SAMPLES; sample++) {
         let inside = (vec2<f32>(vec2<u32>(sample % SAMPLES, sample / SAMPLES)) + 0.5) / f32(SAMPLES);
-        let place = on_glass((corner + inside) * aspect);
-        // Where drops touch, their water flows together: the surface follows the higher one, with a soft change between.
-        var covered = false;
-        var edge = 1.0;
-        var glass = vec2<f32>(0.0);
-        var shrink = 0.0;
-        var weights = 0.0;
-        for (var candidate = 0u; candidate < count; candidate++) {
-            let drop = near[candidate];
-            let offset = place - drop.middle;
-            let share = length(within(drop, offset));
-            if share >= 1.0 { continue; }
-            covered = true;
-            let height = drop.height * (1.0 - share * share);
-            let weight = pow(height + 1.0e-3 * drop.height, JOIN);
-            let look = bend(share * drop.steep);
-            // The view through the drop is upside down: its left side looks to the right.
-            glass -= weight * params.drops.z * look.x * downhill(drop, offset, share);
-            // Pixels of the picture per pixel of the drop.
-            shrink += weight * params.drops.z * look.y * drop.steep * max(drop.scale.x, drop.scale.y);
-            weights += weight;
-            edge = min(edge, pow(min(share * drop.steep / LARGEST_TILT, 1.0), RIM));
-        }
-        if !covered { continue; }
-        glass /= weights;
-        shrink /= weights;
-        let bent = glass.x * params.fall.xy + glass.y * vec2<f32>(-params.fall.y, params.fall.x);
+        var water: Surface;
+        if mapped { water = mapped_at(corner + inside); } else { water = drops_at(&near, count, on_glass((corner + inside) * aspect)); }
+        if !water.covered { continue; }
         let from_here = vec2<f32>(id.xy) + inside;
-        var color = view(from_here, bent, shrink, sample);
+        var color = view(from_here, water.bent, water.shrink, sample);
         // Towards the rim the surface reflects ever more of the light back, and shows a faint view of the other side. Dark
         // edges only take light away, so a bright reflection shows without them too.
-        if edge > 0.01 {
-            let rim = RIM_LIGHT * view(from_here, REFLECTION_REACH * bent, shrink, sample);
-            let change = rim - color;
-            color += edge * (max(change, vec3<f32>(0.0)) + params.look.y * min(change, vec3<f32>(0.0)));
+        if water.edge > 0.01 {
+            let reflected = RIM_LIGHT * view(from_here, REFLECTION_REACH * water.bent, water.shrink, sample);
+            let change = reflected - color;
+            color += water.edge * (max(change, vec3<f32>(0.0)) + params.look.y * min(change, vec3<f32>(0.0)));
         }
         sum += vec4<f32>(params.drops.w * color, 1.0);
     }

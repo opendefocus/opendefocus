@@ -105,6 +105,30 @@ Every seed gives other drops.
 
 ![Three seeds](../assets/water_drops_seed.jpg)
 
+### Map
+Lets you decide with an image where the water is. Connect the image to the **WaterMap** input and choose what it does:
+
+* **None** (default): the image is not used.
+* **Where Drops Land**: white has as many drops as the settings give, black has none, and grey something in between. Drops stay whole at the border. When an animated map turns dark, the drops under it shrink away.
+
+  Here a wiper has just cleared the glass, with the map on the left:
+
+  ![A map of a wiped arc, and the drops around it](../assets/water_drops_map_place.jpg)
+
+* **Own Drops**: the image is the water itself, and the random drops are gone. The value is the height of the water: black is dry glass, and white is as high as the radius set by **Size**. **Refraction**, **Color fringes**, **Dark edges**, **Brightness** and the blur work as they do on the random drops. The other settings do nothing.
+
+  Here a heart and beads, painted as a height:
+
+  ![A height map of a heart and beads, and the water it makes](../assets/water_drops_map_own.jpg)
+
+The first channel of the image counts. In the plugin the map lines up with the Source pixel by pixel, so use the same format. On the command line and in Python it covers the whole frame, at any resolution.
+
+For **Own Drops**:
+
+* Only the slope bends light. A flat white shape is a pane of water that bends nothing, so give your shapes round sides that get steep at the edge.
+* Use a 16-bit or floating point image. The 256 steps of an 8-bit image show as terraces in the water.
+* A higher **Size** makes the same map steeper, and so the bend stronger.
+
 ---
 
 ## Recipes
@@ -127,4 +151,4 @@ The rainy window and the fog put the focus on the glass, so they set the blur by
 * The drops look the same in a proxy as in the full frame.
 * Sharp drops take about 20 ms in a 1080p frame on an M1 Max. Drops that are out of focus are rendered a second time, which takes about as long as a blur of that size.
 
-Python: `settings.post.water_drops`. Command line: the same name in the `--settings` JSON, for example `{"post": {"water_drops": {"enable": true, "auto_blur": false, "blur": 40}}}`.
+Python: `settings.post.water_drops`, with the image of the map in `render(water_map=...)`. Command line: the same name in the `--settings` JSON, for example `{"post": {"water_drops": {"enable": true, "auto_blur": false, "blur": 40}}}`, with the image in `--water-map`. In the settings `map` is 1 for Where Drops Land, which an image selects by itself, and 2 for Own Drops.

@@ -73,6 +73,7 @@ pub(super) const GATED_BY_TOGGLE: &[(&str, &[&str])] = &[
             "waterDropsAutoBlur",
             "waterDropsBrightness",
             "waterDropsSeed",
+            "waterDropsMap",
         ],
     ),
     (
