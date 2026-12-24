@@ -62,11 +62,7 @@ impl Curve {
                 self.share(value(pixel), source.coc[[row, column]])
             })
         });
-        let rows = source
-            .coc
-            .nrows()
-            .div_ceil(crate::parallel::thread_count())
-            .max(1);
+        let rows = crate::parallel::share_of(source.coc.nrows());
         let coverage = coverage.as_ref();
         let chunks = source
             .rgba

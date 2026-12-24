@@ -81,7 +81,7 @@ pub(crate) fn adaptive_search_radii<T>(
         }
         radius
     };
-    let band = tiles_y.div_ceil(crate::parallel::thread_count()).max(1);
+    let band = crate::parallel::share_of(tiles_y);
     let rows = (0..tiles_y).step_by(band).map(|first| {
         let radius_at = &radius_at;
         move || {
