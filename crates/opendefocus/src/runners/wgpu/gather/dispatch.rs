@@ -15,6 +15,14 @@ const APERTURE_PIXEL_WORK: f32 = 8.0;
 /// Time a band of an exact gather should take. Each band is its own submission: macOS aborts submissions that run for
 /// longer than about 0.6 s, and a cancelled render stops after the band that runs. Every band costs about a millisecond.
 const BAND_TIME: Duration = Duration::from_millis(100);
+/// Pixels under which a band leaves much of the GPU idle: it then takes as long as its slowest pixels, however few rows
+/// it has. Bands that kept shrinking towards [`BAND_TIME`] ended at 8 rows and took up to four times as long per frame.
+const SHORT_BAND_PIXELS: u32 = 1 << 17;
+/// Time a band of up to [`SHORT_BAND_PIXELS`] may take, well under the time at which macOS aborts it.
+const SHORT_BAND_TIME: Duration = Duration::from_millis(250);
+/// Largest growth from one band to the next beyond [`BAND_TIME`]. With [`BAND_GROWTH`] a band took rows from the next
+/// ones, which would have been faster together.
+const SHORT_BAND_GROWTH: f32 = 2.0;
 /// Largest growth from one band to the next, since the rows seen so far may be cheaper than those that follow.
 const BAND_GROWTH: f32 = 8.0;
 
@@ -36,11 +44,16 @@ fn first_band_rows(height: u32, work: f32) -> u32 {
     (rows as u32).div_ceil(completion::GROUP_SIDE).max(1) * completion::GROUP_SIDE
 }
 
-/// Returns the rows of the band after one of `rows` rows that took `elapsed`.
-fn next_band_rows(rows: u32, elapsed: Duration) -> u32 {
-    let factor = BAND_TIME.as_secs_f32() / elapsed.as_secs_f32().max(f32::EPSILON);
-    let groups = (rows / completion::GROUP_SIDE) as f32 * factor.min(BAND_GROWTH);
-    (groups as u32).max(1) * completion::GROUP_SIDE
+/// Returns the rows of the band after one of `rows` rows of `width` pixels that took `elapsed`.
+fn next_band_rows(rows: u32, width: u32, elapsed: Duration) -> u32 {
+    let groups_within = |time: Duration, growth: f32| {
+        let factor = time.as_secs_f32() / elapsed.as_secs_f32().max(f32::EPSILON);
+        ((rows / completion::GROUP_SIDE) as f32 * factor.min(growth)) as u32
+    };
+    let short = SHORT_BAND_PIXELS / (width.max(1) * completion::GROUP_SIDE);
+    let groups = groups_within(BAND_TIME, BAND_GROWTH)
+        .max(groups_within(SHORT_BAND_TIME, SHORT_BAND_GROWTH).min(short));
+    groups.max(1) * completion::GROUP_SIDE
 }
 
 /// Every resource the gather shader binds, borrowed for the lifetime of one dispatch.
@@ -248,7 +261,9 @@ impl WgpuRunner {
             if first_row < height {
                 self.wait_for_gpu()?;
                 // The web has no clock here and does not wait for the band, so its bands keep the size of the first.
-                rows = started.map_or(rows, |started| next_band_rows(rows, started.elapsed()));
+                rows = started.map_or(rows, |started| {
+                    next_band_rows(rows, width, started.elapsed())
+                });
             }
         }
         let mut encoder = self.recorder("Adaptive gather readback");
@@ -297,10 +312,20 @@ mod tests {
     /// Verifies that bands shrink and grow towards the wanted time in whole workgroups, never to nothing.
     #[test]
     fn test_next_band_rows_follows_the_time_of_the_last_band() {
-        assert_eq!(next_band_rows(64, BAND_TIME), 64);
-        assert_eq!(next_band_rows(64, BAND_TIME * 2), 32);
-        assert_eq!(next_band_rows(64, BAND_TIME / 100), 512);
-        assert_eq!(next_band_rows(8, BAND_TIME * 100), 8);
-        assert_eq!(next_band_rows(8, Duration::ZERO), 64);
+        assert_eq!(next_band_rows(256, 1920, BAND_TIME), 256);
+        assert_eq!(next_band_rows(256, 1920, BAND_TIME * 2), 128);
+        assert_eq!(next_band_rows(64, 1920, BAND_TIME / 100), 512);
+        assert_eq!(next_band_rows(8, 1920, BAND_TIME * 100), 8);
+        assert_eq!(next_band_rows(8, 1920, Duration::ZERO), 64);
+    }
+
+    /// Verifies that a band too short to fill the GPU may take longer, but never as long as macOS allows.
+    #[test]
+    fn test_short_bands_do_not_shrink_to_a_few_rows() {
+        assert_eq!(next_band_rows(64, 1920, BAND_TIME * 2), 64);
+        assert_eq!(next_band_rows(64, 1920, SHORT_BAND_TIME * 2), 32);
+        assert_eq!(next_band_rows(128, 960, BAND_TIME * 2), 136);
+        assert_eq!(next_band_rows(256, 1920, BAND_TIME * 8), 64);
+        assert_eq!(next_band_rows(8, 1920, BAND_TIME), 16);
     }
 }

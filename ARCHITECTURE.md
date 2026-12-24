@@ -64,7 +64,8 @@ The size is a share of `settings.render.resolution.x`, so proxies and ROIs match
   render work past it. The block gather also marks each workgroup. An exact gather
   runs in bands of rows, each sized to about 0.1 s from the time of the one
   before; short gathers stay one submission, since every wait between bands costs
-  up to 2 ms. Bands of 0.4 s were no faster.
+  up to 2 ms. A band of few pixels may take 0.25 s: it leaves much of the GPU idle
+  and takes as long as its slowest pixels, so making it shorter only adds bands.
 - `wait_for_gpu` also returns `AdaptiveCancelled` once `abort::set_aborted` was
   called, so a cancelled render stops after the submission that runs. The flag is
   one for the process; the plugin can use it because its instances take turns
@@ -239,7 +240,7 @@ The size is a share of `settings.render.resolution.x`, so proxies and ROIs match
 
 - Model (`spherical.rs`, mirrored in `adaptive_convolution.wgsl`): `k = SPHERICAL_K_MAX * amount * sign(coc)`
   with canonical CoC positive near, so a positive amount gives far discs a bright rim and near discs a bright core. With
-  `u = |d| / R` the pupil radius `rho` solves `rho + 2k rho^3 = u (1 + 2k)` (four Newton steps from `rho = u`), and the weight is
+  `u = |d| / R` the pupil radius `rho` solves `rho + 2k rho^3 = u (1 + 2k)` (three Newton steps from `rho = u (1 + 2k) / (1 + 2k u^2)`), and the weight is
   `(1 + 2k)^2 / ((1 + 2k rho^2)(1 + 6k rho^2))`, whose mean over the unit disc is exactly 1, so a plain disc keeps its energy.
   Image apertures do not: the profile multiplies their own brightness, so their energy changes by the profile's mean under it.
 - The profile peaks at the rim (up to 7 at k = -0.15), which a disc of a few pixels samples badly. `k` fades in between
