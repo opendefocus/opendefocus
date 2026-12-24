@@ -161,10 +161,9 @@ The size is a share of `settings.render.resolution.x`, so proxies and ROIs match
   occupancy is one whatever the lens weights, so the block gather skips the
   potential walk. A walk without lens weights proves it: occupied nodes and
   nodes outside the disc end their subtree, any other node it would weigh ends
-  the proof. With axial aberration the potential radius differs per channel,
-  and the proof covers every radius from the smallest to the largest. Inside
-  foreground surfaces that removes most of the potential walk (catseye with
-  astigmatism 18% faster, the generated bokeh image 24%, axial aberration 14%).
+  the proof. Inside foreground surfaces that removes most of the potential walk
+  (catseye with astigmatism 18% faster, the generated bokeh image 24%, axial
+  aberration 14%).
 - The far layer is one normalized gather, so far surfaces need their own
   occlusion: otherwise a strongly blurred far background bleeds through a less
   blurred far surface in front of it, and the hand-over from the sharp source
@@ -349,12 +348,15 @@ catseye never executes slowed catseye by 20% before the specialization and not
 at all after it. Specialize a pipeline rather than branching on a uniform for
 whole features. Replacing the per-pixel traversal stacks of the general disk
 and potential walks with per-channel subtree skip points measured 7% to 17%.
-With axial aberration the potential radius differs per channel where the
-channels reach different front sources. Walking the tree once per radius, each
-walk classifying all channels of that radius together and weighing disc edges
-in blocks, took 12% off the frame against classifying every channel of every
-node apart; one radius for all channels was 6% faster still but off by up to
-18% at silhouettes.
+With axial aberration the front presence, and so the potential radius, differs a
+little per channel. All channels share the largest one, so the potential disc is
+walked once: with a walk per radius the generated bokeh with axial aberration at
+a radius of 110 pixels took about 1900 ms instead of about 800 ms. The coverage
+of the other channels is then that of a slightly larger disc: 0.04% on average
+with the strongest aberration, up to 14% at single pixels on a silhouette, which
+does not show beside the colour fringe there. Weighing small nodes of that walk
+at one point saved another 20% but was off by about 1% for near layers with an
+image aperture that has hard edges, and four points per node saved nothing.
 
 For the sampled (Fast) gather the specialization takes 20% to 25% off a 1080p
 frame with any lens effect or aperture image and 4% off a plain disc, now that
