@@ -418,11 +418,26 @@ fn effects_are_mirrored_in_front_of_focus_when_both_switches_are_on() {
 }
 
 #[test]
-/// Verifies the catseye screen-relative option sets its own bit alongside the catseye enable bit.
+/// Verifies the catseye screen-relative option sets its own bit and the one of the powers alongside the enable bit.
 fn catseye_screen_relative_sets_its_flag() {
     let mut settings = non_uniform::Settings::default();
     settings.catseye.enable = true;
     settings.catseye.inverse = false;
     settings.catseye.relative_to_screen = true;
-    assert_eq!(non_uniform_to_flags(&settings).bits(), 0b1001);
+    assert_eq!(non_uniform_to_flags(&settings).bits(), 0x4009);
+}
+
+#[test]
+/// Verifies a Gamma other than one turns the powers on, only for an effect that is on.
+fn gamma_turns_the_powers_on() {
+    let mut settings = non_uniform::Settings::default();
+    settings.catseye.gamma = 2.0;
+    settings.astigmatism.enable = true;
+    let powers = |settings: &_| non_uniform_to_flags(settings).contains(NonUniformFlags::POWERS);
+    assert!(!powers(&settings));
+    settings.astigmatism.gamma = 0.5;
+    assert!(powers(&settings));
+    settings.astigmatism.gamma = 1.0;
+    settings.catseye.enable = true;
+    assert!(powers(&settings));
 }

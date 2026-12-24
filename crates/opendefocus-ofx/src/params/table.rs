@@ -500,7 +500,7 @@ pub const PARAMS: &[ParamDef] = &[
     ParamDef {
         name: "catseyeGamma",
         label: "Gamma",
-        hint: "Gamma correction of the catseye effect",
+        hint: "How the catseye grows towards the edge. Above 1 it starts closer to the centre, below 1 it stays near the edge",
         kind: ParamKind::Double {
             min: 0.01,
             max: 10.0,
@@ -597,7 +597,7 @@ pub const PARAMS: &[ParamDef] = &[
     ParamDef {
         name: "astigmatismGamma",
         label: "Gamma",
-        hint: "Gamma correction of the astigmatism",
+        hint: "How the astigmatism grows towards the edge. Above 1 it starts closer to the centre, below 1 it stays near the edge",
         kind: ParamKind::Double {
             min: 0.01,
             max: 10.0,

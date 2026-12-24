@@ -112,6 +112,9 @@ The size is a share of `settings.render.resolution.x`, so proxies and ROIs match
   position lies in the node's screen box. Widening every node that way made
   astigmatic frames a third slower. A bound that keeps the offset's correlation
   with the position, one coefficient interval per axis, was tighter but slower.
+- Gamma of the catseye and the astigmatism raises the distance from the lens centre to a power and keeps the direction
+  (`radial_pow`). Raised per axis, as Legacy did, the effect points away from the centre. `NON_UNIFORM_POWERS` compiles the
+  powers out where nothing uses them: read from the uniform they cost 16% of an Accurate frame with a catseye.
 - The local walk gathers a disc of at most 2 px. Catseye and barndoors only clip
   a simple disc, so its distance test bounds their support too, and the leaves
   weigh what the clip removes at zero. Classifying every node through the lens

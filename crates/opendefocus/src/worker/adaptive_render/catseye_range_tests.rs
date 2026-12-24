@@ -11,11 +11,11 @@ use crate::{
 };
 
 /// Frame size in pixels (rows, columns).
-const FRAME: [usize; 2] = [270, 480];
+pub(super) const FRAME: [usize; 2] = [270, 480];
 /// Row and column of the light, up and left of the lens centre.
-const LIGHT: [usize; 2] = [60, 80];
+pub(super) const LIGHT: [usize; 2] = [60, 80];
 /// Blur radius in pixels.
-const RADIUS: f32 = 12.0;
+pub(super) const RADIUS: f32 = 12.0;
 /// Peak value of the light.
 const PEAK: f32 = 1000.0;
 /// Amount of the catseye.
@@ -39,7 +39,7 @@ fn height() -> f32 {
 }
 
 /// Returns settings at `quality` with a catseye of `amount` that grows from `start` to `end`.
-fn settings(quality: Quality, amount: f32, start: f32, end: f32) -> Settings {
+pub(super) fn settings(quality: Quality, amount: f32, start: f32, end: f32) -> Settings {
     let mut settings = Settings::default();
     settings.render.resolution = UVector2 {
         x: FRAME[1] as u32,
@@ -58,7 +58,7 @@ fn settings(quality: Quality, amount: f32, start: f32, end: f32) -> Settings {
 }
 
 /// Renders the light on black at the depth value `depth` everywhere.
-async fn disc(mut settings: Settings, depth: f32) -> Array3<f32> {
+pub(super) async fn disc(mut settings: Settings, depth: f32) -> Array3<f32> {
     let renderer = OpenDefocusRenderer::new(&mut settings).await.unwrap();
     let mut image = Array3::<f32>::zeros((FRAME[0], FRAME[1], 4));
     image.slice_mut(s![LIGHT[0], LIGHT[1], ..]).fill(PEAK);
@@ -71,7 +71,7 @@ async fn disc(mut settings: Settings, depth: f32) -> Array3<f32> {
 }
 
 /// Returns the share of the light by which `a` differs from `b`.
-fn difference(a: &Array3<f32>, b: &Array3<f32>) -> f32 {
+pub(super) fn difference(a: &Array3<f32>, b: &Array3<f32>) -> f32 {
     0.5 * (a - b).mapv(f32::abs).sum() / b.sum()
 }
 

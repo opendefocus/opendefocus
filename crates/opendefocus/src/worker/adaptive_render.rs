@@ -56,6 +56,9 @@ mod lens_centre_tests;
 #[cfg(test)]
 /// Hardware tests of lens dirt.
 mod lens_dirt_tests;
+#[cfg(test)]
+/// Hardware tests of Gamma of the lens effects.
+mod lens_gamma_tests;
 /// The bokeh alone and the bokeh grid.
 mod lens_view;
 #[cfg(test)]

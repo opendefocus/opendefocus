@@ -14,7 +14,8 @@ pub struct Catseye {
     pub enable: bool,
     /// Amount of the catseye effect
     pub amount: f32,
-    /// Gamma correction for the effect
+    /// How the effect grows with the distance from the lens centre, which is raised to one over this. It keeps its
+    /// direction. Above 1 it starts closer to the centre, below 1 it stays near the edge
     pub gamma: f32,
     /// Softness of the effect edges
     pub softness: f32,
@@ -174,7 +175,8 @@ pub struct Astigmatism {
     pub enable: bool,
     /// Amount of the astigmatism effect
     pub amount: f32,
-    /// Gamma correction for the effect
+    /// How the effect grows with the distance from the lens centre, which is raised to one over this. It keeps its
+    /// direction. Above 1 it starts closer to the centre, below 1 it stays near the edge
     pub gamma: f32,
 }
 
