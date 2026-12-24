@@ -13,7 +13,7 @@
   <a href="https://opendefocus.github.io/opendefocus/download.html"><b>Download</b></a> •
   <a href="https://opendefocus.github.io/opendefocus/demo/"><b>Try it in the browser</b></a> •
   <a href="https://opendefocus.github.io/opendefocus/user_guide.html">User guide</a> •
-  <a href="https://opendefocus.github.io/opendefocus/hosts.html">Natron and Resolve</a> •
+  <a href="https://opendefocus.github.io/opendefocus/hosts.html">Nuke, Natron and Resolve</a> •
   <a href="https://github.com/opendefocus/opendefocus/blob/main/CHANGELOG.md">Changelog</a>
 </p>
 
@@ -24,7 +24,7 @@
     <a href="https://github.com/opendefocus/opendefocus/actions/workflows/test.yaml"><img src="https://github.com/opendefocus/opendefocus/actions/workflows/test.yaml/badge.svg" alt="Tests" /></a>
 </p>
 
-OpenDefocus blurs an image the way a camera lens does. Give it an image and, if you have one, a depth pass or the camera's settings, and it renders the out-of-focus parts with the bokeh and the lens character you choose. It is free and open source, and comes as an OpenFX plugin (for example for Natron and DaVinci Resolve), a command-line tool, a viewer, and a Rust and Python library.
+OpenDefocus blurs an image the way a camera lens does. Give it an image and, if you have one, a depth pass or the camera's settings, and it renders the out-of-focus parts with the bokeh and the lens character you choose. It is free and open source, and comes as an OpenFX plugin (for hosts such as Nuke, Natron and DaVinci Resolve), a command-line tool, a viewer, and a Rust and Python library.
 
 ## Before and after
 
@@ -92,7 +92,7 @@ No real lens is perfect, and these imperfections make a render feel photographed
 
 ## Install
 
-Download the installer for Linux, macOS or Windows from the [download page](https://opendefocus.github.io/opendefocus/download.html) and restart your host. The plugin needs a GPU. The [Natron and Resolve guide](https://opendefocus.github.io/opendefocus/hosts.html) shows where to find it and how to connect a depth pass, and the [quickstart](https://opendefocus.github.io/opendefocus/quickstart/index.html) explains the options.
+Download the installer for Linux, macOS or Windows from the [download page](https://opendefocus.github.io/opendefocus/download.html) and restart your host. The plugin needs a GPU. The [Nuke, Natron and Resolve guide](https://opendefocus.github.io/opendefocus/hosts.html) shows where to find it and how to connect a depth pass, and the [quickstart](https://opendefocus.github.io/opendefocus/quickstart/index.html) explains the options.
 
 ## How it works
 
@@ -212,6 +212,7 @@ The [building guide](https://opendefocus.github.io/opendefocus/developer/buildin
 The best way to support OpenDefocus is to help make it better:
 
 * **[Open an issue](https://github.com/opendefocus/opendefocus/issues/new/choose)** when something looks wrong, or when you miss an effect or a control on your shots. You do not have to write code for that, and pictures help a lot.
+* **Tell us how it works in your host**, also when all is well: [Nuke](https://github.com/opendefocus/opendefocus/issues/504), [Natron](https://github.com/opendefocus/opendefocus/issues/505), [DaVinci Resolve](https://github.com/opendefocus/opendefocus/issues/506) or [another OpenFX host](https://github.com/opendefocus/opendefocus/issues/507). We cannot test every version and system ourselves.
 * **Open a pull request.** Fixes, features, documentation and example pictures are welcome, small ones too. [CONTRIBUTING.md](https://github.com/opendefocus/opendefocus/blob/main/CONTRIBUTING.md) explains how to start.
 
 A star helps others find it:
@@ -230,3 +231,7 @@ The logo is by [Welmoed Boersma](https://www.instagram.com/welmaakt/).
 ## License
 
 [EUPL-1.2](https://github.com/opendefocus/opendefocus/blob/main/LICENSE).
+
+## Trademarks
+
+OpenDefocus is an independent open source project. It is not affiliated with, sponsored by or endorsed by any company named here. Nuke is a trademark of The Foundry Visionmongers Ltd. and DaVinci Resolve is a trademark of Blackmagic Design Pty Ltd. All other product and company names are trademarks of their owners, and only say what OpenDefocus works with or what inspired a look.

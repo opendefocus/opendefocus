@@ -18,7 +18,7 @@ When the Source is not linear, choose its curve under **Input Encoding** on the 
 
 | Input Encoding | Use it for |
 | --- | --- |
-| Linear | Compositing hosts such as Natron, which work in linear light |
+| Linear | Compositing hosts such as Nuke and Natron, which work in linear light |
 | DaVinci Intermediate | A Resolve timeline in DaVinci Wide Gamut Intermediate |
 | ARRI LogC3 (EI 800), ARRI LogC4, Sony S-Log3, RED Log3G10 | Camera footage that is still in its log curve |
 | sRGB, Rec.709 (gamma 2.4) | Images and timelines that are already encoded for a display |

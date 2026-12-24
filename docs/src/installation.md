@@ -32,7 +32,7 @@ Each download has a matching `.sha256` file to verify it.
 > [!IMPORTANT]
 > The plugin renders on the GPU (through WGPU). The machine needs a GPU, or on Linux a software Vulkan driver such as Mesa lavapipe.
 
-See [Natron and Resolve](./hosts.md) for using the plugin in a host. To build from source, including the CLI and viewer, see the [building guide](./developer/building.md).
+See [Nuke, Natron and Resolve](./hosts.md) for using the plugin in a host. To build from source, including the CLI and viewer, see the [building guide](./developer/building.md).
 
 ## Updating
 
