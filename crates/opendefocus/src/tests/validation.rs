@@ -417,6 +417,8 @@ fn highlight_boost_parameters_are_checked() {
             |boost: &mut HighlightBoost| boost.amount = f32::NAN,
             |boost: &mut HighlightBoost| boost.threshold = -1.0,
             |boost: &mut HighlightBoost| boost.maximum = f32::INFINITY,
+            |boost: &mut HighlightBoost| boost.adapt = f32::NAN,
+            |boost: &mut HighlightBoost| boost.adapt = 1.1,
         ] {
             let boost = &mut settings.defocus.highlight_boost;
             *boost = HighlightBoost::default();

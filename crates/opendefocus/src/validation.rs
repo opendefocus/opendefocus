@@ -121,6 +121,9 @@ fn validate_highlight_boost(boost: &datamodel::HighlightBoost) -> Result<()> {
             "highlight boost amount, threshold and maximum must be finite and nonnegative",
         );
     }
+    if boost.enable && !(0.0..=1.0).contains(&boost.adapt) {
+        return reject("highlight boost adapt must be between 0 and 1");
+    }
     Ok(())
 }
 

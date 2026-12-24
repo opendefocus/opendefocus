@@ -309,6 +309,7 @@ fn read_settings_maps_each_group_from_the_param_set() {
     session.set_param_value("highlightBoostAmount", Value::Double(3.0));
     session.set_param_value("highlightBoostThreshold", Value::Double(0.9));
     session.set_param_value("highlightBoostMaximum", Value::Double(20.0));
+    session.set_param_value("highlightBoostAdapt", Value::Double(0.5));
     session.set_param_value("quality", Value::Int(Quality::Unified as i32));
     session.set_param_value("cameraEnabled", Value::Int(1));
     session.set_param_value("focalLength", Value::Double(35.0));
@@ -373,6 +374,7 @@ fn read_settings_maps_each_group_from_the_param_set() {
     expected.defocus.highlight_boost.amount = 3.0;
     expected.defocus.highlight_boost.threshold = 0.9;
     expected.defocus.highlight_boost.maximum = 20.0;
+    expected.defocus.highlight_boost.adapt = 0.5;
     expected.render.quality = Quality::Unified as i32;
     expected.render.farm_quality = Quality::Unified as i32;
     expected.render.gui = false;

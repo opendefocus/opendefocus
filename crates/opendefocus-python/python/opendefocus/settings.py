@@ -298,12 +298,15 @@ class HighlightBoost:
         threshold: Brightness above which the boost starts, 0 or more.
         maximum: The boost never makes a pixel brighter than this, and leaves brighter
             pixels alone.
+        adapt: How far the boost gives way where bright areas fill the blur, from 0 to
+            1. At 0 every highlight gets the full boost.
     """
 
     enable: bool = False
     amount: float = 10.0
     threshold: float = 0.8
     maximum: float = 20.0
+    adapt: float = 1.0
 
 
 @dataclass

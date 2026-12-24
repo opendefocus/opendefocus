@@ -51,6 +51,7 @@ PLUGIN_PARAMS = [
     "highlightBoostAmount",
     "highlightBoostThreshold",
     "highlightBoostMaximum",
+    "highlightBoostAdapt",
     "cameraEnabled",
     "focalLength",
     "cameraMaxSize",

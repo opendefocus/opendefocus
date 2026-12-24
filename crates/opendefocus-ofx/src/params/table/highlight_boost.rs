@@ -52,3 +52,17 @@ pub(super) const MAXIMUM: ParamDef = ParamDef {
     group: "highlightBoost",
     apply: |s, v| s.defocus.highlight_boost.maximum = float(v),
 };
+
+/// How far the boost gives way on large bright areas.
+pub(super) const ADAPT: ParamDef = ParamDef {
+    name: "highlightBoostAdapt",
+    label: "Adapt",
+    hint: "How far the boost gives way where bright areas fill the blur, so that a window or the sky does not turn solid white; at 0 every highlight gets the full boost",
+    kind: ParamKind::Double {
+        min: 0.0,
+        max: 1.0,
+        default: 1.0,
+    },
+    group: "highlightBoost",
+    apply: |s, v| s.defocus.highlight_boost.adapt = float(v),
+};

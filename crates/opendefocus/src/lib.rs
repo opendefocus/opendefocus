@@ -208,6 +208,17 @@ pub(crate) fn adaptive_source_padding(settings: &datamodel::Settings) -> u32 {
     }
 }
 
+/// Extra source context in pixels around a region: the blur of a light at the edge of the ordinary context, which decides
+/// how far the boost gives way there.
+pub(crate) fn highlight_boost_padding(settings: &datamodel::Settings) -> u32 {
+    let boost = settings.defocus.highlight_boost;
+    if boost.enable && boost.adapt > 0.0 {
+        settings.defocus.get_padding()
+    } else {
+        0
+    }
+}
+
 /// Prepare the `CoC` input used by the adaptive path with the same depth
 /// conversion and 2D constant as the established renderer. Camera-derived
 /// values use the legacy-compatible sign: positive is foreground and negative

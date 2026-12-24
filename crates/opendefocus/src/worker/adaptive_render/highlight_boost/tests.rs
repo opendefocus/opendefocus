@@ -23,21 +23,34 @@ const RADIUS: f32 = 24.0;
 /// Both qualities.
 const QUALITIES: [Quality; 2] = [Quality::Accurate, Quality::Unified];
 
-/// Returns a boost that makes a clipped light five times as bright.
+/// Returns a boost that makes a clipped light of any size five times as bright.
 fn boost() -> HighlightBoost {
     HighlightBoost {
         enable: true,
         amount: 4.0,
         threshold: 0.8,
         maximum: 10.0,
+        adapt: 0.0,
     }
+}
+
+/// Boosts a frame with a CoC of `coc` pixels everywhere.
+fn boost_frame(boost: HighlightBoost, rgba: Array3<f32>, coc: f32) -> Array3<f32> {
+    let coc = Array2::from_elem((rgba.dim().0, rgba.dim().1), coc);
+    let mut source = SourceFrame { rgba, coc };
+    let curve = Curve {
+        boost,
+        max_radius: f32::MAX,
+        full_size_scale: 1.0,
+    };
+    curve.apply(&mut source);
+    source.rgba
 }
 
 /// Boosts one `pixel` with a CoC of `coc` pixels.
 fn boost_pixel(boost: HighlightBoost, pixel: [f32; 4], coc: f32) -> [f32; 4] {
-    let mut rgba = Array3::from_shape_fn((1, 1, 4), |(_, _, channel)| pixel[channel]);
-    let coc = Array2::from_elem((1, 1), coc);
-    boost_rows(boost, rgba.view_mut(), &coc.view(), f32::MAX, 1.0);
+    let rgba = Array3::from_shape_fn((1, 1, 4), |(_, _, channel)| pixel[channel]);
+    let rgba = boost_frame(boost, rgba, coc);
     std::array::from_fn(|channel| rgba[[0, 0, channel]])
 }
 
@@ -94,6 +107,40 @@ fn boost_handles_infinite_values_and_a_zero_threshold() {
     };
     assert_eq!(boost_pixel(all, [0.1, 0.0, 0.0, 1.0], RADIUS)[0], 0.5);
     assert_eq!(boost_pixel(all, [0.0; 4], RADIUS), [0.0; 4]);
+}
+
+/// A small light keeps nearly the full boost, one larger than its blur gets less than a doubling, up to the edge of the
+/// frame, and half the setting lies between.
+#[test]
+fn boost_gives_way_on_large_bright_areas() {
+    let gain = |adapt: f32, first: usize, size: usize, at: usize| {
+        let boost = HighlightBoost { adapt, ..boost() };
+        boost_frame(boost, source(SIDE, first, size, 1.0), RADIUS)[[at, at, 0]]
+    };
+    assert_eq!(gain(0.0, 64, 128, 128), 5.0);
+    assert!(gain(1.0, LIGHT, LIGHT_SIDE, LIGHT) > 4.8);
+    for at in [0, 32, 64] {
+        assert!((gain(1.0, 0, 128, at) - 1.8).abs() < 1.0e-3, "{at}");
+    }
+    let half = gain(0.5, 64, 128, 128);
+    assert!((half - (1.0 + 4.0 / 3.0)).abs() < 1.0e-3, "{half}");
+}
+
+/// The part of the blur that highlights fill follows a light as the blur grows over it, without steps.
+#[test]
+fn coverage_grows_and_falls_without_steps() {
+    let coverage = Coverage::new((64, 64), |row, column| {
+        f32::from(row.abs_diff(32) <= 2 && column.abs_diff(32) <= 2)
+    });
+    assert_eq!(coverage.mean(32, 32, 0.0), 1.0);
+    let expected = 25.0 / (4.0 * 0.886_226_9f32.powi(2) * 100.0);
+    assert!((coverage.mean(32, 32, 10.0) - expected).abs() < 1.0e-4);
+    let mut previous = coverage.mean(32, 40, 0.0);
+    for step in 0..400 {
+        let covered = coverage.mean(32, 40, step as f32 * 0.1);
+        assert!((covered - previous).abs() < 0.01, "{step}");
+        previous = covered;
+    }
 }
 
 /// Settings of a depth render of `side` pixels at `quality`, where the depth is the CoC in pixels.
@@ -203,8 +250,14 @@ async fn hardware_boosted_region_matches_the_full_frame() {
         w: 144,
     };
     for quality in QUALITIES {
-        let mut settings = settings(quality, SIDE, boost());
-        let image = source(SIDE, LIGHT, LIGHT_SIDE, 1.0);
+        let adapting = HighlightBoost {
+            adapt: 1.0,
+            ..boost()
+        };
+        let mut settings = settings(quality, SIDE, adapting);
+        let mut image = source(SIDE, LIGHT, LIGHT_SIDE, 1.0);
+        // A large light at the edge of the region's context, whose boost depends on what lies beyond.
+        image.slice_mut(s![20..140, 176..240, ..3]).fill(1.0);
         let full = render(settings.clone(), image.clone(), -RADIUS).await;
         let renderer = OpenDefocusRenderer::new(&mut settings).await.unwrap();
         let padding = renderer.padding(&settings) as i32;
