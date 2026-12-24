@@ -62,12 +62,17 @@ pub(super) struct UncheckedPasses(Mutex<Vec<SubmittedPasses>>);
 
 impl UncheckedPasses {
     /// Waits for the submissions so far and returns them. Work that others submitted to the device later is not waited
-    /// for: renders that run at the same time would otherwise wait for each other.
+    /// for: renders that run at the same time would otherwise wait for each other. The web does not wait: there a
+    /// readback is awaited instead, and a later call checks the passes.
     ///
     /// # Errors
     /// Returns an error when the device cannot be polled.
     pub(super) fn wait(&self, device: &wgpu::Device) -> Result<Vec<SubmittedPasses>> {
         let submissions = std::mem::take(&mut *self.lock());
+        // The browser moves GPU work on by itself, and refuses to block for it.
+        if cfg!(target_arch = "wasm32") {
+            return Ok(submissions);
+        }
         for submission in &submissions {
             device.poll(wgpu::PollType::Wait {
                 submission_index: submission.index.clone(),

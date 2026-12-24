@@ -237,7 +237,7 @@ impl WgpuRunner {
         let mut first_row = 0;
         while first_row < height {
             rows = rows.min(height - first_row);
-            let started = Instant::now();
+            let started = cfg!(not(target_arch = "wasm32")).then(Instant::now);
             let submit = || self.submit_band(pipelines, bindings, width, (first_row, rows));
             if first_row == 0 {
                 turn.take(submit);
@@ -247,7 +247,8 @@ impl WgpuRunner {
             first_row += rows;
             if first_row < height {
                 self.wait_for_gpu()?;
-                rows = next_band_rows(rows, started.elapsed());
+                // The web has no clock here and does not wait for the band, so its bands keep the size of the first.
+                rows = started.map_or(rows, |started| next_band_rows(rows, started.elapsed()));
             }
         }
         let mut encoder = self.recorder("Adaptive gather readback");
