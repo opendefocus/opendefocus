@@ -130,6 +130,7 @@ pub(super) async fn render_block(
     );
     let process = grow_clamped(render_region, FOCUS_REPAIR_HALO, block);
     lens.process_region = glam::IVec4::new(process.x, process.y, process.z, process.w);
+    lens.flags |= context.runner.front_flags();
     let output = context
         .runner
         .gather_adaptive_frame_with_transmittance(

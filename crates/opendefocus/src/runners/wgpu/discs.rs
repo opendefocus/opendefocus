@@ -5,12 +5,13 @@ use super::pipelines::{
 };
 use super::{
     Bindable, GatherParams, LensSpecialization, NEAR_MAP_BINDING, WgpuRunner, buffer_entry,
-    disc_shift, view_entry,
+    disc_shift, near_map::array_view, view_entry,
 };
 use crate::abort::get_aborted;
 use crate::convolve_settings::ConvolveSettings;
 use crate::error::{Error, Result};
 use crate::renders::resize::MipmapBuffer;
+use crate::runners::adaptive::Fronts;
 use ndarray::{Array2, ArrayView2, ArrayViewMut3, Axis, s};
 use std::ops::Range;
 
@@ -58,8 +59,8 @@ pub(super) struct DiscParams {
     tiles_x: u32,
     /// Index of the band's first tile, or of the first disc to measure.
     first: u32,
-    /// Explicit padding of the uniform layout.
-    padding: u32,
+    /// Largest CoC of the picture layers in front.
+    front_reach: f32,
     /// Size of a pixel of the sampled gather in the discs' pixels.
     unit: f32,
 }
@@ -263,13 +264,19 @@ impl WgpuRunner {
                 &[texels],
             )
         });
-        let near_map = near_map.transpose()?;
+        let near_map = match near_map.transpose()? {
+            Some(map) => map,
+            None => self
+                .upload_front_maps([width, height], scene.lens)?
+                .unwrap_or_else(|| coc.clone()),
+        };
+        let near_map = array_view(&near_map);
         let (bindings, pipelines) = self.disc_bindings(scene, discs, &coc)?;
         let params = DiscParams {
             band: [0; 4],
             tiles_x: tiles.columns as u32,
             first: 0,
-            padding: 0,
+            front_reach: self.fronts().map_or(0.0, Fronts::reach),
             unit: scene.unit,
         };
         for first in (0..discs.len()).step_by(MEASURED_DISCS) {
@@ -309,7 +316,7 @@ impl WgpuRunner {
                 ..params
             };
             let own = [
-                view_entry(NEAR_MAP_BINDING, near_map.as_ref().unwrap_or(&coc)),
+                view_entry(NEAR_MAP_BINDING, &near_map),
                 buffer_entry(24, &lists as &dyn Bindable),
                 view_entry(25, &coc),
                 buffer_entry(26, &front),

@@ -17,6 +17,8 @@ mod iris;
 #[cfg(feature = "wgpu")]
 /// Embedded WGSL shader sources and the kernel constants that name them.
 mod kernel;
+/// Picture layers of a layered render.
+mod layer;
 #[cfg(feature = "wgpu")]
 /// The image of the dirt on the front glass, at every size.
 mod lens_dirt;
@@ -53,6 +55,7 @@ mod view;
 mod worker;
 
 pub use error::{Error, Result};
+pub use layer::{Layer, MAX_LAYERS};
 pub use lens_presets::{LENS_PRESETS, LensPreset};
 #[cfg(feature = "wgpu")]
 pub use runners::TileFeatures;

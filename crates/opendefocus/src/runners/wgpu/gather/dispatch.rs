@@ -89,7 +89,7 @@ pub(super) struct GatherBindings<'a> {
     pub(super) aperture_view: &'a wgpu::TextureView,
     /// Exclusive subtree end of each integral node (binding 15).
     pub(super) topology: &'a wgpu::Buffer,
-    /// Near map view, or the source view without eclipsed bokeh (binding 19).
+    /// Near map view, or the source as an array without eclipsed bokeh and layers in front (binding 19).
     pub(super) near_map_view: &'a wgpu::TextureView,
     /// Shimmer pattern, or the aperture view without shimmer (binding 20).
     pub(super) shimmer_view: &'a wgpu::TextureView,
@@ -183,7 +183,7 @@ impl WgpuRunner {
                 })
                 .clone();
         };
-        cell[usize::from(lens.eclipsed)]
+        cell[usize::from(lens.eclipsed) + usize::from(lens.layered)]
             .get_or_init(|| Self::create_gather_pipelines(&self.device, high, plain, fused, lens))
             .clone()
     }

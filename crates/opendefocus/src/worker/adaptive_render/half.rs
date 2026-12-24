@@ -426,7 +426,7 @@ pub(super) async fn render_half(
     } else {
         build_aperture(runner, filter.clone(), &half_settings)?
     };
-    let convolve = settings_to_convolve_settings(
+    let mut convolve = settings_to_convolve_settings(
         settings,
         &RenderSpecs {
             full_region: frame.full,
@@ -435,6 +435,7 @@ pub(super) async fn render_half(
         aperture_resolution(aperture.as_deref(), &half_settings),
         0,
     );
+    convolve.flags |= runner.front_flags();
     let mut gather_rgba = half_rgba.clone();
     let highlights = scatter::extract(
         &mut gather_rgba,
@@ -442,7 +443,7 @@ pub(super) async fn render_half(
         validated_max_radius(&half_settings)?,
     );
     render_planned(
-        runner,
+        &runner.at_half_size(),
         &half_settings,
         half_frame,
         &mut half_render.view_mut(),

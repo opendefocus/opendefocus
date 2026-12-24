@@ -45,6 +45,11 @@ mod lamp_edge_tests;
 #[cfg(test)]
 /// Hardware tests of lateral chromatic aberration.
 mod lateral_tests;
+/// Several picture layers, each cut by those in front of it.
+mod layers;
+#[cfg(test)]
+/// Hardware tests of several picture layers.
+mod layers_tests;
 #[cfg(test)]
 /// Hardware tests of the centre of the lens effects.
 mod lens_centre_tests;
@@ -101,8 +106,10 @@ mod wet_lens_tests;
 
 use crate::datamodel::{
     Settings,
+    defocus::DefocusMode,
     render::{RenderSpecs, ResultMode},
 };
+use crate::layer::Layer;
 use crate::{
     error::Result,
     is_bokeh_filter_preview,
@@ -152,6 +159,14 @@ struct RenderContext<'a> {
     turn: Turn,
 }
 
+/// Where the picture that is rendered lies.
+struct Scene {
+    /// Depth of the picture.
+    depth: Option<Array2<f32>>,
+    /// The layers that the picture is made of, from back to front, or nothing when it is a single one.
+    layers: Vec<Layer>,
+}
+
 /// Full-frame source data an executor renders from.
 struct SourceFrame {
     /// Source image as RGBA.
@@ -185,16 +200,75 @@ pub(crate) async fn render(
     .await
 }
 
+/// Renders `layers`, from back to front, into the picture `flat` that they add up to without defocus. As in [`render`],
+/// only the render region is written.
+///
+/// # Errors
+/// Returns an error when the render inputs are invalid, a block cannot be planned, or GPU work fails.
+pub(crate) async fn render_layers(
+    runner: &WgpuRunner,
+    render_specs: &RenderSpecs,
+    settings: &Settings,
+    flat: Layer,
+    mut layers: Vec<Layer>,
+    filter: Option<Array3<f32>>,
+) -> Result<Array3<f32>> {
+    // One blur for the whole picture is the blur of the picture.
+    if layers.len() == 1 || settings.defocus.defocus_mode() == DefocusMode::Twod {
+        layers.clear();
+    }
+    let Layer { mut image, depth } = flat;
+    render_scene(
+        runner,
+        render_specs,
+        settings,
+        image.view_mut(),
+        Scene { depth, layers },
+        filter,
+        adaptive_block_pixel_limit(runner),
+    )
+    .await?;
+    Ok(image)
+}
+
 /// Renders with an explicit per-block pixel limit. [`render`] passes the device limit, so smaller limits split the frame into more blocks.
-/// Vignetting is the last of the post effects and darkens the finished pixels.
 /// # Errors
 /// Returns an error when the render inputs are invalid or GPU work fails.
 async fn render_with_block_limit(
     runner: &WgpuRunner,
     render_specs: &RenderSpecs,
     settings: &Settings,
-    mut image: ArrayViewMut3<'_, f32>,
+    image: ArrayViewMut3<'_, f32>,
     depth: Option<Array2<f32>>,
+    filter: Option<Array3<f32>>,
+    max_block_pixels: usize,
+) -> Result<()> {
+    let scene = Scene {
+        depth,
+        layers: Vec::new(),
+    };
+    render_scene(
+        runner,
+        render_specs,
+        settings,
+        image,
+        scene,
+        filter,
+        max_block_pixels,
+    )
+    .await
+}
+
+/// Renders `scene`, whose picture is `image`, with blocks of at most `max_block_pixels`.
+/// Vignetting is the last of the post effects and darkens the finished pixels.
+/// # Errors
+/// Returns an error when the render inputs are invalid or GPU work fails.
+async fn render_scene(
+    runner: &WgpuRunner,
+    render_specs: &RenderSpecs,
+    settings: &Settings,
+    mut image: ArrayViewMut3<'_, f32>,
+    scene: Scene,
     filter: Option<Array3<f32>>,
     max_block_pixels: usize,
 ) -> Result<()> {
@@ -207,7 +281,7 @@ async fn render_with_block_limit(
         render_specs,
         settings,
         image.view_mut(),
-        depth,
+        scene,
         filter,
         max_block_pixels,
     )
@@ -232,7 +306,7 @@ async fn render_effects(
     render_specs: &RenderSpecs,
     settings: &Settings,
     image: ArrayViewMut3<'_, f32>,
-    depth: Option<Array2<f32>>,
+    scene: Scene,
     filter: Option<Array3<f32>>,
     max_block_pixels: usize,
 ) -> Result<()> {
@@ -248,7 +322,7 @@ async fn render_effects(
             render_specs,
             settings,
             image,
-            depth,
+            scene,
             filter,
             max_block_pixels,
         )
@@ -259,7 +333,7 @@ async fn render_effects(
         render_specs,
         settings,
         image,
-        depth,
+        scene,
         filter,
         max_block_pixels,
         lateral.as_ref(),
@@ -272,6 +346,48 @@ async fn render_effects(
 /// # Errors
 /// Returns an error when the render inputs are invalid or GPU work fails.
 async fn render_region(
+    runner: &WgpuRunner,
+    render_specs: &RenderSpecs,
+    settings: &Settings,
+    mut image: ArrayViewMut3<'_, f32>,
+    scene: Scene,
+    filter: Option<Array3<f32>>,
+    max_block_pixels: usize,
+) -> Result<()> {
+    // The views that show the lens or the focus have no layers.
+    let has_layers = !scene.layers.is_empty()
+        && settings.render.result_mode() == ResultMode::Result
+        && !is_bokeh_filter_preview(settings);
+    if !has_layers {
+        let depth = scene.depth;
+        return render_picture(
+            runner,
+            render_specs,
+            settings,
+            image,
+            depth,
+            filter,
+            max_block_pixels,
+        )
+        .await;
+    }
+    layers::render(
+        runner,
+        render_specs,
+        settings,
+        &mut image,
+        scene.layers,
+        filter,
+        max_block_pixels,
+    )
+    .await
+}
+
+/// Renders `render_specs.render_region` of the single picture `image`, which any layers in front that `runner` knows
+/// cut.
+/// # Errors
+/// Returns an error when the render inputs are invalid or GPU work fails.
+async fn render_picture(
     runner: &WgpuRunner,
     render_specs: &RenderSpecs,
     settings: &Settings,

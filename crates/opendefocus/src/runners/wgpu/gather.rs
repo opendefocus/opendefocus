@@ -15,7 +15,7 @@ use super::disc_shift;
 use super::summary::tile_origin;
 use super::{
     GatherLayers, GatherParams, LensSpecialization, TileFeatures, Turn, WgpuRunner, WorkingBuffer,
-    eclipses_bokeh,
+    eclipses_bokeh, is_layered,
 };
 use crate::AdaptiveSampleBudget;
 use crate::convolve_settings::{ConvolveSettings, GlobalFlags};
@@ -295,6 +295,7 @@ impl WgpuRunner {
         let view_of =
             |texture: &wgpu::Texture| texture.create_view(&wgpu::TextureViewDescriptor::default());
         let source_view = view_of(&source_texture);
+        let source_array_view = source_texture.create_view(&APERTURE_VIEW);
         let aperture_view = aperture_texture
             .as_ref()
             .unwrap_or(&source_texture)
@@ -349,7 +350,7 @@ impl WgpuRunner {
             integral_nodes: [&near_nodes_buffer, &far_nodes_buffer],
             aperture_view: &aperture_view,
             topology: &topology,
-            near_map_view: near_map_view.as_ref().unwrap_or(&source_view),
+            near_map_view: near_map_view.as_ref().unwrap_or(&source_array_view),
             shimmer_view: shimmer
                 .as_ref()
                 .map_or(&aperture_view, |pattern| &pattern.view),
@@ -393,6 +394,10 @@ impl WgpuRunner {
         max_radius_px: f32,
     ) -> Result<(Vec<f32>, Option<wgpu::TextureView>)> {
         let mut search_radii = layers.summary.search_radii(max_radius_px, lens);
+        if let Some(lens) = lens.filter(|lens| is_layered(lens)) {
+            let maps = self.upload_front_maps(layers.summary.size, lens)?;
+            return Ok((search_radii, maps));
+        }
         if !lens.is_some_and(eclipses_bokeh) {
             return Ok((search_radii, None));
         }
@@ -412,7 +417,7 @@ impl WgpuRunner {
             max_radius_px,
         );
         search_radii.extend(&map.smallest_reach);
-        Ok((search_radii, Some(self.upload_near_map(&map)?)))
+        Ok((search_radii, Some(self.upload_near_maps(&[map])?)))
     }
 
     /// Returns the buffer with the topology of the integral trees of a `width` by `height` frame. It depends on the

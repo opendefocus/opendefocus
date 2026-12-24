@@ -31,6 +31,7 @@ impl WgpuRunner {
             aperture_cache: Arc::default(),
             shimmer: Arc::default(),
             dirt: None,
+            fronts: None,
             kept_dirt: Arc::default(),
             ..self.with_own_checks()
         }

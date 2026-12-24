@@ -1,7 +1,7 @@
 //! Compute pipeline creation for the adaptive shaders. Each builder loads one embedded WGSL source and returns its pipeline.
 use super::{GatherPipelines, WgpuRunner};
 use crate::kernel::adaptive_gather_sample_offsets;
-pub(super) use specialization::{LensSpecialization, eclipses_bokeh};
+pub(super) use specialization::{LensSpecialization, eclipses_bokeh, is_layered};
 use wgpu::util::DeviceExt;
 
 /// Lens flags of a specialized exact gather pipeline.
@@ -83,7 +83,7 @@ impl WgpuRunner {
                 plain_circle,
                 use_fused_capped_circle,
                 (!plain_circle).then_some(lens),
-                lens.eclipsed,
+                [lens.eclipsed, lens.layered],
             )
         };
         if high {
@@ -126,10 +126,10 @@ impl WgpuRunner {
                     1 | SHIMMER_SAMPLER_BINDING | DIRT_SAMPLER_BINDING => {
                         wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)
                     }
-                    3..=7 | NEAR_MAP_BINDING | DIRT_BINDING => {
-                        float_texture(wgpu::TextureViewDimension::D2)
+                    3..=7 | DIRT_BINDING => float_texture(wgpu::TextureViewDimension::D2),
+                    14 | NEAR_MAP_BINDING | SHIMMER_BINDING => {
+                        float_texture(wgpu::TextureViewDimension::D2Array)
                     }
-                    14 | SHIMMER_BINDING => float_texture(wgpu::TextureViewDimension::D2Array),
                     _ => wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Storage {
                             read_only: binding != 2,
@@ -162,7 +162,7 @@ impl WgpuRunner {
         plain_circle: bool,
         use_fused_capped_circle: bool,
         lens: Option<LensSpecialization>,
-        eclipsed: bool,
+        [eclipsed, layered]: [bool; 2],
     ) -> wgpu::ComputePipeline {
         let flags = lens.unwrap_or_default();
         device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -179,6 +179,7 @@ impl WgpuRunner {
                     ),
                     ("LENS_SPECIALIZED", if lens.is_some() { 1.0 } else { 0.0 }),
                     ("ECLIPSED", if eclipsed { 1.0 } else { 0.0 }),
+                    ("LAYERED", if layered { 1.0 } else { 0.0 }),
                     ("LENS_FLAGS", f64::from(flags.flags)),
                     ("NON_UNIFORM_FLAGS", f64::from(flags.non_uniform_flags)),
                 ],
@@ -222,10 +223,10 @@ impl WgpuRunner {
                     1 | SHIMMER_SAMPLER_BINDING | DIRT_SAMPLER_BINDING => {
                         wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)
                     }
-                    3..=7 | NEAR_MAP_BINDING | DIRT_BINDING => {
-                        float_texture(wgpu::TextureViewDimension::D2)
+                    3..=7 | DIRT_BINDING => float_texture(wgpu::TextureViewDimension::D2),
+                    14 | NEAR_MAP_BINDING | SHIMMER_BINDING => {
+                        float_texture(wgpu::TextureViewDimension::D2Array)
                     }
-                    14 | SHIMMER_BINDING => float_texture(wgpu::TextureViewDimension::D2Array),
                     _ => wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Storage {
                             read_only: binding != 2,
@@ -257,6 +258,7 @@ impl WgpuRunner {
                     ("STREAMED", 1.0),
                     ("LENS_SPECIALIZED", 1.0),
                     ("ECLIPSED", if lens.eclipsed { 1.0 } else { 0.0 }),
+                    ("LAYERED", if lens.layered { 1.0 } else { 0.0 }),
                     ("LENS_FLAGS", f64::from(lens.flags)),
                     ("NON_UNIFORM_FLAGS", f64::from(lens.non_uniform_flags)),
                 ],
@@ -291,6 +293,7 @@ impl WgpuRunner {
                     ("PLAIN_CIRCLE", switch(plain)),
                     ("LENS_SPECIALIZED", switch(!plain)),
                     ("ECLIPSED", switch(lens.eclipsed)),
+                    ("LAYERED", switch(lens.layered)),
                     ("LENS_FLAGS", f64::from(lens.flags)),
                     ("NON_UNIFORM_FLAGS", f64::from(lens.non_uniform_flags)),
                 ],

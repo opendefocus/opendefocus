@@ -24,6 +24,14 @@ Inputs support PNG, JPEG, TIFF, EXR and Radiance HDR. Color and custom bokeh are
 loaded as f32 RGBA; depth uses the red channel verbatim and must match the color
 size. `--depth` supplies depth for depth mode; `--bokeh` supplies an image filter.
 `--lens-dirt` supplies the image of the dirt on the lens, of any size, and enables lens dirt.
+`--layer` adds a premultiplied RGBA image in front of the input, and `--layer-depth` gives its depth: an image, or one
+number for the whole layer. Repeat the pair for up to seven layers, each in front of those before it. The order decides
+what is in front and the depth only the blur, and a blurred layer cuts its shape into the lights behind it:
+
+```sh
+opendefocus-cli city.exr --depth city_depth.exr --layer railing.exr --layer-depth 0.8 -o output.exr
+```
+
 2D mode, image and generated apertures, non-square pixels, non-uniform lens
 effects, and striped rendering use the same public renderer.
 `--quality unified` (the default) renders occlusion edges, focus transitions and

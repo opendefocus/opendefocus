@@ -55,7 +55,7 @@ pub(crate) use gather::GATHER_OUTPUT_CHANNELS;
 use gather::GatherPipelines;
 use pipelines::{
     DIRT_BINDING, DIRT_SAMPLER_BINDING, LensSpecialization, NEAR_MAP_BINDING, SHIMMER_BINDING,
-    SHIMMER_SAMPLER_BINDING, eclipses_bokeh,
+    SHIMMER_SAMPLER_BINDING, eclipses_bokeh, is_layered,
 };
 use recorder::{PassRecorder, UncheckedPasses};
 pub(crate) use summary::GatherLayers;
@@ -239,11 +239,11 @@ pub struct WgpuRunner {
     adaptive_convolution_high: std::sync::Arc<
         std::sync::Mutex<std::collections::HashMap<LensSpecialization, GatherPipelines>>,
     >,
-    /// Exact plain-circle Accurate specializations without and with eclipsed bokeh, built on first use.
-    adaptive_convolution_circle: std::sync::Arc<[std::sync::OnceLock<GatherPipelines>; 2]>,
-    /// Fused plain-circle Accurate specializations that walk the near tree once, without and with eclipsed bokeh, built
+    /// Exact plain-circle Accurate specializations without eclipses, with eclipsed bokeh and behind picture layers, built on first use.
+    adaptive_convolution_circle: std::sync::Arc<[std::sync::OnceLock<GatherPipelines>; 3]>,
+    /// Fused plain-circle Accurate specializations that walk the near tree once, for the same three cases, built
     /// on first use.
-    adaptive_convolution_circle_fused: std::sync::Arc<[std::sync::OnceLock<GatherPipelines>; 2]>,
+    adaptive_convolution_circle_fused: std::sync::Arc<[std::sync::OnceLock<GatherPipelines>; 3]>,
     /// Frame size and buffer of the last integral tree topology. Clones of the runner share it.
     integral_topology_cache: std::sync::Arc<std::sync::Mutex<Option<((u32, u32), wgpu::Buffer)>>>,
     /// Last apertures built and their inputs, most recently used first, reused while they are unchanged. Clones of
@@ -253,6 +253,10 @@ pub struct WgpuRunner {
     shimmer: std::sync::Arc<std::sync::Mutex<Option<(f32, shimmer::ShimmerPattern)>>>,
     /// Dirt on the front glass, when the renderer was given an image of it.
     dirt: Option<lens_dirt::DirtTexture>,
+    /// Picture layers in front of the one that is rendered, when there are any.
+    fronts: Option<std::sync::Arc<crate::runners::adaptive::Fronts>>,
+    /// Pixels of the layers in front per pixel of the gather along one axis: two while a frame renders at half size.
+    front_scale: i32,
     /// Last dirt image uploaded, reused while it is unchanged. Clones of the runner share it.
     kept_dirt:
         std::sync::Arc<std::sync::Mutex<Option<(ndarray::Array3<f32>, lens_dirt::DirtTexture)>>>,
@@ -554,6 +558,8 @@ impl WgpuRunner {
             aperture_cache: std::sync::Arc::default(),
             shimmer: std::sync::Arc::default(),
             dirt: None,
+            fronts: None,
+            front_scale: 1,
             kept_dirt: std::sync::Arc::default(),
             adaptive_convolution_stream_high: std::sync::Arc::default(),
             adaptive_stream_compact: std::sync::Arc::default(),
