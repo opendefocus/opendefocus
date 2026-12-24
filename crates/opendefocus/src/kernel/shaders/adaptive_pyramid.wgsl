@@ -23,6 +23,18 @@ fn layer_light(color: vec3<f32>, valid: f32) -> f32 {
     return max(dot(color, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0) + COC_WEIGHT_FLOOR * valid;
 }
 
+// Smallest CoC, in pixels of the pyramid's base, that the light of a far pixel is taken to spread over in `far_density`.
+// Without it a sharp surface gave its CoC to all that shares a texel with it, and brightened the blur beside it.
+const DENSITY_COC_FLOOR: f32 = 12.0;
+
+// Weight of the CoC of a far pixel with the `light` from `layer_light`: what it adds to each pixel of its disc. A lamp
+// in front of a wall that is blurred more fills a smaller disc, so its light counts for more than the wall's. By light
+// alone the edge of a lamp got a blur in between, and drew specks around the disc.
+fn far_density(light: f32, coc: f32) -> f32 {
+    let radius = max(abs(coc), DENSITY_COC_FLOOR);
+    return light / (radius * radius);
+}
+
 // Tent weight of the four source rows or columns from one before a texel's own two on: the [1 3 3 1] filter keeps
 // the centre of everything it averages where it was. A 2x2 box moved anything smaller than a mip texel to the texel's
 // centre, so the sampled gather put a blur up to a pixel off Accurate's, depending on where the content fell on the
@@ -85,7 +97,7 @@ fn reduce_layers(@builtin(global_invocation_id) gid: vec3<u32>) {
                 color[channel] += source[base + channel] * w * select(1.0, kept, channel < 4u);
             }
             near_coc += source[base + 8u] * nv;
-            let fw = layer_light(vec3<f32>(source[base + 4u], source[base + 5u], source[base + 6u]), clamp(source[base + 11u], 0.0, 1.0)) * w;
+            let fw = far_density(layer_light(vec3<f32>(source[base + 4u], source[base + 5u], source[base + 6u]), clamp(source[base + 11u], 0.0, 1.0)), source[base + 9u]) * w;
             far_coc += source[base + 9u] * fw;
             far_weight += fw;
             near_valid += nv;
@@ -118,7 +130,7 @@ fn pack_layers(@builtin(global_invocation_id) gid: vec3<u32>) {
     let base = index * 12u;
     let coc = load_source(base + 8u);
     let near_light = layer_light(load_source(base).rgb, coc.z) + NEAR_COC_WEIGHT_FLOOR * coc.z;
-    let far_light = layer_light(load_source(base + 4u).rgb, coc.w);
+    let far_light = far_density(layer_light(load_source(base + 4u).rgb, coc.w), coc.y);
     textureStore(near_color, gid.xy, load_source(base));
     textureStore(far_color, gid.xy, load_source(base + 4u));
     textureStore(near_metadata, gid.xy, vec4<f32>(coc.x * coc.z, coc.z, coc.x * near_light, near_light));
