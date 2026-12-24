@@ -298,14 +298,6 @@ pub(super) async fn splat(
     }
     let eclipsed =
         GlobalFlags::from_bits_retain(canvas.lens.flags).contains(GlobalFlags::ECLIPSED_BOKEH);
-    let corner = [
-        canvas.lens.full_region.x + canvas.origin[1] as i32,
-        canvas.lens.full_region.y + canvas.origin[0] as i32,
-    ];
-    let cut = runner
-        .fronts()
-        .map(|fronts| fronts.without_cover(transmittance, corner));
-    let transmittance = cut.as_ref().map_or(*transmittance, |cut| cut.view());
     let front = eclipsed.then(|| Foreground::new(canvas.coc, canvas.unit));
     let discs: Vec<Disc> = highlights
         .iter()
@@ -320,7 +312,7 @@ pub(super) async fn splat(
         near_map: front.as_ref().map(Foreground::near_map),
     };
     runner
-        .draw_discs(render, &transmittance, &scene, &discs)
+        .draw_discs(render, transmittance, &scene, &discs)
         .await
 }
 
@@ -343,7 +335,8 @@ fn disc(highlight: &Highlight, canvas: &Canvas<'_>, front: Option<&Foreground<'_
             .filter(|_| highlight.coc < 0.0)
             .and_then(|front| front.range(y, x, highlight.radius))
             .unwrap_or_default(),
-        padding: [0.0; 2],
+        width: if highlight.wide { canvas.unit } else { 1.0 },
+        padding: 0.0,
     }
 }
 

@@ -75,7 +75,12 @@ fn layer(coc: f32, at: impl Fn(usize, usize) -> [f32; 4]) -> Layer {
 
 /// An opaque black layer with one light behind focus.
 fn light() -> Layer {
-    layer(BACK, |x, y| {
+    light_at(BACK)
+}
+
+/// An opaque black layer of CoC `coc` with one light.
+fn light_at(coc: f32) -> Layer {
+    layer(coc, |x, y| {
         let value = if (LIGHT..LIGHT + 2).contains(&x) && (LIGHT..LIGHT + 2).contains(&y) {
             PEAK
         } else {
@@ -211,8 +216,8 @@ async fn hardware_layers_cut_the_lights_behind_them() {
             let layers = vec![light(), left, right()];
             let two = render(settings(quality), layers, whole()).await.unwrap();
             // How far inside each edge a ray crosses its layer.
-            let in_right = |x: f32| crossing(x, front) - (EDGES[0] as f32 - 0.5);
-            let in_left = |x: f32| EDGES[1] as f32 + 0.5 - crossing(x, behind);
+            let in_right = |x: f32| crossing(x, BACK, front) - (EDGES[0] as f32 - 0.5);
+            let in_left = |x: f32| EDGES[1] as f32 + 0.5 - crossing(x, BACK, behind);
             let context = format!("{quality:?}, front {front}");
             assert_cut(&one, &open, in_right, &context);
             assert_cut(&two, &open, |x| in_right(x).max(in_left(x)), &context);
@@ -220,10 +225,10 @@ async fn hardware_layers_cut_the_lights_behind_them() {
     }
 }
 
-/// Returns the column where the ray from the light to the pixel at column `x` crosses a layer of CoC `coc`: at its
-/// share of the CoC.
-fn crossing(x: f32, coc: f32) -> f32 {
-    x + (LIGHT as f32 + 0.5 - x) * coc / BACK
+/// Returns the column where the ray from the light, on a layer of CoC `source`, to the pixel at column `x` crosses a
+/// layer of CoC `coc`: at its share of the CoC.
+fn crossing(x: f32, source: f32, coc: f32) -> f32 {
+    x + (LIGHT as f32 + 0.5 - x) * coc / source
 }
 
 /// Asserts that the disc of the light in `picture` is gone where `inside` is positive and as in `open` where it is not,
@@ -245,6 +250,26 @@ fn assert_cut(
     }
 }
 
+/// A light in front of focus is cut by the layers in front of it as well, and keeps its brightness where it shows.
+#[tokio::test]
+#[ignore = "requires an available hardware GPU"]
+async fn hardware_layers_cut_the_lights_in_front_of_focus() {
+    /// First covered column.
+    const EDGE: usize = 138;
+    let source = -BACK;
+    for quality in QUALITIES {
+        let open = render(settings(quality), vec![light_at(source)], whole())
+            .await
+            .unwrap();
+        for front in [28.0, 14.0, -12.0] {
+            let layers = vec![light_at(source), mask(front, |x| x >= EDGE)];
+            let picture = render(settings(quality), layers, whole()).await.unwrap();
+            let inside = |x: f32| crossing(x, source, front) - (EDGE as f32 - 0.5);
+            assert_cut(&picture, &open, inside, &format!("{quality:?}, {front}"));
+        }
+    }
+}
+
 /// White layers of any coverage over a white one stay white: every layer dims those behind it by what it covers.
 #[tokio::test]
 #[ignore = "requires an available hardware GPU"]
@@ -262,6 +287,7 @@ async fn hardware_coverage_adds_up() {
             let layers = vec![
                 layer(BACK, |_, _| [1.0; 4]),
                 white(-15.0, 0.0),
+                white(12.0, 2.0),
                 white(25.0, 1.0),
             ];
             let picture = render(settings, layers, whole()).await.unwrap();

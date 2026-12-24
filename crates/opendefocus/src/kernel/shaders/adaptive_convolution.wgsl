@@ -3630,8 +3630,9 @@ fn surface_eclipse(center: vec2<f32>, ray: vec2<f32>, range: vec2<f32>, level: f
 }
 
 // Part of a far source of CoC `coc` at `offset` from the full-frame pixel
-// `destination` that the near surfaces of CoC `range` hide. With LAYERED those are the layers of `front_ranges`.
-fn near_eclipse(destination: vec2<u32>, offset: vec2<f32>, coc: f32, range: vec2<f32>) -> f32 {
+// `destination` that the near surfaces of CoC `range` hide. With LAYERED those are the layers of `front_ranges`,
+// and the source is `width` pixels wide.
+fn near_eclipse(destination: vec2<u32>, offset: vec2<f32>, coc: f32, range: vec2<f32>, width: f32) -> f32 {
     if !ECLIPSED || !has_eclipse(range) { return 0.0; }
     let center = vec2<f32>(destination) + vec2<f32>(0.5);
     // Lens effects draw sources from beyond the disc; no ray leaves the aperture.
@@ -3639,32 +3640,43 @@ fn near_eclipse(destination: vec2<u32>, offset: vec2<f32>, coc: f32, range: vec2
     if !LAYERED { return surface_eclipse(center, ray, range, 0.0, 0u); }
     var open = 1.0;
     for (var layer = 0u; layer < min(textureNumLayers(near_map), MAX_FRONT_LAYERS) && open > 0.0; layer++) {
-        if has_eclipse(front_ranges[layer]) { open *= 1.0 - surface_eclipse(center, ray, front_ranges[layer], 0.0, layer); }
+        let surfaces = front_ranges[layer];
+        if !has_eclipse(surfaces) { continue; }
+        // The source covers this many texels of the layer. Without the mip the discs that make up a wide light each
+        // had a sharp cut of their own, a comb of lines in front of a layer more blurred than the light.
+        let footprint = width * max(abs(surfaces.x), abs(surfaces.y)) / max(coc, length(offset));
+        open *= 1.0 - surface_eclipse(center, ray, surfaces, log2(max(footprint, 1.0)), layer);
     }
     return 1.0 - open;
 }
 
-// Part of every source of a far node that the near surfaces hide, or -1 when
-// it differs within the node. One ray through the centre, filtered over the
+// Part of every source of a node that the near surfaces hide, or -1 when
+// it differs within the node. The node is one of the near tree with `near_tree`, whose rays run the other way. One ray through the centre, filtered over the
 // footprint of the node, stands for small nodes and for those of one colour.
-fn near_eclipse_node(node: IntegralNode, index: u32, bounds: vec4<u32>, destination: vec2<u32>, range: vec2<f32>) -> f32 {
+fn near_eclipse_node(node: IntegralNode, index: u32, bounds: vec4<u32>, destination: vec2<u32>, range: vec2<f32>, near_tree: bool) -> f32 {
     if !ECLIPSED || !has_eclipse(range) { return 0.0; }
-    if !LAYERED { return surface_eclipse_node(node, index, bounds, destination, range, 0u); }
+    if !LAYERED { return surface_eclipse_node(node, index, bounds, destination, range, 0u, near_tree); }
     var hidden = 0.0;
     for (var layer = 0u; layer < min(textureNumLayers(near_map), MAX_FRONT_LAYERS) && hidden < 1.0; layer++) {
         if has_eclipse(front_ranges[layer]) {
-            hidden = combine_hidden(hidden, surface_eclipse_node(node, index, bounds, destination, front_ranges[layer], layer));
+            hidden = combine_hidden(hidden, surface_eclipse_node(node, index, bounds, destination, front_ranges[layer], layer, near_tree));
         }
     }
     return hidden;
 }
 
 // `near_eclipse_node` for the surfaces of CoC `range` in one `layer`.
-fn surface_eclipse_node(node: IntegralNode, index: u32, bounds: vec4<u32>, destination: vec2<u32>, range: vec2<f32>, layer: u32) -> f32 {
+fn surface_eclipse_node(node: IntegralNode, index: u32, bounds: vec4<u32>, destination: vec2<u32>, range: vec2<f32>, layer: u32, near_tree: bool) -> f32 {
     let center = vec2<f32>(destination);
     let radius = Interval(max(node.coc_min, GATHER_MIN_COC), max(node.coc_max, GATHER_MIN_COC));
-    let ray_x = ratio_interval(Interval(f32(destination.x) - f32(bounds.z - 1u), f32(destination.x) - f32(bounds.x)), radius);
-    let ray_y = ratio_interval(Interval(f32(destination.y) - f32(bounds.w - 1u), f32(destination.y) - f32(bounds.y)), radius);
+    var span_x = Interval(f32(destination.x) - f32(bounds.z - 1u), f32(destination.x) - f32(bounds.x));
+    var span_y = Interval(f32(destination.y) - f32(bounds.w - 1u), f32(destination.y) - f32(bounds.y));
+    if near_tree {
+        span_x = Interval(-span_x.hi, -span_x.lo);
+        span_y = Interval(-span_y.hi, -span_y.lo);
+    }
+    let ray_x = ratio_interval(span_x, radius);
+    let ray_y = ratio_interval(span_y, radius);
     let first = vec2<f32>(ray_x.lo, ray_y.lo);
     let last = vec2<f32>(ray_x.hi, ray_y.hi);
     // `near_eclipse` shortens rays to the aperture, by at most the longest one.
@@ -3679,19 +3691,19 @@ fn surface_eclipse_node(node: IntegralNode, index: u32, bounds: vec4<u32>, desti
     if surface.x >= 1.0 && surface.z - surface.y <= max(abs(surface.y), 1.0) * ECLIPSE_AGREE_FULL { return 1.0; }
     if radius.hi > radius.lo * ECLIPSE_NODE_COC_RANGE { return -1.0; }
     let footprint = node_side(node) * max(abs(range.x), abs(range.y)) / radius.lo;
-    if footprint > ECLIPSE_NODE_FOOTPRINT && (footprint > ECLIPSE_SMOOTH_FOOTPRINT || !is_smooth_far(node, index)) { return -1.0; }
+    if footprint > ECLIPSE_NODE_FOOTPRINT && (footprint > ECLIPSE_SMOOTH_FOOTPRINT || !is_smooth(node, index, near_tree)) { return -1.0; }
     let offset = 0.5 * vec2<f32>(bounds.xy + bounds.zw - vec2<u32>(1u)) - center;
-    let ray = -offset / max(0.5 * (radius.lo + radius.hi), length(offset));
+    let ray = select(-offset, offset, near_tree) / max(0.5 * (radius.lo + radius.hi), length(offset));
     return surface_eclipse(center + vec2<f32>(0.5), ray, range, max(log2(footprint) - 1.0, 0.0), layer);
 }
 
-// Whether the pixels of a far node are valid and have nearly one colour, in a
+// Whether the pixels of a node are valid and have nearly one colour, in a
 // frame whose trees carry deviations. Black nodes are not, as in `is_edge_disk`.
-fn is_smooth_far(node: IntegralNode, index: u32) -> bool {
+fn is_smooth(node: IntegralNode, index: u32, near_tree: bool) -> bool {
     if STREAMED || arrayLength(&far_nodes) <= tree_length() { return false; }
     if node.occupied_area < EDGE_MIN_VALID * node_side(node) * node_side(node) { return false; }
     let color = node.weighted_premul.xyz;
-    return node_deviation(index, false) < EDGE_MAX_VARIATION * max(max(color.x, color.y), color.z);
+    return node_deviation(index, near_tree) < EDGE_MAX_VARIATION * max(max(color.x, color.y), color.z);
 }
 
 // Hidden fraction of a far source hidden in part by a far and by a near
@@ -3714,7 +3726,7 @@ fn combine_hidden_again(far: f32, near: f32) -> f32 {
 fn far_source_hidden(destination: vec2<u32>, offset: vec2<f32>, coc: f32, occlusion: FarOcclusion) -> vec2<f32> {
     let far = far_pixel_hidden(coc, offset, occlusion);
     if !ECLIPSED || (far >= 1.0 && !occlusion.again) { return vec2<f32>(far); }
-    let near = near_eclipse(destination, offset, coc, occlusion.eclipse);
+    let near = near_eclipse(destination, offset, coc, occlusion.eclipse, 1.0);
     return vec2<f32>(select(combine_hidden(far, near), combine_hidden_again(far, near), occlusion.again), far);
 }
 
@@ -3839,7 +3851,7 @@ fn far_hidden_step(node: IntegralNode, index: u32, bounds: vec4<u32>, destinatio
     let far = far_node_hidden(node, bounds, destination, occlusion);
     var hidden = far;
     if ECLIPSED && (far < 1.0 || occlusion.again) {
-        let near = near_eclipse_node(node, index, bounds, destination, occlusion.eclipse);
+        let near = near_eclipse_node(node, index, bounds, destination, occlusion.eclipse, false);
         hidden = select(combine_hidden(far, near), combine_hidden_again(far, near), occlusion.again);
     }
     if node.weighted_valid <= 0.0 || hidden == 0.0 { return step; }
@@ -3909,6 +3921,120 @@ fn far_hidden_integral(destination: vec2<u32>, occlusion: FarOcclusion, origin: 
     if occlusion.state == FAR_UNOCCLUDED && !has_eclipse(occlusion.eclipse) { return LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0)); }
     let sums = far_walk(FAR_WALK_HIDDEN, destination, occlusion, origin, extent);
     return LensIntegral(sums.premul, sums.valid, sums.cover);
+}
+
+// Rays over the aperture that tell how much of it the picture layers in front leave open.
+const OPEN_RAYS: u32 = 256u;
+// Angle in radians between two rays of the spiral, which spreads them evenly.
+const GOLDEN_ANGLE: f32 = 2.39996323;
+
+// Ray `index` of `OPEN_RAYS`, as its place in the unit disc.
+fn open_ray(index: u32) -> vec2<f32> {
+    let angle = f32(index) * GOLDEN_ANGLE;
+    return sqrt((f32(index) + 0.5) / f32(OPEN_RAYS)) * vec2<f32>(cos(angle), sin(angle));
+}
+
+// Part of the aperture at `destination` that the picture layers of CoC `eclipse` in front leave open.
+fn open_aperture(destination: vec2<u32>, eclipse: vec2<f32>) -> f32 {
+    let radius = max(settings.radius.x, 1.0);
+    var open = vec2<f32>(0.0);
+    for (var index = 0u; index < OPEN_RAYS; index++) {
+        let offset = open_ray(index) * radius;
+        let weight = aperture_weight(destination, offset, radius, 1.0).w;
+        if weight > 0.0 { open += weight * vec2<f32>(1.0 - near_eclipse(destination, -offset, radius, eclipse, 1.0), 1.0); }
+    }
+    return open.x / max(open.y, 1.0e-9);
+}
+
+// Weighted front sources that the picture layers of CoC `eclipse` in front hide, in the units of the front gather.
+// Walks the near tree as `far_hidden_integral` walks the far one.
+fn front_hidden_integral(destination: vec2<u32>, eclipse: vec2<f32>, origin: vec2<u32>, extent: vec2<u32>) -> LensIntegral {
+    var result = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+    if extent.x == 0u || extent.y == 0u { return result; }
+    let single = extent.x == 1u && extent.y == 1u;
+    let count = select(tree_length(), 0u, single);
+    if single { result = front_leaf_hidden(vec2<u32>(0u), -1.0, destination, eclipse, origin); }
+    var reference = 0u;
+    while reference < count {
+        let node = load_node(reference, true);
+        let bounds = node.bounds + vec4<u32>(origin, origin);
+        var spread = 1.0;
+        if !PLAIN_CIRCLE { spread = node_spread(node, reference, true); }
+        let reached = aperture_node_class_for(bounds, destination, node.coc_min, node.coc_max, 1.0, 1.0, CHANNEL_MASK, spread);
+        var hidden = 0.0;
+        if node.weighted_valid > 0.0 && reached.empty_mask != CHANNEL_MASK {
+            hidden = near_eclipse_node(node, reference, bounds, destination, eclipse, true);
+        }
+        if hidden == 0.0 {
+            reference = node.subtree_end;
+            continue;
+        }
+        if reached.accept_mask == CHANNEL_MASK && hidden > 0.0 {
+            var dirt = vec4<f32>(1.0);
+            if has_dirt() { dirt = dirt_node(bounds, destination, node.coc_min, node.coc_max, 1.0, spread); }
+            if dirt.w > 0.0 {
+                result.premul += node.weighted_premul * reached.coefficient * hidden * dirt;
+                result.valid += node.weighted_valid * reached.coefficient * hidden;
+                reference = node.subtree_end;
+                continue;
+            }
+        }
+        if hidden > 0.0 && is_edge_disk(node, reference, true) {
+            let weights = edge_weights(node, edge_coc(node), 1.0, destination, CHANNEL_MASK);
+            if weights.x >= 0.0 {
+                result.premul += node.weighted_premul * weights * hidden * dirt_even_node(node, origin, destination, 1.0);
+                result.valid += node.weighted_valid * weights * hidden;
+                reference = node.subtree_end;
+                continue;
+            }
+        }
+        for (var child = 0u; child < 4u; child++) {
+            if has_leaf(node, child) {
+                result = add_integrals(result, front_leaf_hidden(leaf_position(node, child), hidden, destination, eclipse, origin));
+            }
+        }
+        reference += 1u;
+    }
+    return result;
+}
+
+// Hidden part of the front leaf at `local`; `known` is the hidden fraction of its node, or -1.
+fn front_leaf_hidden(local: vec2<u32>, known: f32, destination: vec2<u32>, eclipse: vec2<f32>, origin: vec2<u32>) -> LensIntegral {
+    let leaf = disk_leaf(local, origin, destination, 1.0, 1.0, true, CHANNEL_MASK);
+    if all(leaf.valid <= vec4<f32>(0.0)) { return leaf; }
+    var hidden = known;
+    if hidden < 0.0 {
+        // A source in front of focus has its light cross over, so its rays run the other way than those from behind.
+        let offset = vec2<f32>(local + origin) - vec2<f32>(destination);
+        hidden = near_eclipse(destination, -offset, load_integral_pixel(local, true).coc, eclipse, 1.0);
+    }
+    return LensIntegral(leaf.premul * hidden, leaf.valid * hidden, vec4<f32>(0.0));
+}
+
+// The front sources that the picture layers in front leave visible, and the part of the aperture that they leave open.
+struct SeenFront {
+    front: LensIntegral,
+    open: f32,
+};
+
+// Takes the `hidden` sources out of the `front` ones, with `open` of the aperture left. Where next to nothing is left
+// the difference is noise, and nothing of it shows either, so the front stays as it is.
+fn seen_front(front: LensIntegral, hidden: LensIntegral, open: f32) -> SeenFront {
+    let trust = smoothstep(FAR_HIDDEN_RESIDUE, FAR_HIDDEN_TRUSTED, open);
+    return SeenFront(
+        LensIntegral(front.premul - trust * hidden.premul, max(front.valid - trust * hidden.valid, vec4<f32>(0.0)), front.presence),
+        mix(1.0, open, trust),
+    );
+}
+
+// `seen_front` of the `front` sources that the tree at `origin` holds for `destination`. With `filled` they fill the
+// aperture, and what is left of them tells how much of it is open.
+fn cut_front(front: LensIntegral, destination: vec2<u32>, origin: vec2<u32>, extent: vec2<u32>, filled: bool) -> SeenFront {
+    let eclipse = near_eclipse_range(destination);
+    if !has_eclipse(eclipse) { return SeenFront(front, 1.0); }
+    let hidden = front_hidden_integral(destination, eclipse, origin, extent);
+    if filled { return seen_front(front, hidden, 1.0 - hidden.valid.w / max(front.valid.w, 1.0e-6)); }
+    return seen_front(front, hidden, open_aperture(destination, eclipse));
 }
 
 fn add_integrals(a: LensIntegral, b: LensIntegral) -> LensIntegral {
@@ -4132,7 +4258,13 @@ fn exact_pixel(position: vec2<u32>) -> vec4<f32> {
     }
     let occupancy = potential.premul / max(potential.valid, vec4<f32>(1.0e-6));
     let blend = front_interior_blend(occupancy);
-    let denominator = potential.valid * (vec4<f32>(1.0) - blend) + front.valid * blend;
+    var open = 1.0;
+    if LAYERED && front.valid.w > 0.0 {
+        let seen = cut_front(front, position, vec2<u32>(0u), settings.frame.xy, all(blend >= vec4<f32>(1.0)));
+        front = seen.front;
+        open = seen.open;
+    }
+    let denominator = potential.valid * open * (vec4<f32>(1.0) - blend) + front.valid * blend;
     var front_result = front.premul / max(denominator, vec4<f32>(1.0e-6));
     let front_alpha = channel_alpha(front_result.w, front.valid / max(denominator, vec4<f32>(1.0e-6)));
     let front_alpha_sum = front_result.w;
@@ -4150,7 +4282,7 @@ fn exact_pixel(position: vec2<u32>) -> vec4<f32> {
     let local_alpha = channel_alpha(local_result.w, local_denominator);
     local_result /= max(local_alpha, vec4<f32>(1.0));
     local_result.w = clamp(local_result.w, 0.0, 1.0);
-    let local_share = local_share_beside_front(local.split_front, denominator.w, front_alpha_sum);
+    let local_share = local_share_beside_front(local.split_front * open, denominator.w, front_alpha_sum);
     local_result *= local_share;
 
     var far_background: vec4<f32>;
@@ -4580,7 +4712,10 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
         }
         occlusion = far_shallow_occlusion(occlusion, deeper, deeper_share);
     }
-    if center_blur > 0.0 { occlusion.eclipse = near_eclipse_range(destination); }
+    if center_blur > 0.0 || LAYERED { occlusion.eclipse = near_eclipse_range(destination); }
+    let cuts_front = LAYERED && has_eclipse(occlusion.eclipse);
+    var hidden_front = LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+    var open_area = 0.0;
     // A foreground disc lies shifted by its phase (`disc_phase`); a pattern centred on the destination left part of
     // it unsampled and drew the near blur up to a pixel off Accurate's.
     let near_phase = disc_phase(1.0) * near_radius / pixel_aspect_scale();
@@ -4607,6 +4742,7 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
                 let potential = astigmatic_disc_weight(warped, near_radius, near_radius, footprint, destination, near_offset) * area_weight;
                 available_area += potential;
                 occupied_area += potential * (sample.valid * front_fraction);
+                if cuts_front { open_area += potential.w * (1.0 - near_eclipse(destination, -near_offset, near_radius, occlusion.eclipse, 1.0)); }
                 if astigmatic || length(near_offset * pixel_aspect_scale()) <= SUPPORT_REACH {
                     let support = astigmatic_disc_weight(warped, 2.0, near_radius, 1.0, destination, near_offset) * area_weight;
                     support_weight += support;
@@ -4622,6 +4758,11 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
                 local_weight += local;
                 front_sum += color * front;
                 front_weight += front;
+                if cuts_front && front_fraction > 0.0 {
+                    let hidden = near_eclipse(destination, -near_offset, optical_radius, occlusion.eclipse, 1.0);
+                    hidden_front.premul += color * front * hidden;
+                    hidden_front.valid += front * hidden;
+                }
                 if front_fraction < 1.0 { split_front += vec2<f32>(sample.color.w, 1.0) * front.w; }
             }
         }
@@ -4667,6 +4808,13 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
     if front_weight.w > 0.0 && available_area.w > 0.0 {
         let occupancy = occupied_area / max(available_area, vec4<f32>(1.0e-6));
         let fill = front_interior_blend(occupancy);
+        if cuts_front {
+            let seen = seen_front(LensIntegral(front_sum, front_weight, vec4<f32>(0.0)), hidden_front, open_area / available_area.w);
+            front_sum = seen.front.premul;
+            front_weight = seen.front.valid;
+            available_area *= seen.open;
+            split_front *= seen.open;
+        }
         let denominator = available_area * (vec4<f32>(1.0) - fill) + front_weight * fill;
         front_result = front_sum / max(denominator, vec4<f32>(1.0e-6));
         let front_alpha_sum = front_result.w;
@@ -4832,7 +4980,10 @@ fn adaptive_convolution_stream_high(@builtin(global_invocation_id) gid: vec3<u32
     let base = stream_output_index(local);
     let destination = stream.destination_origin + local;
     if stream.phase == 0u {
-        let front = integrate_disk(destination, 1.0, 1.0, true, stream.source_origin, stream.source_extent);
+        var front = integrate_disk(destination, 1.0, 1.0, true, stream.source_origin, stream.source_extent);
+        if LAYERED && front.valid.w > 0.0 {
+            front = cut_front(front, destination, stream.source_origin, stream.source_extent, false).front;
+        }
         let probe = stream_far_probe_radius(base);
         if probe > 0.0 {
             let own = far_cover(destination, probe, stream.source_origin, stream.source_extent);
@@ -4910,7 +5061,11 @@ fn adaptive_convolution_stream_high(@builtin(global_invocation_id) gid: vec3<u32
         let potential_valid = stream_read_vec4(base, 36u);
         let occupancy = potential_premul / max(potential_valid, vec4<f32>(1.0e-6));
         let blend = front_interior_blend(occupancy);
-        let denominator = potential_valid * (vec4<f32>(1.0) - blend) + front_valid * blend;
+        var open = 1.0;
+        if LAYERED && potential_valid.w > 0.0 {
+            open = cut_front(LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0)), destination, vec2<u32>(0u), vec2<u32>(0u), false).open;
+        }
+        let denominator = potential_valid * open * (vec4<f32>(1.0) - blend) + front_valid * blend;
         var front_result = front_premul / max(denominator, vec4<f32>(1.0e-6));
         let front_alpha = channel_alpha(front_result.w, front_valid / max(denominator, vec4<f32>(1.0e-6)));
         let front_alpha_sum = front_result.w;
@@ -4931,7 +5086,7 @@ fn adaptive_convolution_stream_high(@builtin(global_invocation_id) gid: vec3<u32
         let local_alpha = channel_alpha(local_result.w, local_denominator);
         local_result /= max(local_alpha, vec4<f32>(1.0));
         local_result.w = clamp(local_result.w, 0.0, 1.0);
-        let split_front = vec2<f32>(output[base + 72u], output[base + 73u]);
+        let split_front = vec2<f32>(output[base + 72u], output[base + 73u]) * open;
         let local_share = local_share_beside_front(split_front, denominator.w, front_alpha_sum);
         local_result *= local_share;
 
@@ -5003,7 +5158,9 @@ struct Disc {
     reach: f32,
     // Smallest and largest foreground CoC that can cut the disc, zero without any.
     front: vec2<f32>,
-    padding: vec2<f32>,
+    // Width in pixels of the light that the disc stands for.
+    width: f32,
+    padding: f32,
 };
 
 struct DiscParams {
@@ -5150,10 +5307,11 @@ fn disc_open_up_to(pixel: vec2<i32>) -> f32 {
 }
 
 // A foreground light belongs to the front layer, one normalised gather in which no near source hides another, so it is
-// always seen. A background light is hidden by nearer surfaces. Behind a blurred foreground it is dimmed by that
-// foreground's transmittance, as the gather composites the front layer over the far one, unless the foreground eclipses
-// its bokeh, which cuts its rays instead. Picture layers in front cut its rays too, and `disc_transmittance` is then
-// divided by what they leave open, since they are composited over the result.
+// always seen, but for the rays that picture layers in front cut. A background light is hidden by nearer surfaces.
+// Behind a blurred foreground it is dimmed by that foreground's transmittance, as the gather composites the front layer
+// over the far one, unless the foreground eclipses its bokeh, which cuts its rays instead. Picture layers in front cut
+// its rays too. They are composited over the result, so with them `disc_transmittance` holds a second value per pixel,
+// after the first ones: one over what they leave open, by which every light gets brighter.
 @compute @workgroup_size(8, 8)
 fn draw_discs(@builtin(global_invocation_id) global: vec3<u32>) {
     let size = disc_params.band.zw;
@@ -5164,8 +5322,10 @@ fn draw_discs(@builtin(global_invocation_id) global: vec3<u32>) {
     let open = disc_open_up_to(vec2<i32>(pixel));
     var front = select(saturate(disc_transmittance[index]), 1.0, ECLIPSED);
     var layers = vec2<f32>(0.0);
+    var gain = 1.0;
     if LAYERED {
-        front = disc_transmittance[index];
+        gain = disc_transmittance[index + size.x * size.y];
+        front = saturate(disc_transmittance[index]) * gain;
         layers = front_layer_ranges(vec2<f32>(pixel), disc_params.front_reach, false);
     }
     var sum = vec3<f32>(0.0);
@@ -5181,7 +5341,9 @@ fn draw_discs(@builtin(global_invocation_id) global: vec3<u32>) {
             if -disc.coc > open {
                 seen *= (1.0 - disc_sharp_hidden(vec2<i32>(pixel), disc.coc)) * (1.0 - disc_far_hidden(vec2<i32>(pixel), distance, disc.coc));
             }
-            if seen > 0.0 { seen *= 1.0 - near_eclipse(pixel, distance, abs(disc.radius), select(disc.front, layers, LAYERED)); }
+            if seen > 0.0 { seen *= 1.0 - near_eclipse(pixel, distance, abs(disc.radius), select(disc.front, layers, LAYERED), disc.width); }
+        } else if LAYERED {
+            seen = gain * (1.0 - near_eclipse(pixel, -distance, abs(disc.radius), layers, disc.width));
         }
         sum += disc.light * weight * seen * dirt_light(pixel + vec2<u32>(u32(DISC_MARGIN)), distance, disc.radius, 1.0).xyz;
     }
