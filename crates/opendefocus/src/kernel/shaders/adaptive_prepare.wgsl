@@ -143,29 +143,28 @@ fn mixture_coverage(color: vec4<f32>, front: vec4<f32>, back: vec4<f32>) -> f32 
     return coverage * (1.0 - smoothstep(EDGE_MIN_RESIDUAL, EDGE_MAX_RESIDUAL, dot(residual, residual) / scale));
 }
 
-// Where the depth levels off on one side of a silhouette, if it does within reach.
-struct EdgeSide { position: vec2<i32>, coc: f32, levelled: bool };
+// Where the depth levels off on one side of a silhouette, if it does within reach, and the steepest rise on the way.
+struct EdgeSide { position: vec2<i32>, coc: f32, levelled: bool, steepest: f32 };
 
 // Follows the depth from `start` along `direction`, in which the CoC rises (`rise_sign` 1) or falls (-1) by about
 // `slope` per pixel, to one pixel past where it levels off, as the first pixel there may still be mixed. Takes at
 // least `least_steps` steps while the CoC does not turn back, and at most `most_steps`.
 fn edge_side(start: vec2<i32>, direction: vec2<i32>, rise_sign: f32, slope: f32, least_steps: i32, most_steps: i32) -> EdgeSide {
     var inside = true;
-    var side = EdgeSide(start, coc_at(start, &inside), false);
-    var steepest = slope;
+    var side = EdgeSide(start, coc_at(start, &inside), false, slope);
     for (var step = 1; step <= most_steps; step += 1) {
         let next = side.position + direction;
         let next_coc = coc_at(next, &inside);
         let rise = (next_coc - side.coc) * rise_sign;
-        steepest = max(steepest, rise);
+        side.steepest = max(side.steepest, rise);
         // The frame ends here, or another surface starts.
-        if (!inside || rise < -EDGE_LEVEL_RATIO * steepest) {
+        if (!inside || rise < -EDGE_LEVEL_RATIO * side.steepest) {
             side.levelled = true;
             return side;
         }
         side.position = next;
         side.coc = next_coc;
-        side.levelled = rise < EDGE_LEVEL_RATIO * steepest;
+        side.levelled = rise < EDGE_LEVEL_RATIO * side.steepest;
         if (side.levelled && step >= least_steps) { return side; }
     }
     return side;
@@ -217,6 +216,10 @@ fn edge_mixture(pixel: vec2<i32>) -> EdgeMixture {
     let front = edge_side(pixel + direction * steps, direction, 1.0, steepest, 1, EDGE_LEVEL_REACH - steps);
     let back = edge_side(pixel, -direction, -1.0, steepest, EDGE_BAND + 1 - steps, EDGE_LEVEL_REACH);
     if (!front.levelled || !back.levelled || all(back.position == pixel)) { return result; }
+    // Against the step further out, the depth is level on both sides of this pixel: it lies beside a bump on the surface
+    // in front, a few pixels from the silhouette, and not on the silhouette itself.
+    let outward_rise = own_coc - coc[pixel_index(u32(pixel.x - direction.x), u32(pixel.y - direction.y))];
+    if (max(steepest, outward_rise) < EDGE_LEVEL_RATIO * back.steepest) { return result; }
     // A filtered depth puts the pixel between both sides, about halfway at the silhouette.
     let coc_step = max(front.coc - own_coc, 0.5 * (front.coc - back.coc));
     if (coc_step < EDGE_COC_STEP * front_distance) { return result; }
@@ -234,7 +237,7 @@ fn edge_mixture(pixel: vec2<i32>) -> EdgeMixture {
     for (var step = 0; step < steps; step += 1) {
         coverage = min(coverage, mixture_coverage(source_at(pixel + direction * step), front_color, result.back));
     }
-    if (!glows && own_coc - coc[pixel_index(u32(pixel.x - direction.x), u32(pixel.y - direction.y))] < EDGE_LEVEL_RATIO * steepest) {
+    if (!glows && outward_rise < EDGE_LEVEL_RATIO * steepest) {
         // Where the depth is not filtered, an antialiased pixel is the last mixed one. The same colour further out is
         // an object of the background. Its edge may cross the silhouette, so straight outward is not enough.
         var outward = 0.0;
