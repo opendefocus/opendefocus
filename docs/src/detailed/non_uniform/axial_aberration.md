@@ -2,7 +2,11 @@
 Axial aberration, or also called *longitudinal aberration* is an artifact that occurs depending on the focus distance. It inverts the chromatic aberration depending on if it is in the near, or far field. Most often this is a combination of purple and green.
 
 ## Example image of effect
-Notice the aberration that changes depending on the near and far field.
+A string of lanterns hangs from close to the camera, past the wizard, to far behind the pier. In front of the focus the lanterns get red rims, at the focus they are sharp, and behind it the rims are green and blue:
+
+![Lanterns behind and in front of the focus](../../assets/lanterns_axial_aberration.jpg)
+
+On a photo with the three pairs of colours. Notice the aberration that changes depending on the near and far field.
 
 ![Axial aberration green purple](../../assets/axial_aberration_greenpurple.jpg)
 ![Axial aberration blue yellow](../../assets/axial_aberration_blueyellow.jpg)
