@@ -696,7 +696,9 @@ fn quad_coma(position: vec2<u32>, quad: LeafQuad, x: vec4<f32>, y: vec4<f32>, ra
 const SPHERICAL_K_MAX: f32 = 0.15;
 const SPHERICAL_FADE_FROM: f32 = 2.0;
 const SPHERICAL_FADE_TO: f32 = 8.0;
-const SPHERICAL_NEWTON_STEPS: u32 = 3u;
+// Fits the start of the pupil radius: the profile is then within 0.07 % after one step, and within 0.01 % up to an
+// amount of 0.75.
+const SPHERICAL_START_FIT: f32 = 14.32;
 // Largest error of weighing a node by its mean profile that the node's own colour variation can cause, relative to
 // the weight; ARCHITECTURE.md has the measured error.
 const SPHERICAL_NODE_TOLERANCE: f32 = 0.001;
@@ -716,16 +718,15 @@ fn spherical_k(radius: f32) -> f32 {
     return SPHERICAL_K_MAX * lens.spherical_amount * select(-1.0, 1.0, radius > 0.0) * pattern_fade(radius);
 }
 
-// The pupil radius that lands at the share `t` (0 to 1) of the disc radius. The start is exact at the centre and at
-// the rim, which saves a step.
+// The pupil radius that lands at the share `t` (0 to 1) of the disc radius, from one Halley step. The start is exact at
+// the centre and at the rim. Every weight solves this, so a step more costs a tenth of the frame.
 fn spherical_pupil_radius(t: f32, k: f32) -> f32 {
     let target_radius = t * (1.0 + 2.0 * k);
-    var rho = target_radius / (1.0 + 2.0 * k * t * t);
-    for (var i = 0u; i < SPHERICAL_NEWTON_STEPS; i++) {
-        let rho2 = rho * rho;
-        rho -= (rho * (1.0 + 2.0 * k * rho2) - target_radius) / (1.0 + 6.0 * k * rho2);
-    }
-    return rho;
+    let t2 = t * t;
+    let rho = target_radius / (1.0 + 2.0 * k * t2 * (1.0 + SPHERICAL_START_FIT * k * (1.0 - t2)));
+    let excess = rho * (1.0 + 2.0 * k * rho * rho) - target_radius;
+    let slope = 1.0 + 6.0 * k * rho * rho;
+    return rho - excess * slope / (slope * slope - 6.0 * k * rho * excess);
 }
 
 fn spherical_profile(u: f32, k: f32) -> f32 {

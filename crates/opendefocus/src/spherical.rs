@@ -6,25 +6,23 @@
 /// the pupil from folding, so the map from pupil radius to disc radius stays monotone.
 pub const SPHERICAL_K_MAX: f32 = 0.15;
 #[cfg(test)]
-/// Newton steps that solve the pupil radius from the disc radius, from the start `u (1 + 2 k) / (1 + 2 k u^2)`,
-/// which is exact at the centre and at the rim.
-pub const SPHERICAL_NEWTON_STEPS: u32 = 3;
+/// Fits the start of the pupil radius between the centre and the rim, where it is exact, over the whole range of `k`.
+pub const SPHERICAL_START_FIT: f32 = 14.32;
 /// Radius in full-size pixels below which a disc keeps its plain profile. The rim of the profile is a few percent
 /// of the radius wide, which pixels sample poorly on small discs.
 pub const SPHERICAL_FADE_FROM: f32 = 2.0;
 #[cfg(test)]
 /// Returns the pupil radius `rho` that lands at the share `u` (0 to 1) of the disc radius for the coefficient `k`:
-/// the root of `rho + 2 k rho^3 = u (1 + 2 k)` from `SPHERICAL_NEWTON_STEPS` Newton steps.
+/// the root of `rho + 2 k rho^3 = u (1 + 2 k)`, from one Halley step.
 #[must_use]
 pub fn pupil_radius(u: f32, k: f32) -> f32 {
     let u = u.clamp(0.0, 1.0);
     let target = u * (1.0 + 2.0 * k);
-    let mut rho = target / (1.0 + 2.0 * k * u * u);
-    for _ in 0..SPHERICAL_NEWTON_STEPS {
-        let rho2 = rho * rho;
-        rho -= (rho * (1.0 + 2.0 * k * rho2) - target) / (1.0 + 6.0 * k * rho2);
-    }
-    rho
+    let u2 = u * u;
+    let rho = target / (1.0 + 2.0 * k * u2 * (1.0 + SPHERICAL_START_FIT * k * (1.0 - u2)));
+    let excess = rho * (1.0 + 2.0 * k * rho * rho) - target;
+    let slope = 1.0 + 6.0 * k * rho * rho;
+    rho - excess * slope / (slope * slope - 6.0 * k * rho * excess)
 }
 
 #[cfg(test)]
@@ -63,15 +61,31 @@ mod tests {
     }
 
     #[test]
-    /// The Newton steps leave a residual far below a pixel of a large disc, and the pupil stays inside the disc.
-    fn newton_solves_the_pupil_radius() {
+    /// One step gives the profile of the exact root, found by bisection, and the pupil stays inside the disc.
+    fn one_step_solves_the_pupil_radius() {
+        /// Largest error of the profile, relative to it, at the ends of the range and up to an amount of 0.5.
+        const LIMITS: [f64; 2] = [1.0e-3, 5.0e-5];
         for k in EXTREMES {
+            let limit = LIMITS[usize::from(k.abs() < SPHERICAL_K_MAX)];
+            let exact_k = f64::from(k);
             for step in 0..=1000 {
                 let u = step as f32 / 1000.0;
-                let rho = pupil_radius(u, k);
-                let residual = rho + 2.0 * k * rho.powi(3) - u * (1.0 + 2.0 * k);
-                assert!(residual.abs() < 1.0e-5, "k {k} u {u}: residual {residual}");
-                assert!((0.0..=1.0 + 1.0e-5).contains(&rho));
+                let target = f64::from(u) * (1.0 + 2.0 * exact_k);
+                let (mut low, mut high) = (0.0_f64, 1.0_f64);
+                for _ in 0..60 {
+                    let middle = f64::midpoint(low, high);
+                    if middle + 2.0 * exact_k * middle.powi(3) < target {
+                        low = middle;
+                    } else {
+                        high = middle;
+                    }
+                }
+                let rho2 = low * low;
+                let exact = (1.0 + 2.0 * exact_k).powi(2)
+                    / ((1.0 + 2.0 * exact_k * rho2) * (1.0 + 6.0 * exact_k * rho2));
+                let error = (f64::from(profile(u, k)) / exact - 1.0).abs();
+                assert!(error < limit, "k {k} u {u}: {error}");
+                assert!((0.0..=1.0 + 1.0e-5).contains(&pupil_radius(u, k)));
             }
         }
     }
