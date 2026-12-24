@@ -14,6 +14,7 @@ fn test_failed_file_load_preserves_inputs() -> Result<()> {
         image: Some(source.clone()),
         depth: Some(depth.clone()),
         filter: Some(source.clone()),
+        lens_dirt: Some(source.clone()),
         ..Default::default()
     };
     let result = tokio::runtime::Runtime::new()?.block_on(async {
@@ -21,11 +22,13 @@ fn test_failed_file_load_preserves_inputs() -> Result<()> {
             Job::Image(path.clone()),
             Job::Depth(path.clone()),
             Job::Filter(path.clone()),
+            Job::LensDirt(path.clone()),
         ] {
             assert!(processor.process(job).await.is_err());
             assert_eq!(processor.image.as_ref(), Some(&source));
             assert_eq!(processor.depth.as_ref(), Some(&depth));
             assert_eq!(processor.filter.as_ref(), Some(&source));
+            assert_eq!(processor.lens_dirt.as_ref(), Some(&source));
         }
         Ok(())
     });

@@ -364,6 +364,13 @@ fn validate_lens_effects(lens: &datamodel::non_uniform::Settings) -> Result<()> 
     if lens.shimmer.enable && !(lens.shimmer.scale.is_finite() && lens.shimmer.scale > 0.0) {
         return reject("shimmer scale must be positive");
     }
+    let dirt = &lens.lens_dirt;
+    if dirt.enable && !(dirt.amount.is_finite() && dirt.shift.is_finite()) {
+        return reject("lens dirt amount and shift must be finite");
+    }
+    if dirt.enable && !(dirt.size.is_finite() && dirt.size > 0.0) {
+        return reject("lens dirt size must be positive");
+    }
     if lens.field_curvature.enable && !lens.field_curvature.amount.is_finite() {
         return reject("field curvature amount must be finite");
     }

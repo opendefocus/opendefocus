@@ -545,6 +545,21 @@ impl Viewer {
                 .add(egui::DragValue::new(&mut shimmer.seed).prefix("shimmer seed "))
                 .changed();
         });
+        section(ui, "Lens dirt");
+        self.lens_dirt_slot(ui);
+        let non_uniform = &mut self.settings.non_uniform;
+        let dirt = &mut non_uniform.lens_dirt;
+        changed |= ui
+            .add_enabled(
+                self.lens_dirt_name.is_some(),
+                egui::Checkbox::new(&mut dirt.enable, "Enable lens dirt"),
+            )
+            .changed();
+        ui.add_enabled_ui(dirt.enable, |ui| {
+            changed |= slider(ui, &mut dirt.amount, 0.0..=1.0, "dirt amount");
+            changed |= slider(ui, &mut dirt.size, 0.05..=2.0, "dirt size");
+            changed |= slider(ui, &mut dirt.shift, -2.0..=2.0, "dirt shift");
+        });
         section(ui, "Field curvature");
         let curvature = &mut non_uniform.field_curvature;
         changed |= ui

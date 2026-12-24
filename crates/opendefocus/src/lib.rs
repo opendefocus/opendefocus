@@ -17,6 +17,9 @@ mod iris;
 #[cfg(feature = "wgpu")]
 /// Embedded WGSL shader sources and the kernel constants that name them.
 mod kernel;
+#[cfg(feature = "wgpu")]
+/// The image of the dirt on the front glass, at every size.
+mod lens_dirt;
 /// Distances from the lens centre.
 mod lens_field;
 /// Ready-made lens looks.

@@ -19,6 +19,7 @@ impl std::error::Error for UnknownEnumValue {}
 mod coma;
 mod field_curvature;
 mod focus_tilt;
+mod lens_dirt;
 mod shimmer;
 mod spherical_aberration;
 mod vectors;

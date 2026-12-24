@@ -50,6 +50,9 @@ pub fn settings(args: &Args) -> Result<Settings> {
     if args.bokeh.is_some() {
         settings.render.filter.set_mode(FilterMode::Image);
     }
+    if args.lens_dirt.is_some() {
+        settings.non_uniform.lens_dirt.enable = true;
+    }
     settings.render.use_gpu_if_available = true;
     validate(&settings)?;
     ensure!(

@@ -121,6 +121,12 @@ pub const GROUPS: &[GroupDef] = &[
         parent: Some("nonUniform"),
     },
     GroupDef {
+        name: "lensDirt",
+        label: "Lens Dirt",
+        page: "pageNonUniform",
+        parent: Some("nonUniform"),
+    },
+    GroupDef {
         name: "fieldCurvature",
         label: "Field Curvature",
         page: "pageNonUniform",

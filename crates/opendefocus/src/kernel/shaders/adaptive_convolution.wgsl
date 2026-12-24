@@ -53,6 +53,9 @@ struct ConvolveSettings {
     catseye_start: f32,
     catseye_slope: f32,
     catseye_edge: f32,
+    dirt_amount: f32,
+    dirt_size: f32,
+    dirt_shift: f32,
 };
 
 // Stored sums of a tree node. Where it lies is in `topology`, which the near
@@ -167,6 +170,9 @@ struct Interval {
 // Mip chains of the shimmer pattern at the softness of the frame, a layer per size of disc, and its repeating sampler, or placeholders without shimmer.
 @group(0) @binding(20) var shimmer_pattern: texture_2d_array<f32>;
 @group(0) @binding(21) var shimmer_sampler: sampler;
+// Mip chain of the dirt on the front glass, its transmission in red, green and blue and in alpha how much that varies inside the texel, and its mirroring sampler, or placeholders without dirt.
+@group(0) @binding(28) var dirt_image: texture_2d<f32>;
+@group(0) @binding(29) var dirt_sampler: sampler;
 
 override PLAIN_CIRCLE: bool = false;
 override FUSED_CAPPED_CIRCLE: bool = false;
@@ -196,12 +202,13 @@ const NON_UNIFORM_SPHERICAL: u32 = 0x200u;
 const NON_UNIFORM_SHIMMER: u32 = 0x400u;
 const NON_UNIFORM_COMA: u32 = 0x800u;
 const NON_UNIFORM_CATSEYE_VARIES: u32 = 0x1000u;
+const NON_UNIFORM_DIRT: u32 = 0x2000u;
 
 // Simple disc, inverted foreground, non-uniform effects, axial aberration and monochrome apertures.
 const SPECIALIZED_LENS_BITS: u32 = 0x13au;
-// Catseye, astigmatism, barndoors, spherical aberration, shimmer and coma enabled, astigmatism turned, and a catseye that
-// varies.
-const SPECIALIZED_NON_UNIFORM_BITS: u32 = 0x1f31u;
+// Catseye, astigmatism, barndoors, spherical aberration, shimmer and coma enabled, astigmatism turned, a catseye that
+// varies, and lens dirt.
+const SPECIALIZED_NON_UNIFORM_BITS: u32 = 0x3f31u;
 const NON_UNIFORM_ASTIGMATISM_TURNED: u32 = 0x100u;
 
 fn lens_flags() -> u32 {
@@ -810,6 +817,90 @@ fn shimmer_parts(position: vec2<u32>, distance: vec2<f32>, coc: f32, side: f32) 
     let larger = textureSampleLevel(shimmer_pattern, shimmer_sampler, uv, i32(ceil(layer)), lod).xy;
     let texel = mix(smaller, larger, fract(layer));
     return vec2<f32>(1.0 + strength * (texel.x - 1.0), strength * lens.shimmer_color * texel.y);
+}
+
+// Lens dirt: the image of the front glass, seen by every ray where it passes the glass. That is where the ray passes the
+// pupil, moved towards the light by its place in the frame, so each light shows its own part. Dirt blocks light, so it
+// weighs the colour sums alone: dividing by weights that carry it would cancel it.
+// Largest error of weighing a node by its mean transmission, relative to its sum, the colour variation that an even
+// node counts with, as the filtered image reaches past the borders of the node, and the largest difference in fade over
+// the node's radii; ARCHITECTURE.md has the measured errors.
+const DIRT_NODE_TOLERANCE: f32 = 0.003;
+const DIRT_EVEN_SPREAD: f32 = 0.1;
+const DIRT_FADE_RANGE: f32 = 0.02;
+
+fn has_dirt() -> bool { return !PLAIN_CIRCLE && (non_uniform_flags() & NON_UNIFORM_DIRT) != 0u; }
+
+// What the glass lets through of the red, green and blue light of a source at `distance` from `position` for its signed
+// `coc`, averaged over a square of `side` source pixels, and in the last component how much that varies inside it.
+fn dirt_transmission(position: vec2<u32>, distance: vec2<f32>, coc: f32, side: f32) -> vec4<f32> {
+    let clean = vec4<f32>(1.0, 1.0, 1.0, 0.0);
+    let strength = lens.dirt_amount * pattern_fade(coc);
+    if strength <= 0.0 { return clean; }
+    let aspect = pixel_aspect_scale();
+    let source = vec2<f32>(lens.full_region.xy) + vec2<f32>(position) + vec2<f32>(0.5) + distance;
+    let shift = (source - lens.center) * aspect / coma_half_diagonal() * lens.dirt_shift;
+    var ray = distance;
+    if has_astigmatism() || has_coma() { ray += non_uniform(position, distance, coc).offset; }
+    ray *= aspect * lens.dirt_size;
+    let radii = axial_radii(coc);
+    var texel = dirt_texel(ray, shift, radii.x, side);
+    if any(radii.yz != radii.xx) {
+        // Each colour has its own disc, and so its own place on the glass.
+        let green = dirt_texel(ray, shift, radii.y, side);
+        let blue = dirt_texel(ray, shift, radii.z, side);
+        texel = vec4<f32>(texel.x, green.y, blue.z, max(texel.w, max(green.w, blue.w)));
+    }
+    return mix(clean, texel, strength);
+}
+
+// The image where the ray at `ray` in a disc of signed `radius` passes it, `shift` from its middle. Half its shorter side
+// is one unit. In front of focus the rays have crossed, which turns the image by half a turn; a 2D frame lies on no side.
+fn dirt_texel(ray: vec2<f32>, shift: vec2<f32>, radius: f32, side: f32) -> vec4<f32> {
+    let size = vec2<f32>(textureDimensions(dirt_image));
+    let unit = 0.5 * min(size.x, size.y);
+    let reach = max(abs(radius), 0.5);
+    let turned = radius > 0.0 && (lens_flags() & GLOBAL_IS_2D) == 0u;
+    let at = ray / select(-reach, reach, turned) + shift;
+    let texels = side * lens.dirt_size * unit / reach;
+    return textureSampleLevel(dirt_image, dirt_sampler, vec2<f32>(0.5) + at * unit / size, log2(max(texels, 1.0)));
+}
+
+// `dirt_transmission` as factors of the colour channels; alpha keeps its share.
+fn dirt_light(position: vec2<u32>, distance: vec2<f32>, coc: f32, side: f32) -> vec4<f32> {
+    if !has_dirt() { return vec4<f32>(1.0); }
+    return vec4<f32>(dirt_transmission(position, distance, coc, side).xyz, 1.0);
+}
+
+// `dirt_light` of a whole node, whose last component is zero where one factor errs too much: where the dirt varies
+// inside the node, the more the more its colour varies as well (`spread`, a share of its sum), or fades in across it.
+fn dirt_node(bounds: vec4<u32>, destination: vec2<u32>, coc_min: f32, coc_max: f32, sign_value: f32, spread: f32) -> vec4<f32> {
+    if !has_dirt() { return vec4<f32>(1.0); }
+    let extent = vec2<f32>(bounds.zw - bounds.xy);
+    let middle = 0.5 * (vec2<f32>(bounds.xy) + vec2<f32>(bounds.zw - vec2<u32>(1u))) - vec2<f32>(destination);
+    // A range of radii moves the ray over the glass as a wider node does.
+    let side = max(extent.x, extent.y) + length(middle) * (coc_max - coc_min) / max(coc_min, 0.5);
+    let light = dirt_transmission(destination, middle, 0.5 * (coc_min + coc_max) * sign_value, side);
+    let errs = (spread + DIRT_EVEN_SPREAD) * light.w > DIRT_NODE_TOLERANCE
+        || lens.dirt_amount * (pattern_fade(coc_max) - pattern_fade(coc_min)) > DIRT_FADE_RANGE;
+    return vec4<f32>(light.xyz, select(1.0, 0.0, errs));
+}
+
+// `dirt_light` of a node whose colour hardly varies, weighed as one.
+fn dirt_even_node(node: IntegralNode, origin: vec2<u32>, destination: vec2<u32>, sign_value: f32) -> vec4<f32> {
+    if !has_dirt() { return vec4<f32>(1.0); }
+    return vec4<f32>(dirt_node(node.bounds + vec4<u32>(origin, origin), destination, node.coc_min, node.coc_max, sign_value, 0.0).xyz, 1.0);
+}
+
+// The `weights` of the four pixels of `quad` per channel (columns), dimmed by the dirt.
+fn dirt_quad(quad: LeafQuad, weights: mat4x4<f32>, sign_value: f32, destination: vec2<u32>) -> mat4x4<f32> {
+    if !has_dirt() { return weights; }
+    var light: mat4x4<f32>;
+    for (var i = 0u; i < 4u; i++) {
+        light[i] = dirt_light(destination, vec2<f32>(quad.dx[i], quad.dy[i]), sign_value * quad.coc[i], 1.0);
+    }
+    let factors = transpose(light);
+    return mat4x4<f32>(weights[0] * factors[0], weights[1] * factors[1], weights[2] * factors[2], weights[3]);
 }
 
 // Share of the catseye from which its mask is fully there. Below it the mask fades in, as its soft rim would otherwise
@@ -1480,7 +1571,7 @@ fn spherical_node_class(plain: NodeClass, bounds: vec4<u32>, destination: vec2<u
 // Share of the summed colour of `node` that varies across it, for `spherical_node_class`: its deviation over its
 // sum, where the trees carry deviations and every pixel is valid; otherwise all of it. `shimmer_node_class` takes it too.
 fn node_spread(node: IntegralNode, index: u32, near_tree: bool) -> f32 {
-    if (!has_spherical() && !has_shimmer() && !has_coma()) || arrayLength(&near_nodes) <= tree_length() { return 1.0; }
+    if (!has_spherical() && !has_shimmer() && !has_coma() && !has_dirt()) || arrayLength(&near_nodes) <= tree_length() { return 1.0; }
     let area = f32((node.bounds.z - node.bounds.x) * (node.bounds.w - node.bounds.y));
     if node.weighted_valid * node.coc_max * node.coc_max < 0.9999 * area { return 1.0; }
     let color = node.weighted_premul;
@@ -1836,6 +1927,12 @@ fn quad_color_channels(node: IntegralNode, weights: mat4x4<f32>, near_front: boo
 }
 
 // Sum of the stored colours of the block weighted by `weights`.
+// `quad_color` of the light that passes the dirt.
+fn quad_light(quad: LeafQuad, node: IntegralNode, weights: vec4<f32>, sign_value: f32, destination: vec2<u32>, near_front: bool) -> vec4<f32> {
+    if !has_dirt() { return quad_color(node, weights, near_front); }
+    return quad_color_channels(node, dirt_quad(quad, mat4x4<f32>(weights, weights, weights, weights), sign_value, destination), near_front);
+}
+
 fn quad_color(node: IntegralNode, weights: vec4<f32>, near_front: bool) -> vec4<f32> {
     return quad_color_channels(node, mat4x4<f32>(weights, weights, weights, weights), near_front);
 }
@@ -1877,11 +1974,11 @@ fn quad_disk(quad: LeafQuad, node: IntegralNode, near_tree: bool, destination: v
     let weights = quad_disk_weights(quad, block, 1.0, phase, sign_value);
     // The colours cost four gathers; most blocks at the disc edge need them.
     if any(weights > vec4<f32>(0.0)) {
-        result.premul = quad_color(node, weights * quad.inverse_valid, near_tree);
+        result.premul = quad_light(quad, node, weights * quad.inverse_valid, sign_value, destination, near_tree);
         result.valid = vec4<f32>(dot(weights, vec4<f32>(1.0)));
         if has_shimmer() {
             let tinted = weights * block.tint;
-            result.premul += quad_color(node, tinted * quad.inverse_valid, near_tree) * SHIMMER_TINT;
+            result.premul += quad_light(quad, node, tinted * quad.inverse_valid, sign_value, destination, near_tree) * SHIMMER_TINT;
             result.valid += dot(tinted, vec4<f32>(1.0)) * SHIMMER_TINT;
         }
         result.presence = vec4<f32>(quad_reach(quad, weights));
@@ -1923,9 +2020,9 @@ fn quad_disk_channels(quad: LeafQuad, node: IntegralNode, near_tree: bool, sign_
     let alpha = weights[3];
     if any(red + green + blue + alpha > vec4<f32>(0.0)) {
         let mask = channel_mask_vec(channels);
-        result.premul = mask * quad_color_channels(node, mat4x4<f32>(
+        result.premul = mask * quad_color_channels(node, dirt_quad(quad, mat4x4<f32>(
             red * quad.inverse_valid, green * quad.inverse_valid, blue * quad.inverse_valid, alpha * quad.inverse_valid,
-        ), near_tree);
+        ), sign_value, destination), near_tree);
         let one = vec4<f32>(1.0);
         result.valid = mask * vec4<f32>(dot(red, one), dot(green, one), dot(blue, one), dot(alpha, one));
         result.presence = mask * vec4<f32>(quad_reach(quad, red), quad_reach(quad, green), quad_reach(quad, blue), quad_reach(quad, alpha));
@@ -2172,9 +2269,13 @@ fn circle_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potenti
         let minimum = select(node.coc_min, potential_radius, potential);
         let maximum = select(node.coc_max, potential_radius, potential);
         let classification = aperture_node_class_for(node.bounds, destination, minimum, maximum, sign_value, 1.0, CHANNEL_MASK, select(node_spread(node, reference, near_tree), potential_spread(node), potential));
+        var dirt = vec4<f32>(1.0);
+        if has_dirt() && !potential && classification.accept_mask == CHANNEL_MASK {
+            dirt = dirt_node(node.bounds, destination, minimum, maximum, sign_value, node_spread(node, reference, near_tree));
+        }
         if classification.empty_mask == CHANNEL_MASK {
             reference = node.subtree_end;
-        } else if classification.accept_mask == CHANNEL_MASK {
+        } else if classification.accept_mask == CHANNEL_MASK && dirt.w > 0.0 {
             let coefficient = classification.coefficient.w;
             let tint = channel_tint(classification.coefficient);
             if potential {
@@ -2187,10 +2288,10 @@ fn circle_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potenti
                     result.valid += tint * (area / max(potential_radius * potential_radius, 0.25));
                 }
             } else {
-                result.premul += node.weighted_premul * coefficient;
+                result.premul += node.weighted_premul * coefficient * dirt;
                 result.valid += vec4<f32>(node.weighted_valid * coefficient);
                 if has_shimmer() {
-                    result.premul += node.weighted_premul * tint;
+                    result.premul += node.weighted_premul * tint * dirt;
                     result.valid += node.weighted_valid * tint;
                 }
                 result.presence = max(result.presence, vec4<f32>(node.coc_max));
@@ -2214,7 +2315,7 @@ fn circle_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potenti
                         }
                     } else {
                         let group = edge_disk(node, blocks, coc, sign_value);
-                        result.premul += group.premul;
+                        result.premul += group.premul * dirt_even_node(node, vec2<u32>(0u), destination, sign_value);
                         result.valid += group.valid;
                         result.presence = max(result.presence, group.presence);
                     }
@@ -2267,7 +2368,8 @@ fn circle_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potenti
                             let weights = aperture_weight(destination, distance, sign_value * pixel.coc, 1.0);
                             let weight = weights.w;
                             if weight > 0.0 {
-                                let color = load_leaf_color(position, near_tree) * pixel.premul;
+                                let color = load_leaf_color(position, near_tree) * pixel.premul
+                                    * dirt_light(destination, distance, sign_value * pixel.coc, 1.0);
                                 result.premul += color * (pixel.valid * weight);
                                 result.valid += vec4<f32>(pixel.valid * weight);
                                 if has_shimmer() {
@@ -2650,7 +2752,8 @@ fn image_leaf(position: vec2<u32>, destination: vec2<u32>, sign_value: f32, near
         } else {
             weights = aperture_weight(destination, distance, sign_value * pixel.coc, 1.0) * pixel.valid;
         }
-        result.premul = load_leaf_color(position, near_tree) * pixel.premul * weights;
+        result.premul = load_leaf_color(position, near_tree) * pixel.premul * weights
+            * dirt_light(destination, distance, sign_value * pixel.coc, 1.0);
         result.valid = weights;
         result.presence = select(vec4<f32>(0.0), vec4<f32>(pixel.coc), weights > vec4<f32>(0.0));
     }
@@ -2721,7 +2824,11 @@ fn image_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potentia
                     let low = select(0.0, 1.0 / (node.coc_max * node.coc_max), covered);
                     spread = area * sqrt(max((high - mean) * (mean - low), 0.0)) + node_deviation(reference, near_tree) / groups.reference;
                 }
-                if deviation * spread <= share {
+                var dirt = vec4<f32>(1.0);
+                if has_dirt() && !potential {
+                    dirt = dirt_node(node.bounds, destination, node.coc_min, node.coc_max, sign_value, node_spread(node, reference, near_tree));
+                }
+                if deviation * spread <= share && dirt.w > 0.0 {
                     let middle = node_center - vec2<f32>(destination);
                     let weight = image_mean_weight(vec2<f32>(0.5) + turn * middle / (2.0 * radius), extent.x, radius, texels) * channels;
                     if potential {
@@ -2729,7 +2836,7 @@ fn image_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potentia
                         result.premul += node.occupied_area * inverse * weight;
                         result.valid += area * inverse * weight;
                     } else {
-                        result.premul += node.weighted_premul * weight * inverse_scale;
+                        result.premul += node.weighted_premul * weight * inverse_scale * dirt;
                         result.valid += node.weighted_valid * weight * inverse_scale;
                         result.presence = max(result.presence, select(vec4<f32>(0.0), vec4<f32>(node.coc_max), weight > vec4<f32>(0.0)));
                     }
@@ -2748,7 +2855,8 @@ fn image_tree(destination: vec2<u32>, sign_value: f32, near_tree: bool, potentia
                 result.premul += node.occupied_area * inverse * weight;
                 result.valid += f32(extent.x * extent.y) * inverse * weight;
             } else {
-                result.premul += node.weighted_premul * weight * inverse_scale;
+                result.premul += node.weighted_premul * weight * inverse_scale
+                    * dirt_even_node(node, vec2<u32>(0u), destination, sign_value);
                 result.valid += node.weighted_valid * weight * inverse_scale;
                 result.presence = max(result.presence, select(vec4<f32>(0.0), vec4<f32>(node.coc_max), weight > vec4<f32>(0.0)));
             }
@@ -2796,12 +2904,17 @@ fn integrate_disk(destination: vec2<u32>, sign_value: f32, search_radius: f32, n
             continue;
         }
         let active_mask = active_channels(reference, skip);
-        let classification = aperture_node_class_for(node.bounds + vec4<u32>(origin, origin), destination, node.coc_min, node.coc_max, sign_value, search_radius, CHANNEL_MASK, node_spread(node, reference, near_tree));
+        var classification = aperture_node_class_for(node.bounds + vec4<u32>(origin, origin), destination, node.coc_min, node.coc_max, sign_value, search_radius, CHANNEL_MASK, node_spread(node, reference, near_tree));
+        var dirt = vec4<f32>(1.0);
+        if has_dirt() && classification.accept_mask != 0u {
+            dirt = dirt_node(node.bounds + vec4<u32>(origin, origin), destination, node.coc_min, node.coc_max, sign_value, node_spread(node, reference, near_tree));
+            if dirt.w <= 0.0 { classification.accept_mask = 0u; }
+        }
         let active_after_empty = active_mask & ~classification.empty_mask;
         let descend = active_after_empty & ~classification.accept_mask;
         let accepted = active_after_empty & classification.accept_mask;
         let accepted_weights = classification.coefficient * channel_mask_vec(accepted);
-        result.premul += node.weighted_premul * accepted_weights;
+        result.premul += node.weighted_premul * accepted_weights * dirt;
         result.valid += vec4<f32>(node.weighted_valid) * accepted_weights;
         result.presence = max(result.presence, select(vec4<f32>(0.0), vec4<f32>(node.coc_max), accepted_weights > vec4<f32>(0.0)));
         if descend == 0u {
@@ -2812,7 +2925,7 @@ fn integrate_disk(destination: vec2<u32>, sign_value: f32, search_radius: f32, n
             let coc = edge_coc(node);
             let weights = edge_weights(node, coc, sign_value, destination, descend);
             if weights.x >= 0.0 {
-                result.premul += node.weighted_premul * weights;
+                result.premul += node.weighted_premul * weights * dirt_even_node(node, origin, destination, sign_value);
                 result.valid += node.weighted_valid * weights;
                 result.presence = max(result.presence, select(vec4<f32>(0.0), vec4<f32>(node.coc_max), weights > vec4<f32>(0.0)));
                 reference = subtree_end;
@@ -2861,7 +2974,8 @@ fn disk_leaf(position: vec2<u32>, origin: vec2<u32>, destination: vec2<u32>, sig
     if pixel.valid > 0.0 && pixel.coc > 0.5 {
         let weights = aperture_weight(destination, vec2<f32>(position + origin) - vec2<f32>(destination), sign_value * pixel.coc, search_radius);
         let active_weights = weights * channel_mask_vec(active_mask);
-        result.premul = pixel.premul * pixel.valid * active_weights;
+        result.premul = pixel.premul * pixel.valid * active_weights
+            * dirt_light(destination, vec2<f32>(position + origin) - vec2<f32>(destination), sign_value * pixel.coc, 1.0);
         result.valid = vec4<f32>(pixel.valid) * active_weights;
         result.presence = select(vec4<f32>(0.0), vec4<f32>(pixel.coc), active_weights > vec4<f32>(0.0));
     }
@@ -3677,9 +3791,13 @@ fn far_hidden_step(node: IntegralNode, index: u32, bounds: vec4<u32>, destinatio
     if node.weighted_valid <= 0.0 || hidden == 0.0 { return step; }
     let classification = far_hidden_node_class(bounds, destination, node, index);
     if classification.empty_mask == CHANNEL_MASK { return step; }
-    if classification.accept_mask == CHANNEL_MASK && hidden > 0.0 {
+    var dirt = vec4<f32>(1.0);
+    if has_dirt() && classification.accept_mask == CHANNEL_MASK && hidden > 0.0 {
+        dirt = dirt_node(bounds, destination, node.coc_min, node.coc_max, -1.0, node_spread(node, index, false));
+    }
+    if classification.accept_mask == CHANNEL_MASK && hidden > 0.0 && dirt.w > 0.0 {
         let weights = classification.coefficient * hidden;
-        step.sums.premul = node.weighted_premul * weights;
+        step.sums.premul = node.weighted_premul * weights * dirt;
         step.sums.valid = vec4<f32>(node.weighted_valid) * weights;
         if ECLIPSED { step.sums.cover.x = node.weighted_valid * classification.coefficient.w * max(far, 0.0); }
         return step;
@@ -3688,7 +3806,7 @@ fn far_hidden_step(node: IntegralNode, index: u32, bounds: vec4<u32>, destinatio
         let coc = edge_coc(node);
         let weights = edge_weights(node, coc, -1.0, destination, CHANNEL_MASK);
         if weights.x >= 0.0 {
-            step.sums.premul = node.weighted_premul * weights * hidden;
+            step.sums.premul = node.weighted_premul * weights * hidden * dirt_even_node(node, bounds.xy - node.bounds.xy, destination, -1.0);
             step.sums.valid = node.weighted_valid * weights * hidden;
             step.sums.cover.x = node.weighted_valid * weights.w * max(far, 0.0);
             return step;
@@ -3779,7 +3897,7 @@ fn far_leaf_hidden(local: vec2<u32>, known: vec2<f32>, destination: vec2<u32>, o
     }
     if hidden <= 0.0 { return sums; }
     let weights = aperture_weight(destination, offset, -pixel.coc, 1.0) * (pixel.valid * hidden);
-    sums.premul = pixel.premul * weights;
+    sums.premul = pixel.premul * weights * dirt_light(destination, offset, -pixel.coc, 1.0);
     sums.valid = weights;
     if ECLIPSED { sums.cover.x = weights.w / hidden * max(far, 0.0); }
     return sums;
@@ -4335,11 +4453,12 @@ fn sampled_far_disc(destination: vec2<u32>, count: u32, offset_base: u32, radius
                 * (sample_area * sample.valid);
             let hidden = far_source_hidden(destination, far_offset, abs(sample.coc), occlusion);
             let seen = weight * (whole - hidden.x);
-            result.sum += sample.color * seen;
+            let color = sample.color * dirt_light(destination, far_offset, sample.coc, max(radius / axis_count, 1.0));
+            result.sum += color * seen;
             result.weight += seen;
             if ECLIPSED {
                 let unhidden = weight * (whole - hidden.y);
-                result.unhidden_sum += sample.color * unhidden;
+                result.unhidden_sum += color * unhidden;
                 result.unhidden_weight += unhidden;
             }
         }
@@ -4444,9 +4563,10 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
                 let weight = astigmatic_disc_weight(warped, sample.coc, near_radius, footprint, destination, near_offset) * (sample.valid * area_weight);
                 let local = weight * (1.0 - front_fraction);
                 let front = weight * front_fraction;
-                local_sum += sample.color * local;
+                let color = sample.color * dirt_light(destination, near_offset, sample.coc, footprint);
+                local_sum += color * local;
                 local_weight += local;
-                front_sum += sample.color * front;
+                front_sum += color * front;
                 front_weight += front;
                 if front_fraction < 1.0 { split_front += vec2<f32>(sample.color.w, 1.0) * front.w; }
             }
@@ -5002,7 +5122,7 @@ fn draw_discs(@builtin(global_invocation_id) global: vec3<u32>) {
             }
             if seen > 0.0 { seen *= 1.0 - near_eclipse(pixel, distance, abs(disc.radius), disc.front, 0.0); }
         }
-        sum += disc.light * weight * seen;
+        sum += disc.light * weight * seen * dirt_light(pixel + vec2<u32>(u32(DISC_MARGIN)), distance, disc.radius, 1.0).xyz;
     }
     disc_layer[index * 3u] = sum.x;
     disc_layer[index * 3u + 1u] = sum.y;

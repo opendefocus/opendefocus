@@ -153,6 +153,8 @@ struct Viewer {
     depth_name: Option<String>,
     /// Display name of the loaded bokeh filter image, if any.
     filter_name: Option<String>,
+    /// Display name of the loaded image of the dirt on the lens, if any.
+    lens_dirt_name: Option<String>,
     /// Status line text.
     status: String,
     /// Last error message, shown in red.
@@ -317,6 +319,7 @@ impl Viewer {
             image_name: String::new(),
             depth_name: None,
             filter_name: None,
+            lens_dirt_name: None,
             status: "Load an image to begin".into(),
             error: None,
             busy: false,
@@ -500,6 +503,16 @@ impl Viewer {
                 self.settings.render.filter.preview = false;
                 self.mark_dirty();
             }
+            Ok(Output::LensDirt(name)) => {
+                self.lens_dirt_name = Some(name);
+                self.settings.non_uniform.lens_dirt.enable = true;
+                self.mark_dirty();
+            }
+            Ok(Output::LensDirtCleared) => {
+                self.lens_dirt_name = None;
+                self.settings.non_uniform.lens_dirt.enable = false;
+                self.mark_dirty();
+            }
             Ok(Output::FilterPreview {
                 preview,
                 elapsed,
@@ -541,6 +554,7 @@ impl Viewer {
         self.settings.defocus.circle_of_confusion.size = 10.0;
         self.settings.defocus.circle_of_confusion.max_size = maximum;
         self.filter_name = None;
+        self.lens_dirt_name = None;
         self.set_image(ctx, sample.name.to_owned(), preview);
         if sample.depth.is_some() {
             self.depth_name = Some(if sample.direct_coc {

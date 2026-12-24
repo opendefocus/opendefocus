@@ -12,6 +12,10 @@ pub(in crate::runners::wgpu) const NEAR_MAP_BINDING: u32 = 19;
 pub(in crate::runners::wgpu) const SHIMMER_BINDING: u32 = 20;
 /// Binding of the sampler that repeats the shimmer pattern.
 pub(in crate::runners::wgpu) const SHIMMER_SAMPLER_BINDING: u32 = 21;
+/// Binding of the lens dirt.
+pub(in crate::runners::wgpu) const DIRT_BINDING: u32 = 28;
+/// Binding of the sampler that mirrors the lens dirt.
+pub(in crate::runners::wgpu) const DIRT_SAMPLER_BINDING: u32 = 29;
 
 /// Layout of a filterable float texture binding with views of `view_dimension`.
 fn float_texture(view_dimension: wgpu::TextureViewDimension) -> wgpu::BindingType {
@@ -103,7 +107,13 @@ impl WgpuRunner {
     fn create_adaptive_convolution_layout(device: &wgpu::Device) -> wgpu::PipelineLayout {
         // Keep one resource contract for circular and spatial aperture kernels.
         let entries: Vec<_> = (0..16)
-            .chain([NEAR_MAP_BINDING, SHIMMER_BINDING, SHIMMER_SAMPLER_BINDING])
+            .chain([
+                NEAR_MAP_BINDING,
+                SHIMMER_BINDING,
+                SHIMMER_SAMPLER_BINDING,
+                DIRT_BINDING,
+                DIRT_SAMPLER_BINDING,
+            ])
             .map(|binding| wgpu::BindGroupLayoutEntry {
                 binding,
                 visibility: wgpu::ShaderStages::COMPUTE,
@@ -113,10 +123,12 @@ impl WgpuRunner {
                         has_dynamic_offset: false,
                         min_binding_size: None,
                     },
-                    1 | SHIMMER_SAMPLER_BINDING => {
+                    1 | SHIMMER_SAMPLER_BINDING | DIRT_SAMPLER_BINDING => {
                         wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)
                     }
-                    3..=7 | NEAR_MAP_BINDING => float_texture(wgpu::TextureViewDimension::D2),
+                    3..=7 | NEAR_MAP_BINDING | DIRT_BINDING => {
+                        float_texture(wgpu::TextureViewDimension::D2)
+                    }
                     14 | SHIMMER_BINDING => float_texture(wgpu::TextureViewDimension::D2Array),
                     _ => wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Storage {
@@ -195,6 +207,8 @@ impl WgpuRunner {
                 NEAR_MAP_BINDING,
                 SHIMMER_BINDING,
                 SHIMMER_SAMPLER_BINDING,
+                DIRT_BINDING,
+                DIRT_SAMPLER_BINDING,
             ])
             .map(|binding| wgpu::BindGroupLayoutEntry {
                 binding,
@@ -205,10 +219,12 @@ impl WgpuRunner {
                         has_dynamic_offset: false,
                         min_binding_size: None,
                     },
-                    1 | SHIMMER_SAMPLER_BINDING => {
+                    1 | SHIMMER_SAMPLER_BINDING | DIRT_SAMPLER_BINDING => {
                         wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)
                     }
-                    3..=7 | NEAR_MAP_BINDING => float_texture(wgpu::TextureViewDimension::D2),
+                    3..=7 | NEAR_MAP_BINDING | DIRT_BINDING => {
+                        float_texture(wgpu::TextureViewDimension::D2)
+                    }
                     14 | SHIMMER_BINDING => float_texture(wgpu::TextureViewDimension::D2Array),
                     _ => wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Storage {

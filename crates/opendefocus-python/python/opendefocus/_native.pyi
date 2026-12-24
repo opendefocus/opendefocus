@@ -37,6 +37,7 @@ class Renderer:
         depth: npt.NDArray[np.float32] | None = None,
         bokeh: npt.NDArray[np.float32] | None = None,
         settings: Settings | dict[str, Any] | None = None,
+        lens_dirt: npt.NDArray[np.float32] | None = None,
     ) -> npt.NDArray[np.float32]:
         """Renders `image` and returns the result as a new array.
 
@@ -50,6 +51,8 @@ class Renderer:
                 it as the bokeh shape.
             settings: An `opendefocus.Settings`, or a dict with the settings to change in
                 the layout of `default_settings`.
+            lens_dirt: Image of the dirt on the lens, `float32` with shape (height, width,
+                channels), white where the glass is clean. Enables lens dirt.
 
         Returns:
             The rendered image, `float32` with the shape of `image`.

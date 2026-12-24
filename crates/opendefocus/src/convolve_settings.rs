@@ -56,7 +56,7 @@ bitflags! {
 
     #[derive(Debug, Clone, Copy, Zeroable, Pod, PartialEq)]
     #[repr(C)]
-    /// Switches for the non-uniform effects (catseye, astigmatism, barndoors, spherical aberration, shimmer and coma), stored in one word.
+    /// Switches for the non-uniform effects (catseye, astigmatism, barndoors, spherical aberration, shimmer, coma and lens dirt), stored in one word.
     pub struct NonUniformFlags: u32 {
         /// Use Catseye non uniform calculations
         const CATSEYE_ENABLED                               = 0b00000001;
@@ -85,6 +85,8 @@ bitflags! {
         const COMA_ENABLED                                  = 0b1000_00000000;
         /// Catseye that starts away from the lens centre, or that an iris opens past
         const CATSEYE_VARIES                                = 0b10000_00000000;
+        /// Enable the dirt on the front glass
+        const DIRT_ENABLED                                  = 0b100000_00000000;
     }
 
 }
@@ -172,7 +174,7 @@ pub struct ConvolveSettings {
     /// Normalization factor for pixel aspect
     pub pixel_aspect_normalizer: f32,
     /// Pixels of the full-size frame that one pixel of this render covers: one, or two for the half-size render.
-    /// Spherical aberration, shimmer and coma fade in with the radius in full-size pixels.
+    /// Spherical aberration, shimmer, coma and lens dirt fade in with the radius in full-size pixels.
     pub full_size_scale: f32,
     /// Amount of axial aberration applied to the colour channels
     pub axial_aberration_amount: f32,
@@ -205,8 +207,14 @@ pub struct ConvolveSettings {
     /// One over the squared radius of the circle that cuts the bokeh, in units of half the bokeh's radius: a quarter for
     /// an iris that is wide open, less when it is stopped down
     pub catseye_edge: f32,
+    /// Strength of the lens dirt, from 0 to 1
+    pub dirt_amount: f32,
+    /// Part of the dirt image that one disc covers, as a share of its shorter side
+    pub dirt_size: f32,
+    /// How far that part moves for a light at field height 1, as a share of half that side
+    pub dirt_shift: f32,
     /// Fills the uniform up to a multiple of 16 bytes
-    pub padding: [u32; 2],
+    pub padding: [u32; 3],
 }
 
 #[cfg(feature = "wgpu")]
@@ -438,7 +446,7 @@ mod tests {
     /// Struct size must stay aligned with the WGSL uniform layout
     #[test]
     fn test_struct_size() {
-        assert_eq!(core::mem::size_of::<ConvolveSettings>(), 240);
+        assert_eq!(core::mem::size_of::<ConvolveSettings>(), 256);
     }
 
     #[test]

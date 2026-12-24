@@ -189,8 +189,8 @@ impl Default for Astigmatism {
 }
 
 pub use super::{
-    coma::Coma, field_curvature::FieldCurvature, focus_tilt::FocusTilt, shimmer::Shimmer,
-    spherical_aberration::SphericalAberration,
+    coma::Coma, field_curvature::FieldCurvature, focus_tilt::FocusTilt, lens_dirt::LensDirt,
+    shimmer::Shimmer, spherical_aberration::SphericalAberration,
 };
 
 /// Combination struct of all non uniform settings.
@@ -214,6 +214,9 @@ pub struct Settings {
     /// Shimmer settings
     #[cfg_attr(feature = "serde", serde(default))]
     pub shimmer: Shimmer,
+    /// Lens dirt settings
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub lens_dirt: LensDirt,
     /// Field curvature settings
     #[cfg_attr(feature = "serde", serde(default))]
     pub field_curvature: FieldCurvature,
@@ -240,6 +243,7 @@ impl Default for Settings {
             barndoors: Barndoors::default(),
             spherical_aberration: SphericalAberration::default(),
             shimmer: Shimmer::default(),
+            lens_dirt: LensDirt::default(),
             field_curvature: FieldCurvature::default(),
             focus_tilt: FocusTilt::default(),
             coma: Coma::default(),

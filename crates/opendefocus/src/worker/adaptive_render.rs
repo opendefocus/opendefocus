@@ -48,6 +48,9 @@ mod lateral_tests;
 #[cfg(test)]
 /// Hardware tests of the centre of the lens effects.
 mod lens_centre_tests;
+#[cfg(test)]
+/// Hardware tests of lens dirt.
+mod lens_dirt_tests;
 /// The bokeh alone and the bokeh grid.
 mod lens_view;
 #[cfg(test)]
@@ -196,6 +199,9 @@ async fn render_with_block_limit(
     max_block_pixels: usize,
 ) -> Result<()> {
     let settings = &*crate::view::resolved(settings);
+    if settings.non_uniform.lens_dirt.enable && !runner.has_lens_dirt() {
+        return Err(crate::error::Error::NoLensDirtProvided);
+    }
     render_effects(
         runner,
         render_specs,

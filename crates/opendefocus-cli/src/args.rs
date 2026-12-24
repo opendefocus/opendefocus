@@ -44,6 +44,9 @@ pub struct Args {
     /// Custom bokeh image, cropped to its bounds
     #[arg(long)]
     pub bokeh: Option<PathBuf>,
+    /// Image of the dirt on the lens, white where the glass is clean; enables lens dirt
+    #[arg(long)]
+    pub lens_dirt: Option<PathBuf>,
     /// 2D radius in pixels (or depth size parameter); overrides settings
     #[arg(long)]
     pub radius: Option<f32>,

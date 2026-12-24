@@ -487,6 +487,30 @@ class Shimmer:
 
 
 @dataclass
+class LensDirt:
+    """Lens dirt: dust and scratches on the front glass that show inside the bokeh.
+
+    It needs an image of the dirt, the `lens_dirt` argument of `Renderer.render`, which
+    also enables it.
+
+    See https://opendefocus.github.io/opendefocus/detailed/non_uniform/lens_dirt.html.
+
+    Attributes:
+        enable: Turn the effect on.
+        amount: Strength of the dirt, from 0 (clean glass) to 1 (as in the image).
+        size: Part of the image that one disc covers, as a share of its shorter side,
+            above 0.
+        shift: How far that part moves for a light in a corner of the frame, as a share
+            of half the shorter side of the image.
+    """
+
+    enable: bool = False
+    amount: float = 1.0
+    size: float = 0.5
+    shift: float = 0.5
+
+
+@dataclass
 class FieldCurvature:
     """Field curvature: corners that focus at another distance than the centre.
 
@@ -580,6 +604,7 @@ class NonUniform:
         spherical_aberration: Spherical aberration.
         coma: Coma.
         shimmer: Shimmer.
+        lens_dirt: Lens dirt.
         field_curvature: Field curvature.
         focus_tilt: Focus tilt.
         astigmatism: Astigmatism.
@@ -596,6 +621,7 @@ class NonUniform:
     )
     coma: Coma = field(default_factory=Coma)
     shimmer: Shimmer = field(default_factory=Shimmer)
+    lens_dirt: LensDirt = field(default_factory=LensDirt)
     field_curvature: FieldCurvature = field(default_factory=FieldCurvature)
     focus_tilt: FocusTilt = field(default_factory=FocusTilt)
     astigmatism: Astigmatism = field(default_factory=Astigmatism)

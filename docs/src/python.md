@@ -38,6 +38,7 @@ Create the `Renderer` once and reuse it: initializing the GPU takes longer than 
 | `image` | `(height, width, 4)` | Linear, premultiplied RGBA. |
 | `depth` | `(height, width)` | Optional. Selects Depth mode. Read as 1/Z by default, as from Nuke. |
 | `bokeh` | `(height, width, channels)` | Optional. An aperture image; selects it as the bokeh shape. |
+| `lens_dirt` | `(height, width, channels)` | Optional. An image of the dirt on the lens, white where it is clean; enables lens dirt. |
 | `settings` | | Optional. An `opendefocus.Settings`, or a dict with the keys to change. |
 
 All arrays are `float32`; another dtype raises `TypeError`. Arrays in any memory order are accepted. Read images with any library that gives NumPy arrays, such as OpenImageIO, and convert them to linear, premultiplied `float32` first.
@@ -89,7 +90,7 @@ The [user guide](./user_guide.md) names the plugin parameters. These are the mat
 | Bokeh: Simple | `render.filter.mode = FilterMode.SIMPLE` (default) |
 | Bokeh: Disc, Blade | `render.filter.mode = FilterMode.BOKEH_CREATOR` and `bokeh.filter_type` |
 | Bokeh shape (radius, ring, blades, noise, onion rings, …) | fields of `bokeh` |
-| Catseye, Barndoors, Astigmatism, Axial Aberration, Spherical Aberration, Coma, Shimmer, Field Curvature, Focus Tilt | `non_uniform.catseye`, `.barndoors`, `.astigmatism`, `.axial_aberration`, `.spherical_aberration`, `.coma`, `.shimmer`, `.field_curvature`, `.focus_tilt` |
+| Catseye, Barndoors, Astigmatism, Axial Aberration, Spherical Aberration, Coma, Shimmer, Lens Dirt, Field Curvature, Focus Tilt | `non_uniform.catseye`, `.barndoors`, `.astigmatism`, `.axial_aberration`, `.spherical_aberration`, `.coma`, `.shimmer`, `.lens_dirt`, `.field_curvature`, `.focus_tilt` |
 | Inverse Foreground, Eclipsed Bokeh | `non_uniform.inverse_foreground`, `.eclipsed_bokeh` |
 | Water Drops: Automatic Blur, Distance, Blur | `post.water_drops.auto_blur`, `.distance`, `.blur` |
 | Water Drops, Wet Lens, Lateral Chromatic Aberration, Diffusion, Bloom, Vignetting | `post.water_drops`, `post.wet_lens`, `post.lateral_chromatic_aberration`, `post.diffusion`, `post.bloom`, `post.vignetting` |

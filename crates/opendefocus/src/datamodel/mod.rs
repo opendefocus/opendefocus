@@ -224,7 +224,8 @@ fn settings_to_globalflags(settings: &Settings, non_uniform_flags: NonUniformFla
             | NonUniformFlags::ASTIGMATISM_ENABLED
             | NonUniformFlags::SPHERICAL_ENABLED
             | NonUniformFlags::SHIMMER_ENABLED
-            | NonUniformFlags::COMA_ENABLED,
+            | NonUniformFlags::COMA_ENABLED
+            | NonUniformFlags::DIRT_ENABLED,
     ) {
         flags |= GlobalFlags::USE_NON_UNIFORM;
     }
@@ -279,6 +280,10 @@ fn non_uniform_to_flags(settings: &non_uniform::Settings) -> NonUniformFlags {
 
     if settings.shimmer.enable && settings.shimmer.amount > 0.0 {
         non_uniform_flags |= NonUniformFlags::SHIMMER_ENABLED;
+    }
+
+    if settings.lens_dirt.enable && settings.lens_dirt.amount > 0.0 {
+        non_uniform_flags |= NonUniformFlags::DIRT_ENABLED;
     }
 
     if settings.barndoors.enable {
@@ -401,6 +406,9 @@ pub fn settings_to_convolve_settings(
         shimmer_color: settings.non_uniform.shimmer.color.clamp(0.0, 1.0),
         shimmer_softness: settings.non_uniform.shimmer.softness.clamp(0.0, 1.0),
         coma_amount: settings.non_uniform.coma.amount.clamp(-1.0, 1.0),
+        dirt_amount: settings.non_uniform.lens_dirt.amount.clamp(0.0, 1.0),
+        dirt_size: settings.non_uniform.lens_dirt.size,
+        dirt_shift: settings.non_uniform.lens_dirt.shift,
         ..Default::default()
     }
     .with_catseye(

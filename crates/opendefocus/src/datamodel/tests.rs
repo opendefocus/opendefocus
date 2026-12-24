@@ -368,6 +368,33 @@ fn shimmer_sets_its_flag_amount_and_axis() {
 }
 
 #[test]
+/// Verifies lens dirt sets its bit only when it is enabled with an amount, and that its amount is clamped.
+fn lens_dirt_sets_its_flag_and_amount() {
+    let specs = render::RenderSpecs::from_rects(IVec4::ZERO, IVec4::ZERO);
+    let convert =
+        |settings: &Settings| settings_to_convolve_settings(settings, &specs, UVec2::ONE, 0);
+    let mut settings = Settings::default();
+    assert_eq!(convert(&settings).non_uniform_flags, 0);
+    settings.non_uniform.lens_dirt.enable = true;
+    settings.non_uniform.lens_dirt.amount = 3.0;
+    settings.non_uniform.lens_dirt.size = 0.7;
+    settings.non_uniform.lens_dirt.shift = -0.4;
+    let convolve = convert(&settings);
+    assert_eq!(
+        convolve.non_uniform_flags,
+        NonUniformFlags::DIRT_ENABLED.bits()
+    );
+    let dirt = [
+        convolve.dirt_amount,
+        convolve.dirt_size,
+        convolve.dirt_shift,
+    ];
+    assert_eq!(dirt, [1.0, 0.7, -0.4]);
+    settings.non_uniform.lens_dirt.amount = 0.0;
+    assert_eq!(convert(&settings).non_uniform_flags, 0);
+}
+
+#[test]
 /// Verifies catseye and barndoors are mirrored in front of focus only while both the switch of the effect and the one
 /// of all effects ask for it.
 fn effects_are_mirrored_in_front_of_focus_when_both_switches_are_on() {

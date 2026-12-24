@@ -55,6 +55,29 @@ impl OpenDefocusRenderer {
         }
     }
 
+    /// Returns this renderer with `image` as the dirt on the front of its lens, for settings that enable lens dirt.
+    ///
+    /// The image is rows by columns by channels and shows what the glass lets through: white is clean, black blocks the
+    /// light, and colours tint it. One channel is grey, and an alpha channel is ignored. Its middle is the middle of the
+    /// lens. The renderer keeps the last image, so passing the same one for every frame costs little.
+    ///
+    /// # Errors
+    /// Returns `InvalidDimensions` for an image without pixels. Without the `wgpu` feature, returns
+    /// [`Error::AdaptiveWgpuRequired`].
+    pub fn with_lens_dirt(&self, image: &Array3<f32>) -> Result<Self> {
+        #[cfg(feature = "wgpu")]
+        {
+            Ok(Self {
+                runner: self.runner.with_lens_dirt(image)?,
+            })
+        }
+        #[cfg(not(feature = "wgpu"))]
+        {
+            let _ = image;
+            Err(Error::AdaptiveWgpuRequired)
+        }
+    }
+
     /// Returns whether the graphics device was lost, for example after a driver reset. Every render then fails, and
     /// so does every renderer that [shares](#method.share) the device; create a new one.
     #[must_use]

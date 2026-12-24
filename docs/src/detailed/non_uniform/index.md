@@ -28,6 +28,7 @@ OpenDefocus includes all kinds of non-uniform lens effects (artifacts) that you 
 * [<i class="fa-solid fa-bullseye"></i> Spherical aberration](./spherical_aberration.md)
 * [<i class="fa-solid fa-meteor"></i> Coma](./coma.md)
 * [<i class="fa-solid fa-star"></i> Shimmer](./shimmer.md)
+* [<i class="fa-solid fa-hand-sparkles"></i> Lens dirt](./lens_dirt.md)
 * [<i class="fa-solid fa-circle-dot"></i> Field curvature](./field_curvature.md)
 * [<i class="fa-solid fa-angles-up"></i> Focus tilt](./focus_tilt.md)
 * [<i class="fa-solid fa-circle-half-stroke"></i> Inverse foreground](./inverse_foreground.md)

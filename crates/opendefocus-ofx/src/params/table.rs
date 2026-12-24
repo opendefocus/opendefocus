@@ -18,6 +18,7 @@ mod highlight_boost;
 mod input_encoding;
 /// Rows of the iris group.
 mod iris;
+mod lens_dirt;
 mod lens_preset;
 mod onion_rings;
 mod shimmer;
@@ -558,6 +559,10 @@ pub const PARAMS: &[ParamDef] = &[
     shimmer::SCALE,
     shimmer::ANGLE,
     shimmer::SEED,
+    lens_dirt::ENABLE,
+    lens_dirt::AMOUNT,
+    lens_dirt::SIZE,
+    lens_dirt::SHIFT,
     field_curvature::ENABLE,
     field_curvature::AMOUNT,
     focus_tilt::ENABLE,

@@ -32,6 +32,8 @@ pub const DISPLAY_RANGES: &[(&str, f64, f64)] = &[
     ("comaAmount", -1.0, 1.0),
     ("shimmerScale", 0.1, 2.0),
     ("shimmerAngle", -90.0, 90.0),
+    ("lensDirtSize", 0.05, 2.0),
+    ("lensDirtShift", -2.0, 2.0),
     ("fieldCurvatureAmount", -50.0, 50.0),
     ("focusTiltAmount", -100.0, 100.0),
     ("focusTiltAngle", -180.0, 180.0),

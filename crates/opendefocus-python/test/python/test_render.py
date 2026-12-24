@@ -80,6 +80,27 @@ def test_render_takes_a_bokeh_image(renderer: opendefocus.Renderer) -> None:
     assert np.isclose(result[..., 3].sum(), 1.0, rtol=0.01)
 
 
+def test_render_takes_an_image_of_lens_dirt(renderer: opendefocus.Renderer) -> None:
+    """Grey glass dims a wide blur by its grey, and only for the render that gets it."""
+    settings = {
+        "defocus": {"circle_of_confusion": {"size": 20.0, "max_size": 20.0}},
+    }
+    glass = np.full((8, 8, 3), 0.5, dtype=np.float32)
+    clean = renderer.render(_point_image(), settings=settings)
+    dirty = renderer.render(_point_image(), settings=settings, lens_dirt=glass)
+    assert np.isclose(dirty[..., 0].sum(), 0.5 * clean[..., 0].sum(), rtol=0.01)
+    assert np.isclose(dirty[..., 3].sum(), clean[..., 3].sum(), rtol=0.01)
+    assert np.array_equal(renderer.render(_point_image(), settings=settings), clean)
+
+
+def test_lens_dirt_needs_an_image(renderer: opendefocus.Renderer) -> None:
+    """The effect without an image of the dirt is an error."""
+    settings = opendefocus.Settings()
+    settings.non_uniform.lens_dirt.enable = True
+    with pytest.raises(opendefocus.Error, match="lens dirt"):
+        renderer.render(_point_image(), settings=settings)
+
+
 def test_render_accepts_non_contiguous_input(renderer: opendefocus.Renderer) -> None:
     """A Fortran-ordered image renders the same as a C-ordered one."""
     image = np.asfortranarray(_point_image())

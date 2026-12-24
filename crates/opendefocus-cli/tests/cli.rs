@@ -362,6 +362,51 @@ fn test_settings_defaults_camera_overlay_and_errors() {
         ],
         "Depth mode requires --depth",
     );
+    std::fs::write(&config, r#"{"non_uniform":{"lens_dirt":{"enable":true}}}"#).unwrap();
+    fails(
+        &[
+            path(&input),
+            "-o",
+            path(&output),
+            "--settings",
+            path(&config),
+        ],
+        "Lens dirt requires --lens-dirt",
+    );
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+#[ignore = "requires a WGPU adapter; run with the shared validation lock"]
+/// Checks that an image of the dirt turns the effect on, and that grey glass dims the blur and not alpha.
+fn test_lens_dirt_image_dims_the_blur() {
+    let dir = TempDir::new().unwrap();
+    let input = dir.path().join("input.exr");
+    Rgba32FImage::from_pixel(64, 64, Rgba([0.8, 0.4, 0.2, 1.0]))
+        .save(&input)
+        .unwrap();
+    let glass = dir.path().join("glass.exr");
+    Rgba32FImage::from_pixel(8, 8, Rgba([0.5, 0.5, 0.5, 1.0]))
+        .save(&glass)
+        .unwrap();
+    let output = dir.path().join("output.exr");
+    let report = success(&cli(&[
+        path(&input),
+        "-o",
+        path(&output),
+        "--radius",
+        "20",
+        "--lens-dirt",
+        path(&glass),
+    ]));
+    assert_eq!(
+        report["settings"]["non_uniform"]["lens_dirt"]["enable"],
+        true
+    );
+    let pixel = *image::open(output).unwrap().to_rgba32f().get_pixel(32, 32);
+    for (value, expected) in pixel.0.into_iter().zip([0.4, 0.2, 0.1, 1.0]) {
+        assert!((value - expected).abs() < 0.01, "{value} != {expected}");
+    }
 }
 
 #[cfg(not(feature = "gpu"))]

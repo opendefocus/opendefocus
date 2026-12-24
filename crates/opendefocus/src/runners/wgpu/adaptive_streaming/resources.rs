@@ -5,8 +5,8 @@ use crate::{
     runners::{
         adaptive_streaming::AdaptiveSourceChunk,
         wgpu::{
-            GatherParams, NEAR_MAP_BINDING, SHIMMER_BINDING, SHIMMER_SAMPLER_BINDING, WgpuRunner,
-            buffer_entry, disc_shift, view_entry,
+            DIRT_BINDING, DIRT_SAMPLER_BINDING, GatherParams, NEAR_MAP_BINDING, SHIMMER_BINDING,
+            SHIMMER_SAMPLER_BINDING, WgpuRunner, buffer_entry, disc_shift, view_entry,
         },
     },
 };
@@ -209,6 +209,18 @@ impl WgpuRunner {
                 binding: SHIMMER_SAMPLER_BINDING,
                 resource: wgpu::BindingResource::Sampler(
                     shimmer.map_or(&destination.aperture.sampler, |pattern| &pattern.sampler),
+                ),
+            },
+            view_entry(
+                DIRT_BINDING,
+                self.dirt.as_ref().map_or(source_view, |dirt| &dirt.view),
+            ),
+            wgpu::BindGroupEntry {
+                binding: DIRT_SAMPLER_BINDING,
+                resource: wgpu::BindingResource::Sampler(
+                    self.dirt
+                        .as_ref()
+                        .map_or(&destination.aperture.sampler, |dirt| &dirt.sampler),
                 ),
             },
         ];

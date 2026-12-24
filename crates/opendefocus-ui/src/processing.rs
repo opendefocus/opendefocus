@@ -51,6 +51,10 @@ pub enum Job {
     Filter(InputFile),
     /// Remove the bokeh filter image.
     ClearFilter,
+    /// Load an image of the dirt on the lens.
+    LensDirt(InputFile),
+    /// Remove the image of the dirt.
+    ClearLensDirt,
     /// Render the current image with the given settings.
     Render {
         /// Render settings to apply.
@@ -97,6 +101,10 @@ pub enum Output {
     Filter(String),
     /// The bokeh filter image was removed.
     FilterCleared,
+    /// An image of the dirt on the lens was loaded; carries its display name.
+    LensDirt(String),
+    /// The image of the dirt was removed.
+    LensDirtCleared,
     /// A bokeh filter preview was rendered.
     FilterPreview {
         /// Preview of the filter image.
@@ -136,6 +144,8 @@ pub struct Processor {
     depth: Option<Array2<f32>>,
     /// Bokeh filter image used by the image filter mode.
     filter: Option<Array3<f32>>,
+    /// Image of the dirt on the lens, used when lens dirt is on.
+    lens_dirt: Option<Array3<f32>>,
     /// Cached renderer, the key it was created for, and its device name.
     renderer: Option<(RendererKey, OpenDefocusRenderer, String)>,
 }
@@ -330,6 +340,20 @@ impl Processor {
                 self.filter = None;
                 Ok(Output::FilterCleared)
             }
+            Job::LensDirt(path) => {
+                let loaded = load(&path).await?;
+                #[cfg(target_arch = "wasm32")]
+                if loaded.is_none() {
+                    return Ok(Output::Cancelled);
+                }
+                let (dirt, name) = loaded.context("File selection cancelled")?;
+                self.lens_dirt = Some(dirt.pixels);
+                Ok(Output::LensDirt(name))
+            }
+            Job::ClearLensDirt => {
+                self.lens_dirt = None;
+                Ok(Output::LensDirtCleared)
+            }
             Job::Render { settings, region } => self.render_job(settings, region).await,
         }
     }
@@ -363,6 +387,7 @@ impl Processor {
         self.linear = image.linear;
         self.depth = depth;
         self.filter = None;
+        self.lens_dirt = None;
         Ok(Output::Sample {
             sample,
             preview,
@@ -512,6 +537,14 @@ impl Processor {
             } else {
                 None
             };
+        let dirty = if settings.non_uniform.lens_dirt.enable {
+            let dirt = self.lens_dirt.as_ref();
+            let dirt = dirt.context("Load an image of the lens dirt first")?;
+            Some(renderer.with_lens_dirt(dirt)?)
+        } else {
+            None
+        };
+        let renderer = dirty.as_ref().unwrap_or(renderer);
         let padding = renderer.padding(&settings).min(width.max(height) as u32) as i32;
         let full_region = IVector4 {
             x: region.x.saturating_sub(padding).max(0),

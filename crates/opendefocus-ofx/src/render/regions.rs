@@ -2,7 +2,7 @@
 //! (and Depth) window the renderer needs, in canonical coordinates.
 
 use super::{
-    CLIP_BOKEH, CLIP_DEPTH, CLIP_OUTPUT, CLIP_SOURCE, Failure, FilterMode,
+    CLIP_BOKEH, CLIP_DEPTH, CLIP_LENS_DIRT, CLIP_OUTPUT, CLIP_SOURCE, Failure, FilterMode,
     OFX_IMAGE_CLIP_PROP_CONNECTED, OFX_IMAGE_CLIP_PROP_ROI_PREFIX,
     OFX_IMAGE_EFFECT_PROP_REGION_OF_DEFINITION, OFX_IMAGE_EFFECT_PROP_REGION_OF_INTEREST,
     OFX_PROP_TIME, OFX_STAT_FAILED, OFX_STAT_OK, OFX_STAT_REPLY_DEFAULT, OfxImageEffectHandle,
@@ -95,13 +95,19 @@ pub(super) fn try_regions_of_interest(
     if Props::new(depth_props, suites.property).get_int(OFX_IMAGE_CLIP_PROP_CONNECTED, 0)? != 0 {
         set_roi(&out_props, "Depth", map, request)?;
     }
-    // The bokeh image is the same for every tile, so the whole clip is requested.
-    if settings.render.filter.mode() == FilterMode::Image {
-        let (bokeh_clip, bokeh_props) = clip_handles(&suites, effect, CLIP_BOKEH)?;
-        if Props::new(bokeh_props, suites.property).get_int(OFX_IMAGE_CLIP_PROP_CONNECTED, 0)? != 0
-        {
-            let bokeh_rod = clip_region_of_definition(&suites, bokeh_clip, time)?;
-            set_roi_canonical(&out_props, "Bokeh", bokeh_rod)?;
+    // The images of the lens are the same for every tile, so the whole clips are requested.
+    let lens_images = [
+        (
+            settings.render.filter.mode() == FilterMode::Image,
+            CLIP_BOKEH,
+        ),
+        (settings.non_uniform.lens_dirt.enable, CLIP_LENS_DIRT),
+    ];
+    for (_, name) in lens_images.into_iter().filter(|(needed, _)| *needed) {
+        let (clip, props) = clip_handles(&suites, effect, name)?;
+        if Props::new(props, suites.property).get_int(OFX_IMAGE_CLIP_PROP_CONNECTED, 0)? != 0 {
+            let whole = clip_region_of_definition(&suites, clip, time)?;
+            set_roi_canonical(&out_props, &name.to_string_lossy(), whole)?;
         }
     }
     Ok(())

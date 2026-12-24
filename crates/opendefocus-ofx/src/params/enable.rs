@@ -47,6 +47,10 @@ pub(super) const GATED_BY_TOGGLE: &[(&str, &[&str])] = &[
             "shimmerSeed",
         ],
     ),
+    (
+        "lensDirtEnable",
+        &["lensDirtAmount", "lensDirtSize", "lensDirtShift"],
+    ),
     ("fieldCurvatureEnable", &["fieldCurvatureAmount"]),
     ("focusTiltEnable", &["focusTiltAmount", "focusTiltAngle"]),
     (
