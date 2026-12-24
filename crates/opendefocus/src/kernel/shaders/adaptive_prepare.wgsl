@@ -580,9 +580,8 @@ fn beside_silhouette(pixel: vec2<i32>) -> f32 {
     return share * smoothstep(BESIDE_FROM, BESIDE_TO, own);
 }
 
-// Fills the layer behind the near `pixel` at `output_i` with what it hides, and writes its distance to the silhouette to
-// `edge_i`.
-fn continue_hidden(pixel: vec2<i32>, output_i: u32, edge_i: u32) {
+// Fills the layer behind the near `pixel` at `output_i` with what it hides.
+fn continue_hidden(pixel: vec2<i32>, output_i: u32) {
     let own = coc[pixel_index(u32(pixel.x), u32(pixel.y))];
     let seed_i = pixel_index(u32(pixel.x), u32(pixel.y)) * SEEDS_PER_PIXEL;
     let far_seed = unpack_seed(seeds_in[seed_i]);
@@ -642,7 +641,6 @@ fn continue_hidden(pixel: vec2<i32>, output_i: u32, edge_i: u32) {
         prepared[output_i + 4u + c] = mix(blend.color[c] * reach_fade, ramp_plate[c], ramp);
     }
     prepared[output_i + 9u] = mix(blend.coc, ramp_coc, ramp);
-    prepared[edge_i] = distance_to_silhouette;
     prepared[output_i + 11u] = 1.0;
 }
 
@@ -651,11 +649,8 @@ fn compose_layers(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= params.width || gid.y >= params.height) { return; }
     let pixel = pixel_index(gid.x, gid.y);
     let source_i = pixel * 4u;
-    // Planar output: every layer record first, so the gather can bind them as its layer input, then the edge distances.
     let output_i = pixel * 12u;
-    let edge_i = params.width * params.height * 12u + pixel;
     let is_foreground = foreground(coc[pixel]);
-    prepared[edge_i] = -1.0;
     let seed_i = pixel * SEEDS_PER_PIXEL;
     let far_seed = unpack_seed(seeds_in[seed_i]);
     let sx = far_seed.x;
@@ -772,7 +767,7 @@ fn compose_layers(@builtin(global_invocation_id) gid: vec3<u32>) {
         compose_edge_mixture(vec2<i32>(gid.xy), output_i);
         return;
     }
-    continue_hidden(vec2<i32>(gid.xy), output_i, edge_i);
+    continue_hidden(vec2<i32>(gid.xy), output_i);
     let behind = beside_silhouette(vec2<i32>(gid.xy));
     if (behind <= 0.0) { return; }
     // Behind, the surface reaches further than where it leaves the front: a disc over the end of one part would

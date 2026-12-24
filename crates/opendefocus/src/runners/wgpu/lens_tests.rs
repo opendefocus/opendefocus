@@ -53,7 +53,6 @@ async fn hardware_adaptive_lens_effects_change_frame_and_preserve_hdr() {
         let prepared = PreparedLayers {
             width: w,
             height: h,
-            near_edge_distance: vec![-1.0; w * h],
             pixels: (0..w * h)
                 .map(|i| {
                     let color = std::array::from_fn(|c| source[[i / w, i % w, c]]);
@@ -162,7 +161,6 @@ async fn hardware_extreme_barndoors_keep_opaque_constant_frames_covered() {
     let prepared = PreparedLayers {
         width,
         height,
-        near_edge_distance: vec![-1.0; width * height],
         pixels: vec![
             AdaptiveLayerPixel {
                 far_rgba: color,
@@ -260,7 +258,6 @@ async fn hardware_high_lens_integrals_at_edges_and_zero_center_are_finite_and_ef
     let prepared = PreparedLayers {
         width: w,
         height: h,
-        near_edge_distance: vec![-1.0; w * h],
         pixels: (0..w * h)
             .map(|index| {
                 let x = index % w;

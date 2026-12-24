@@ -116,11 +116,6 @@ async fn hardware_cropped_halo_preparation_matches_full_frame() {
                 "far validity at {index}"
             );
         }
-        assert_eq!(
-            cropped.near_edge_distance, expected.near_edge_distance,
-            "near edge distance for core {:?}",
-            region.core
-        );
     }
 }
 

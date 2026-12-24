@@ -37,7 +37,6 @@ async fn hardware_fused_capped_circle_matches_scalar_for_fractional_and_partial_
         let prepared = PreparedLayers {
             width: w,
             height: h,
-            near_edge_distance: vec![-1.0; w * h],
             pixels: (0..w * h)
                 .map(|index| {
                     let x = index % w;
@@ -156,7 +155,6 @@ async fn hardware_adaptive_gather_preserves_constant_hdr_and_budgets() {
     let prepared = PreparedLayers {
         width: 16,
         height: 16,
-        near_edge_distance: vec![-1.0; 256],
         pixels,
     };
     for class in [0.0, 1.0, 2.0] {
@@ -174,7 +172,6 @@ async fn hardware_adaptive_gather_preserves_constant_hdr_and_budgets() {
     let small_blur = PreparedLayers {
         width: 16,
         height: 16,
-        near_edge_distance: vec![-1.0; 256],
         pixels: vec![
             AdaptiveLayerPixel {
                 near_rgba: [0.0; 4],
@@ -214,7 +211,6 @@ async fn hardware_adaptive_gather_preserves_constant_hdr_and_budgets() {
     let odd_prepared = |color| PreparedLayers {
         width: 13,
         height: 11,
-        near_edge_distance: vec![-1.0; 143],
         pixels: vec![
             AdaptiveLayerPixel {
                 near_rgba: [0.0; 4],
@@ -264,7 +260,6 @@ async fn hardware_adaptive_opaque_near_layer_hides_source_and_filled_far() {
         let prepared = PreparedLayers {
             width: 16,
             height: 16,
-            near_edge_distance: vec![-1.0; 256],
             pixels: (0..256)
                 .map(|index| AdaptiveLayerPixel {
                     near_rgba: [0.0, 0.0, 1.0, 1.0],
@@ -330,7 +325,6 @@ async fn hardware_adaptive_near_edge_keeps_sharp_far_background() {
     let prepared = PreparedLayers {
         width: 16,
         height: 16,
-        near_edge_distance: vec![-1.0; 256],
         pixels,
     };
     let mut feature = TileFeatures { values: [0.0; 11] };
@@ -364,7 +358,6 @@ async fn hardware_adaptive_near_edge_keeps_sharp_far_background() {
     let stripe_prepared = PreparedLayers {
         width: 16,
         height: 16,
-        near_edge_distance: vec![-1.0; 256],
         pixels: (0..16 * 16)
             .map(|index| {
                 let x = index % 16;
@@ -521,7 +514,6 @@ async fn aborted_gather_and_pyramid_return_cancelled() {
     let prepared = PreparedLayers {
         width: w,
         height: h,
-        near_edge_distance: vec![-1.0; w * h],
         pixels: vec![pixel; w * h],
     };
     let mut feature = TileFeatures { values: [0.0; 11] };

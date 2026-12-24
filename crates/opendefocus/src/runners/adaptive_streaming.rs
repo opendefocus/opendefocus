@@ -409,7 +409,6 @@ pub(crate) fn crop_prepared_layers(
         || core.z <= core.x
         || core.w <= core.y
         || prepared.pixels.len() != prepared.width * prepared.height
-        || prepared.near_edge_distance.len() != prepared.pixels.len()
         || (context.z - context.x) as usize != prepared.width
         || (context.w - context.y) as usize != prepared.height
     {
@@ -420,17 +419,14 @@ pub(crate) fn crop_prepared_layers(
     let width = (core.z - core.x) as usize;
     let height = (core.w - core.y) as usize;
     let mut pixels = Vec::with_capacity(width * height);
-    let mut near_edge_distance = Vec::with_capacity(width * height);
     for y in top..top + height {
         let start = y * prepared.width + left;
         pixels.extend_from_slice(&prepared.pixels[start..start + width]);
-        near_edge_distance.extend_from_slice(&prepared.near_edge_distance[start..start + width]);
     }
     Ok(PreparedLayers {
         width,
         height,
         pixels,
-        near_edge_distance,
     })
 }
 
