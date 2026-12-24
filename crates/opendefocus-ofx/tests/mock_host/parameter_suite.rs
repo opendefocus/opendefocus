@@ -180,22 +180,54 @@ pub(super) unsafe fn read_param(param: OfxParamHandle, out: *mut c_void) -> OfxS
     }
 }
 
-/// `paramGetValueAtTime`: `(OfxParamHandle, OfxTime, ...)`, one trailing pointer.
+/// Reads a parameter into its trailing pointers: a colour, which has three stored values, writes all three, and any other
+/// kind only the first. The plugin passes one pointer for those, so `green` and `blue` then hold no pointer at all.
+///
+/// # Safety
+///
+/// As for [`read_param`], and `green` and `blue` must be valid `f64` pointers for a colour.
+unsafe fn read_values(param: OfxParamHandle, out: *mut c_void, others: [usize; 2]) -> OfxStatus {
+    let channels: Vec<f64> = with(|s| {
+        let rec = s.params.iter().find(|p| p.handle == param as usize)?;
+        let default = OFX_PARAM_PROP_DEFAULT.to_string_lossy().into_owned();
+        let values = [MOCK_VALUE.to_string(), default]
+            .into_iter()
+            .find_map(|name| s.props.get(&(rec.props, name)).cloned())?;
+        let number = |value: &Value| match value {
+            Value::Double(number) => Some(*number),
+            _ => None,
+        };
+        values.iter().map(number).collect::<Option<Vec<f64>>>()
+    })
+    .unwrap_or_default();
+    if let [_, green, blue] = channels[..] {
+        for (address, value) in others.into_iter().zip([green, blue]) {
+            // SAFETY: the plugin passes three `*mut f64` for colour parameters.
+            unsafe { (address as *mut f64).write(value) };
+        }
+    }
+    // SAFETY: forwarded from the host contract.
+    unsafe { read_param(param, out) }
+}
+
+/// `paramGetValueAtTime`: `(OfxParamHandle, OfxTime, ...)`, one trailing pointer, or three for a colour.
 #[cfg(not(all(target_vendor = "apple", target_arch = "aarch64")))]
 pub(super) unsafe extern "C" fn get_value_at_time(
     param: OfxParamHandle,
     time: OfxTime,
     out: *mut c_void,
+    green: usize,
+    blue: usize,
 ) -> OfxStatus {
     if let Some(status) = injected_fault() {
         return status;
     }
     with(|s| s.param_times.push(time));
     // SAFETY: forwarded from the host contract.
-    unsafe { read_param(param, out) }
+    unsafe { read_values(param, out, [green, blue]) }
 }
 
-/// Apple arm64: the trailing pointer is the first stack argument. Seven integer parameters
+/// Apple arm64: the trailing pointers are the first stack arguments. Seven integer parameters
 /// fill `x1..x7` so that `out` is the ninth integer argument.
 #[cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
 pub(super) unsafe extern "C" fn get_value_at_time(
@@ -209,13 +241,15 @@ pub(super) unsafe extern "C" fn get_value_at_time(
     _x6: usize,
     _x7: usize,
     out: *mut c_void,
+    green: usize,
+    blue: usize,
 ) -> OfxStatus {
     if let Some(status) = injected_fault() {
         return status;
     }
     with(|s| s.param_times.push(time));
     // SAFETY: forwarded from the host contract.
-    unsafe { read_param(param, out) }
+    unsafe { read_values(param, out, [green, blue]) }
 }
 
 /// `paramGetValue`: `(OfxParamHandle, ...)`, one trailing pointer, no time.

@@ -347,8 +347,14 @@ fn validate_lens_effects(lens: &datamodel::non_uniform::Settings) -> Result<()> 
         if !lens.axial_aberration.amount.is_finite() {
             return reject("axial aberration amount must be finite");
         }
-        if !(0..=2).contains(&lens.axial_aberration.color_type) {
+        if !(0..=3).contains(&lens.axial_aberration.color_type) {
             return reject("unknown axial aberration color type");
+        }
+        let axial = &lens.axial_aberration;
+        if !(axial.front_color.iter().chain(&axial.back_color))
+            .all(|channel| channel.is_finite() && *channel >= 0.0)
+        {
+            return reject("axial aberration colors must be finite and nonnegative");
         }
     }
     Ok(())

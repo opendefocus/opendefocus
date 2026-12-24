@@ -331,8 +331,10 @@ fn read_settings_maps_each_group_from_the_param_set() {
     session.set_param_value("axialAberrationAmount", Value::Double(2.0));
     session.set_param_value(
         "axialAberrationColorType",
-        Value::Int(AxialAberrationType::GreenPurple as i32),
+        Value::Int(AxialAberrationType::Custom as i32),
     );
+    session.set_param_color("axialAberrationFrontColor", [0.9, 0.2, 0.7]);
+    session.set_param_color("axialAberrationBackColor", [0.1, 0.8, 0.3]);
     session.set_param_value("astigmatismEnable", Value::Int(1));
     session.set_param_value("astigmatismAmount", Value::Double(0.75));
     session.set_param_value("astigmatismGamma", Value::Double(1.25));
@@ -404,7 +406,9 @@ fn read_settings_maps_each_group_from_the_param_set() {
     non_uniform.catseye.inverse = true;
     non_uniform.axial_aberration.enable = true;
     non_uniform.axial_aberration.amount = 2.0;
-    non_uniform.axial_aberration.color_type = AxialAberrationType::GreenPurple as i32;
+    non_uniform.axial_aberration.color_type = AxialAberrationType::Custom as i32;
+    non_uniform.axial_aberration.front_color = [0.9, 0.2, 0.7];
+    non_uniform.axial_aberration.back_color = [0.1, 0.8, 0.3];
     non_uniform.astigmatism.enable = true;
     non_uniform.astigmatism.amount = 0.75;
     non_uniform.astigmatism.gamma = 1.25;

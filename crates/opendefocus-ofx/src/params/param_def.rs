@@ -29,6 +29,7 @@ impl ParamDef {
             ParamKind::Int { default, .. } => ParamValue::Int(default),
             ParamKind::Bool { default } => ParamValue::Bool(default),
             ParamKind::Choice { default, .. } => ParamValue::Choice(default),
+            ParamKind::Color { default } => ParamValue::Color(default),
         }
     }
 }

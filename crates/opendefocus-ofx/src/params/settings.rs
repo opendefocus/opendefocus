@@ -4,7 +4,7 @@
 use super::{
     CameraData, NukeCamera, OfxParamSetHandle, OfxPropertySetHandle, OfxTime, PARAMS, ParamKind,
     ParamValue, Result, Settings, c_string, check, param_get_bool, param_get_f64, param_get_i32,
-    stored_suites,
+    param_get_rgb, stored_suites,
 };
 
 /// Name of the camera toggle row. A connected Nuke camera forces it on (see
@@ -94,6 +94,7 @@ pub unsafe fn read_settings_with_camera(
             ParamKind::Int { .. } => ParamValue::Int(param_get_i32(param, time)?),
             ParamKind::Bool { .. } => ParamValue::Bool(param_get_bool(param, time)?),
             ParamKind::Choice { .. } => ParamValue::Choice(param_get_i32(param, time)?),
+            ParamKind::Color { .. } => ParamValue::Color(param_get_rgb(param, time)?),
         };
         (def.apply)(&mut settings, value);
     }

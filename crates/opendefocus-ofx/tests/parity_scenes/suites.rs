@@ -408,9 +408,11 @@ pub(super) unsafe extern "C" fn param_get_value_at_time(
     _x6: usize,
     _x7: usize,
     value: *mut c_void,
+    green: usize,
+    blue: usize,
 ) -> OfxStatus {
     let _ = time;
-    read_param(param, value)
+    read_param(param, value, [green, blue])
 }
 
 /// On x86-64 and other ABIs the variadic argument is passed like a named one.
@@ -419,12 +421,20 @@ pub(super) unsafe extern "C" fn param_get_value_at_time(
     param: OfxParamHandle,
     time: OfxTime,
     value: *mut c_void,
+    green: usize,
+    blue: usize,
 ) -> OfxStatus {
     let _ = time;
-    read_param(param, value)
+    read_param(param, value, [green, blue])
 }
 
-pub(super) fn read_param(param: OfxParamHandle, value: *mut c_void) -> OfxStatus {
+/// Writes the value of `param` to `value`, and the last two channels of a colour to the addresses `others`, which hold no
+/// pointer for the other kinds.
+pub(super) fn read_param(
+    param: OfxParamHandle,
+    value: *mut c_void,
+    others: [usize; 2],
+) -> OfxStatus {
     if value.is_null() {
         return OFX_STAT_ERR_VALUE;
     }
@@ -440,6 +450,12 @@ pub(super) fn read_param(param: OfxParamHandle, value: *mut c_void) -> OfxStatus
         ParamValue::Double(d) => unsafe { *value.cast::<f64>() = d },
         // SAFETY: the plugin passes an `int *` for integer and choice parameters.
         ParamValue::Int(i) | ParamValue::Choice(i) => unsafe { *value.cast::<c_int>() = i },
+        // SAFETY: the plugin passes three `double *` for colour parameters.
+        ParamValue::Color(channels) => unsafe {
+            *value.cast::<f64>() = channels[0];
+            *(others[0] as *mut f64) = channels[1];
+            *(others[1] as *mut f64) = channels[2];
+        },
         // SAFETY: booleans are passed as `int`, per the header.
         ParamValue::Bool(b) => unsafe { *value.cast::<c_int>() = c_int::from(b) },
     }
@@ -459,9 +475,12 @@ pub(super) fn parameter_suite() -> &'static OfxParameterSuiteV1 {
         usize,
         usize,
         *mut c_void,
+        usize,
+        usize,
     ) -> OfxStatus;
     #[cfg(not(all(target_vendor = "apple", target_arch = "aarch64")))]
-    type ValueAtTime = unsafe extern "C" fn(OfxParamHandle, OfxTime, *mut c_void) -> OfxStatus;
+    type ValueAtTime =
+        unsafe extern "C" fn(OfxParamHandle, OfxTime, *mut c_void, usize, usize) -> OfxStatus;
 
     static SUITE: OnceLock<OfxParameterSuiteV1> = OnceLock::new();
     SUITE.get_or_init(|| {
@@ -473,7 +492,7 @@ pub(super) fn parameter_suite() -> &'static OfxParameterSuiteV1 {
             paramGetPropertySet: stub(),
             paramGetValue: stub(),
             // SAFETY: both types are plain function pointers of the same size. The variadic
-            // type is the header's declaration; the receiver reads the one trailing pointer
+            // type is the header's declaration; the receiver reads the trailing pointers
             // that the plugin passes, which is where the target ABI puts it.
             paramGetValueAtTime: unsafe { std::mem::transmute(value_at_time) },
             paramGetDerivative: stub(),

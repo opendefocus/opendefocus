@@ -36,6 +36,16 @@ pub(super) fn to_param(name: &str, value: &Value) -> Result<ParamValue, String> 
             .as_i64()
             .and_then(|v| i32::try_from(v).ok())
             .map(ParamValue::Choice),
+        ParamKind::Color { .. } => value
+            .as_array()
+            .and_then(|channels| {
+                channels
+                    .iter()
+                    .map(Value::as_f64)
+                    .collect::<Option<Vec<_>>>()
+            })
+            .and_then(|channels| channels.try_into().ok())
+            .map(ParamValue::Color),
     };
     converted.ok_or_else(|| format!("{name} cannot take the JSON value {value}"))
 }

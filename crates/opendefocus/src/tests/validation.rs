@@ -395,7 +395,7 @@ fn axial_aberration_amount_and_color_type_are_checked() {
     assert!(validate_adaptive_settings(&settings).is_ok());
 
     settings.non_uniform.axial_aberration.amount = 0.5;
-    for color_type in [3, -1] {
+    for color_type in [4, -1] {
         settings.non_uniform.axial_aberration.color_type = color_type;
         assert_eq!(
             rejection(&settings),
@@ -403,8 +403,13 @@ fn axial_aberration_amount_and_color_type_are_checked() {
             "color type {color_type}"
         );
     }
-    settings.non_uniform.axial_aberration.color_type = 2;
+    settings.non_uniform.axial_aberration.color_type = 3;
     assert!(validate_adaptive_settings(&settings).is_ok());
+    settings.non_uniform.axial_aberration.back_color[1] = f32::INFINITY;
+    assert_eq!(
+        rejection(&settings),
+        "axial aberration colors must be finite and nonnegative"
+    );
 }
 
 #[cfg(feature = "wgpu")]
