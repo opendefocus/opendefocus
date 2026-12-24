@@ -118,4 +118,4 @@ Turn on **Eclipsed Bokeh** to let blurred foreground objects cut into the bokeh 
 
 ![Eclipsed bokeh off](../assets/eclipsed_bokeh_off.jpg)
 ![Eclipsed bokeh on](../assets/eclipsed_bokeh_on.jpg)
-> A railing in front of city lights, without and with eclipsed bokeh.
+> Reeds in front of the lights of a village, without and with eclipsed bokeh.
