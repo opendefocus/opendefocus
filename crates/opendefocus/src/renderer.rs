@@ -227,7 +227,7 @@ impl OpenDefocusRenderer {
 
     /// Source context needed by preparation followed by Adaptive gathering.
     /// Keep aperture image resolution separate from this buffer padding. Enabled diffusion and bloom add the reach of
-    /// their halos.
+    /// their halos, and a highlight boost that adapts adds the largest blur radius.
     #[must_use]
     pub fn padding(&self, settings: &datamodel::Settings) -> u32 {
         if is_bokeh_filter_preview(settings)
@@ -235,7 +235,9 @@ impl OpenDefocusRenderer {
         {
             return 0;
         }
-        adaptive_source_padding(settings) + crate::post::extra_padding(settings)
+        adaptive_source_padding(settings)
+            + crate::post::extra_padding(settings)
+            + crate::highlight_boost_padding(settings)
     }
 
     /// Automatic stripe height for interactive hosts and viewers.

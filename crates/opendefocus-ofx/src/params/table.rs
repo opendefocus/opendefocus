@@ -135,6 +135,7 @@ pub const PARAMS: &[ParamDef] = &[
     highlight_boost::AMOUNT,
     highlight_boost::THRESHOLD,
     highlight_boost::MAXIMUM,
+    highlight_boost::ADAPT,
     // Camera group. The toggle must stay the first row: camera rows only write into the
     // camera data the toggle creates, so they must be applied after it.
     ParamDef {

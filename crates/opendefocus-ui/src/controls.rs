@@ -193,6 +193,7 @@ impl Viewer {
             changed |= slider(ui, &mut boost.amount, 0.0..=50.0, "boost amount");
             changed |= slider(ui, &mut boost.threshold, 0.0..=2.0, "boost threshold");
             changed |= slider(ui, &mut boost.maximum, 0.0..=100.0, "boost maximum");
+            changed |= slider(ui, &mut boost.adapt, 0.0..=1.0, "boost adapt");
         });
         changed
     }

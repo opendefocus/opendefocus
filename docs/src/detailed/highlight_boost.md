@@ -22,7 +22,7 @@ Highlight boost guesses the lost light: it lifts what is close to the clipping p
 
 ## What do the parameters do?
 ### Amount
-How much brighter the highlights get. 1 doubles them, the default of 10 makes them eleven times as bright. The bigger the blur and the smaller the lights, the more you need.
+How much brighter small lights get. 1 doubles them, the default of 10 makes them eleven times as bright. The bigger the blur and the smaller the lights, the more you need.
 ![Amount at 5, 15 and 40](../assets/highlight_boost_amount.jpg)
 
 ### Threshold
@@ -32,19 +32,23 @@ The brightness above which the boost starts. The default of 0.8 only takes light
 ### Maximum
 The boost never makes a pixel brighter than this (default 20), and it leaves pixels that are already brighter alone. Use it to keep the brightest lights under control.
 
+### Adapt
+How far the boost gives way on large bright areas. A small light loses nearly all its brightness when it is spread over the bokeh, so it needs the full boost. A lit window, the glow around a lamp or a bright sky fills the blur and loses almost nothing; boosted as much, it turns solid white. At the default of 1 such an area gets less than twice as bright. At 0 every highlight gets the full boost.
+![Adapt at 0, 0.3 and 1](../assets/highlight_boost_adapt.jpg)
+
 ---
 
 ## Good to know
 * Parts in focus keep their brightness. The boost fades in while the blur grows from half a pixel to 8 pixels, so a focus pull shows no jump.
 * All colour channels get the same boost, so the hue stays. A light that was clipped to pure white stays white, as its colour is lost.
 * It adds light on purpose, unlike [bloom](./post_effects.md), which spreads the light that is there.
-* The values are linear. White shirts, skies and paper can be above the threshold too. Raise the threshold, or mask them, when they get too bright.
+* The values are linear. White shirts, skies and paper can be above the threshold too. **Adapt** keeps most of them in check. Raise the threshold, or mask them, when they still get too bright.
 * The alpha channel does not change.
 * It hardly costs time in Accurate. Unified draws every boosted light separately, so a large bright area with a lot of grain or texture can make it slow. Raise the threshold or use Accurate there.
 
 ---
 
 ## What happened to Gamma?
-Older versions had a **Gamma** parameter that promised to boost highlights, but it never did anything. Highlight boost replaces it. Projects that used Gamma still open and render the same.
+Older versions had a **Gamma** parameter that promised to boost highlights, but it never did anything. Highlight boost replaces it. Like blurring in a gamma space, it lifts small lights and spares large bright areas, but it keeps the midtones, the edges and the sum of overlapping lights right. Projects that used Gamma still open and render the same.
 
 Python: `settings.defocus.highlight_boost`. Command line: the same name in the `--settings` JSON, for example `{"defocus": {"highlight_boost": {"enable": true, "amount": 15}}}`.
