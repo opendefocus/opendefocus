@@ -207,6 +207,17 @@ cargo xtask ui                # build and open the viewer
 
 The [building guide](https://opendefocus.github.io/opendefocus/developer/building.html) covers installers, the browser viewer and the other tools. To contribute, read [CONTRIBUTING.md](https://github.com/opendefocus/opendefocus/blob/main/CONTRIBUTING.md); coding agents start at [AGENTS.md](https://github.com/opendefocus/opendefocus/blob/main/AGENTS.md).
 
+## Stars
+
+Do you like OpenDefocus? A star helps others find it.
+
+<a href="https://github.com/opendefocus/opendefocus/stargazers">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=opendefocus/opendefocus&type=Date&theme=dark">
+    <img src="https://api.star-history.com/svg?repos=opendefocus/opendefocus&type=Date" alt="Stars of OpenDefocus on GitHub over time" width="600">
+  </picture>
+</a>
+
 ## Thanks
 
 The logo is by [Welmoed Boersma](https://www.instagram.com/welmaakt/).
