@@ -696,7 +696,7 @@ fn quad_coma(position: vec2<u32>, quad: LeafQuad, x: vec4<f32>, y: vec4<f32>, ra
 const SPHERICAL_K_MAX: f32 = 0.15;
 const SPHERICAL_FADE_FROM: f32 = 2.0;
 const SPHERICAL_FADE_TO: f32 = 8.0;
-const SPHERICAL_NEWTON_STEPS: u32 = 4u;
+const SPHERICAL_NEWTON_STEPS: u32 = 3u;
 // Largest error of weighing a node by its mean profile that the node's own colour variation can cause, relative to
 // the weight; ARCHITECTURE.md has the measured error.
 const SPHERICAL_NODE_TOLERANCE: f32 = 0.001;
@@ -716,14 +716,21 @@ fn spherical_k(radius: f32) -> f32 {
     return SPHERICAL_K_MAX * lens.spherical_amount * select(-1.0, 1.0, radius > 0.0) * pattern_fade(radius);
 }
 
-fn spherical_profile(u: f32, k: f32) -> f32 {
-    if k == 0.0 { return 1.0; }
-    let t = clamp(u, 0.0, 1.0);
-    var rho = t;
+// The pupil radius that lands at the share `t` (0 to 1) of the disc radius. The start is exact at the centre and at
+// the rim, which saves a step.
+fn spherical_pupil_radius(t: f32, k: f32) -> f32 {
+    let target_radius = t * (1.0 + 2.0 * k);
+    var rho = target_radius / (1.0 + 2.0 * k * t * t);
     for (var i = 0u; i < SPHERICAL_NEWTON_STEPS; i++) {
         let rho2 = rho * rho;
-        rho -= (rho * (1.0 + 2.0 * k * rho2) - t * (1.0 + 2.0 * k)) / (1.0 + 6.0 * k * rho2);
+        rho -= (rho * (1.0 + 2.0 * k * rho2) - target_radius) / (1.0 + 6.0 * k * rho2);
     }
+    return rho;
+}
+
+fn spherical_profile(u: f32, k: f32) -> f32 {
+    if k == 0.0 { return 1.0; }
+    let rho = spherical_pupil_radius(clamp(u, 0.0, 1.0), k);
     let rho2 = rho * rho;
     return (1.0 + 2.0 * k) * (1.0 + 2.0 * k) / ((1.0 + 2.0 * k * rho2) * (1.0 + 6.0 * k * rho2));
 }
@@ -1401,11 +1408,7 @@ fn shimmer_node_class(plain: NodeClass, bounds: vec4<u32>, destination: vec2<u32
 fn spherical_derivatives(u: f32, k: f32) -> vec3<f32> {
     let t = clamp(u, 0.0, 1.0);
     let c = 1.0 + 2.0 * k;
-    var rho = t;
-    for (var i = 0u; i < SPHERICAL_NEWTON_STEPS; i++) {
-        let rho2 = rho * rho;
-        rho -= (rho * (1.0 + 2.0 * k * rho2) - t * c) / (1.0 + 6.0 * k * rho2);
-    }
+    let rho = spherical_pupil_radius(t, k);
     let rho2 = rho * rho;
     let a = 1.0 + 2.0 * k * rho2;
     let b = 1.0 + 6.0 * k * rho2;

@@ -6,8 +6,9 @@
 /// the pupil from folding, so the map from pupil radius to disc radius stays monotone.
 pub const SPHERICAL_K_MAX: f32 = 0.15;
 #[cfg(test)]
-/// Newton steps that solve the pupil radius from the disc radius, from the start `rho = u`.
-pub const SPHERICAL_NEWTON_STEPS: u32 = 4;
+/// Newton steps that solve the pupil radius from the disc radius, from the start `u (1 + 2 k) / (1 + 2 k u^2)`,
+/// which is exact at the centre and at the rim.
+pub const SPHERICAL_NEWTON_STEPS: u32 = 3;
 /// Radius in full-size pixels below which a disc keeps its plain profile. The rim of the profile is a few percent
 /// of the radius wide, which pixels sample poorly on small discs.
 pub const SPHERICAL_FADE_FROM: f32 = 2.0;
@@ -17,10 +18,11 @@ pub const SPHERICAL_FADE_FROM: f32 = 2.0;
 #[must_use]
 pub fn pupil_radius(u: f32, k: f32) -> f32 {
     let u = u.clamp(0.0, 1.0);
-    let mut rho = u;
+    let target = u * (1.0 + 2.0 * k);
+    let mut rho = target / (1.0 + 2.0 * k * u * u);
     for _ in 0..SPHERICAL_NEWTON_STEPS {
         let rho2 = rho * rho;
-        rho -= (rho * (1.0 + 2.0 * k * rho2) - u * (1.0 + 2.0 * k)) / (1.0 + 6.0 * k * rho2);
+        rho -= (rho * (1.0 + 2.0 * k * rho2) - target) / (1.0 + 6.0 * k * rho2);
     }
     rho
 }
@@ -61,7 +63,7 @@ mod tests {
     }
 
     #[test]
-    /// Four Newton steps leave a residual far below a pixel of a large disc, and the pupil stays inside the disc.
+    /// The Newton steps leave a residual far below a pixel of a large disc, and the pupil stays inside the disc.
     fn newton_solves_the_pupil_radius() {
         for k in EXTREMES {
             for step in 0..=1000 {
