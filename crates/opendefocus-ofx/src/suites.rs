@@ -359,6 +359,31 @@ pub fn param_get_f64(param: OfxParamHandle, time: OfxTime) -> Result<f64> {
     Ok(value)
 }
 
+/// Reads the red, green and blue of a colour parameter at `time`.
+///
+/// # Errors
+///
+/// Returns [`OfxError`] if the suites were not stored at Load or the host returns a non-OK status.
+#[allow(
+    clippy::not_unsafe_ptr_arg_deref,
+    reason = "opaque host handles are only passed back to the host"
+)]
+pub fn param_get_rgb(param: OfxParamHandle, time: OfxTime) -> Result<[f64; 3]> {
+    let suites = stored_suites()?;
+    let [mut red, mut green, mut blue] = [0.0_f64; 3];
+    // SAFETY: as in [`param_get_f64`]; for an RGB parameter the host writes one `double` to each of three pointers.
+    check(unsafe {
+        (suites.parameter.paramGetValueAtTime)(
+            param,
+            time,
+            &raw mut red,
+            &raw mut green,
+            &raw mut blue,
+        )
+    })?;
+    Ok([red, green, blue])
+}
+
 /// Reads an integer or choice parameter value at `time`.
 ///
 /// # Errors

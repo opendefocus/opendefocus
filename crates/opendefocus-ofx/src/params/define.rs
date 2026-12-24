@@ -6,9 +6,9 @@ use super::{
     OFX_PARAM_PROP_DEFAULT, OFX_PARAM_PROP_DISPLAY_MAX, OFX_PARAM_PROP_DISPLAY_MIN,
     OFX_PARAM_PROP_HINT, OFX_PARAM_PROP_MAX, OFX_PARAM_PROP_MIN, OFX_PARAM_PROP_PAGE_CHILD,
     OFX_PARAM_PROP_PARENT, OFX_PARAM_TYPE_BOOLEAN, OFX_PARAM_TYPE_CHOICE, OFX_PARAM_TYPE_DOUBLE,
-    OFX_PARAM_TYPE_GROUP, OFX_PARAM_TYPE_INTEGER, OFX_PARAM_TYPE_PAGE, OFX_PROP_LABEL,
-    OfxParamSetHandle, OfxPropertySetHandle, PAGES, PARAMS, ParamKind, Props, Result, c_int,
-    c_string, check, display_range,
+    OFX_PARAM_TYPE_GROUP, OFX_PARAM_TYPE_INTEGER, OFX_PARAM_TYPE_PAGE, OFX_PARAM_TYPE_RGB,
+    OFX_PROP_LABEL, OfxParamSetHandle, OfxPropertySetHandle, PAGES, PARAMS, ParamKind, Props,
+    Result, c_int, c_string, check, display_range,
 };
 
 /// Declares every group, parameter and the page that lays the parameters out, on the
@@ -56,6 +56,7 @@ pub unsafe fn define_params(suites: &HostSuites, param_set: OfxParamSetHandle) -
             ParamKind::Int { .. } => OFX_PARAM_TYPE_INTEGER,
             ParamKind::Bool { .. } => OFX_PARAM_TYPE_BOOLEAN,
             ParamKind::Choice { .. } => OFX_PARAM_TYPE_CHOICE,
+            ParamKind::Color { .. } => OFX_PARAM_TYPE_RGB,
         };
         // SAFETY: as above, `param_set` is valid for this action and the strings outlive
         // the call.
@@ -77,7 +78,7 @@ pub unsafe fn define_params(suites: &HostSuites, param_set: OfxParamSetHandle) -
         p.set_string(OFX_PARAM_PROP_PARENT, 0, &c_string(def.group)?)?;
         // kOfxParamPropAnimates is a bool; OFX passes bools as int. Switches and choices do not animate: they decide
         // which other parameters are greyed out, which has no frame of its own.
-        let animates = matches!(def.kind, ParamKind::Double { .. } | ParamKind::Int { .. });
+        let animates = !matches!(def.kind, ParamKind::Bool { .. } | ParamKind::Choice { .. });
         p.set_int(OFX_PARAM_PROP_ANIMATES, 0, c_int::from(animates))?;
         match def.kind {
             ParamKind::Double { min, max, default } => {
@@ -106,6 +107,11 @@ pub unsafe fn define_params(suites: &HostSuites, param_set: OfxParamSetHandle) -
                 for (i, option) in options.iter().enumerate() {
                     let option = c_string(option)?;
                     p.set_string(OFX_PARAM_PROP_CHOICE_OPTION, i as c_int, &option)?;
+                }
+            }
+            ParamKind::Color { default } => {
+                for (channel, value) in default.into_iter().enumerate() {
+                    p.set_double(OFX_PARAM_PROP_DEFAULT, channel as c_int, value)?;
                 }
             }
         }

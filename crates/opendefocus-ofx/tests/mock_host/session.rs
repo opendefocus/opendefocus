@@ -373,6 +373,22 @@ impl Session {
         store((props, MOCK_VALUE.to_string()), 0, value);
     }
 
+    /// Sets the red, green and blue that a colour parameter reads.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the parameter is not defined by the session.
+    pub fn set_param_color(&self, name: &str, channels: [f64; 3]) {
+        let props = self.param_props(name).expect("parameter exists");
+        for (index, channel) in (0..).zip(channels) {
+            store(
+                (props, MOCK_VALUE.to_string()),
+                index,
+                Value::Double(channel),
+            );
+        }
+    }
+
     /// Calls Render with a render window (x1, y1, x2, y2) and a time.
     #[must_use]
     pub fn render(&self, window: [c_int; 4], time: f64) -> OfxStatus {

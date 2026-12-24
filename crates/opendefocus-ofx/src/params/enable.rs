@@ -134,6 +134,19 @@ pub unsafe fn sync_enabled(param_set: OfxParamSetHandle) -> Result<()> {
             unsafe { set_enabled(&suites, param_set, name, on) }?;
         }
     }
+    // The free colours apply to the Custom pair (choice index 3) only.
+    // SAFETY: as above.
+    let (aberration, colors) = unsafe {
+        (
+            param_handle(&suites, param_set, "axialAberrationEnable")?,
+            param_handle(&suites, param_set, "axialAberrationColorType")?,
+        )
+    };
+    let custom = param_get_bool(aberration, 0.0)? && param_get_i32(colors, 0.0)? == 3;
+    for name in ["axialAberrationFrontColor", "axialAberrationBackColor"] {
+        // SAFETY: as above.
+        unsafe { set_enabled(&suites, param_set, name, custom) }?;
+    }
     // The bokeh shape knobs apply to the Disc and Blade filters (choice index 1 and 2), and
     // the blade count only to Blade (index 2). The Simple filter (index 0) and the Image filter
     // (index 3) ignore them all.

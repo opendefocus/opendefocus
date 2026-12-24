@@ -6,10 +6,9 @@ use crate::{
     theme::{self, MUTED, TEXT},
     widgets::{logo, primary_button, section, tabs},
 };
-use opendefocus::datamodel::{
-    circle_of_confusion::{CameraData, WorldUnit},
-    non_uniform::AxialAberrationType,
-};
+use opendefocus::datamodel::circle_of_confusion::{CameraData, WorldUnit};
+
+mod axial_aberration;
 
 /// Size of the logo in the panel header, in points.
 const HEADER_LOGO: f32 = 26.0;
@@ -628,26 +627,7 @@ impl Viewer {
             );
             changed |= slider(ui, &mut astigmatism.gamma, 0.2..=4.0, "astigmatism gamma");
         });
-        section(ui, "Axial aberration");
-        let axial = &mut non_uniform.axial_aberration;
-        changed |= ui
-            .checkbox(&mut axial.enable, "Enable axial aberration")
-            .changed();
-        ui.add_enabled_ui(axial.enable, |ui| {
-            changed |= slider(ui, &mut axial.amount, -1.0..=1.0, "axial amount");
-            let mut color = axial.color_type();
-            changed |= choose(
-                ui,
-                "colors",
-                &mut color,
-                &[
-                    (AxialAberrationType::RedBlue, "Red / blue"),
-                    (AxialAberrationType::BlueYellow, "Blue / yellow"),
-                    (AxialAberrationType::GreenPurple, "Green / purple"),
-                ],
-            );
-            axial.set_color_type(color);
-        });
+        changed |= axial_aberration::controls(ui, &mut non_uniform.axial_aberration);
         section(ui, "Spherical aberration");
         let spherical = &mut non_uniform.spherical_aberration;
         changed |= ui

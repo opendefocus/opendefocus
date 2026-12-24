@@ -83,11 +83,13 @@ class AxialAberrationType(IntEnum):
         RED_BLUE: Red and blue fringes.
         BLUE_YELLOW: Blue and yellow fringes.
         GREEN_PURPLE: Green and purple fringes.
+        CUSTOM: The fringes in `front_color` and `back_color`.
     """
 
     RED_BLUE = 0
     BLUE_YELLOW = 1
     GREEN_PURPLE = 2
+    CUSTOM = 3
 
 
 class ResultMode(IntEnum):
@@ -381,11 +383,16 @@ class AxialAberration:
         enable: Turn the effect on.
         amount: Strength of the effect, -10 to 10.
         color_type: Colour pair of the fringes.
+        front_color: Linear RGB of the fringe in front of focus with `CUSTOM`. Only the
+            ratios count: white gives no fringe.
+        back_color: Linear RGB of the fringe behind focus with `CUSTOM`.
     """
 
     enable: bool = False
     amount: float = 0.5
     color_type: AxialAberrationType = AxialAberrationType.RED_BLUE
+    front_color: tuple[float, float, float] = (1.0, 0.5, 0.0)
+    back_color: tuple[float, float, float] = (0.0, 0.5, 1.0)
 
 
 @dataclass
@@ -846,9 +853,9 @@ class Settings:
         """Returns the settings as a nested dict that `json.dumps` can write.
 
         Returns:
-            The settings, with enums as their integer values.
+            The settings, with enums as their integer values and tuples as lists.
         """
-        return dataclasses.asdict(self)
+        return dataclasses.asdict(self, dict_factory=_json_dict)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Settings:
@@ -868,6 +875,21 @@ class Settings:
 
 
 _Dataclass = typing.TypeVar("_Dataclass")
+
+
+def _json_dict(fields: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Collects the fields of a dataclass into the dict that reading JSON gives.
+
+    Args:
+        fields: Names and values of the fields.
+
+    Returns:
+        The fields, with tuples as lists.
+    """
+    return {
+        name: list(value) if isinstance(value, tuple) else value
+        for name, value in fields
+    }
 
 
 def _build(cls: type[_Dataclass], data: dict[str, Any]) -> _Dataclass:
@@ -893,11 +915,13 @@ def _convert(kind: Any, value: Any) -> Any:  # noqa: ANN401 - any field type and
         value: Value from the dict.
 
     Returns:
-        A dataclass for a nested dict, an enum member for an enum field, otherwise
-        `value`.
+        A dataclass for a nested dict, an enum member for an enum field, a tuple for
+        a tuple field, otherwise `value`.
     """
     if value is None:
         return None
+    if typing.get_origin(kind) is tuple:
+        return tuple(value)
     kind = next((arg for arg in typing.get_args(kind) if arg is not type(None)), kind)
     if dataclasses.is_dataclass(kind) and isinstance(kind, type):
         return _build(kind, value)

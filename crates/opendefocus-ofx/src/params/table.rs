@@ -3,9 +3,10 @@
 
 use super::{
     AxialAberrationType, CAMERA_TOGGLE, CameraData, DIRECT_MATH, FilterMode, Math, ParamDef,
-    ParamKind, Quality, WorldUnit, boolean, camera_mut, choice, float, int,
+    ParamKind, Quality, WorldUnit, boolean, camera_mut, choice, color, float, int,
 };
 
+mod axial_aberration;
 /// Rows of the barndoors group.
 mod barndoors;
 mod coma;
@@ -507,38 +508,11 @@ pub const PARAMS: &[ParamDef] = &[
         group: "catseye",
         apply: |s, v| s.non_uniform.catseye.inverse = boolean(v),
     },
-    ParamDef {
-        name: "axialAberrationEnable",
-        label: "Enable",
-        hint: "Colour fringing from light focusing at different distances",
-        kind: ParamKind::Bool { default: false },
-        group: "axialAberration",
-        apply: |s, v| s.non_uniform.axial_aberration.enable = boolean(v),
-    },
-    ParamDef {
-        name: "axialAberrationAmount",
-        label: "Amount",
-        hint: "Strength of the axial aberration",
-        kind: ParamKind::Double {
-            min: -4.0,
-            max: 4.0,
-            default: 0.5,
-        },
-        group: "axialAberration",
-        apply: |s, v| s.non_uniform.axial_aberration.amount = float(v),
-    },
-    ParamDef {
-        name: "axialAberrationColorType",
-        label: "Colors",
-        hint: "Colour pair of the axial aberration",
-        kind: ParamKind::Choice {
-            // Indexed by the raw `AxialAberrationType` value.
-            options: &["Red / Blue", "Blue / Yellow", "Green / Purple"],
-            default: AxialAberrationType::RedBlue as i32,
-        },
-        group: "axialAberration",
-        apply: |s, v| s.non_uniform.axial_aberration.color_type = choice(v),
-    },
+    axial_aberration::ENABLE,
+    axial_aberration::AMOUNT,
+    axial_aberration::COLORS,
+    axial_aberration::FRONT_COLOR,
+    axial_aberration::BACK_COLOR,
     ParamDef {
         name: "sphericalAberrationEnable",
         label: "Enable",

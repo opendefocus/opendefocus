@@ -11,6 +11,7 @@ fn settings_conversion_preserves_all_axial_aberration_enum_values() {
         (0, AxialAberrationType::RedBlue),
         (1, AxialAberrationType::BlueYellow),
         (2, AxialAberrationType::GreenPurple),
+        (3, AxialAberrationType::Custom),
     ] {
         settings.non_uniform.axial_aberration.color_type = raw_value;
         let convolve = settings_to_convolve_settings(&settings, &specs, UVec2::ONE, 0);

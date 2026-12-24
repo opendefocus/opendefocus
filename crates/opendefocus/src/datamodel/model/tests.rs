@@ -53,9 +53,13 @@ fn axial_aberration_type_conversions_and_fallback() {
         AxialAberrationType::try_from(2),
         Ok(AxialAberrationType::GreenPurple)
     );
-    assert_eq!(AxialAberrationType::try_from(3), Err(UnknownEnumValue(3)));
+    assert_eq!(
+        AxialAberrationType::try_from(3),
+        Ok(AxialAberrationType::Custom)
+    );
+    assert_eq!(AxialAberrationType::try_from(4), Err(UnknownEnumValue(4)));
     assert!(AxialAberrationType::is_valid(0));
-    assert!(!AxialAberrationType::is_valid(3));
+    assert!(!AxialAberrationType::is_valid(4));
     assert_eq!(
         AxialAberrationType::from_str_name("BLUE_YELLOW"),
         Some(AxialAberrationType::BlueYellow)

@@ -166,6 +166,8 @@ pub const OFX_PARAM_TYPE_INTEGER: &CStr = c"OfxParamTypeInteger";
 pub const OFX_PARAM_TYPE_DOUBLE: &CStr = c"OfxParamTypeDouble";
 /// kOfxParamTypeBoolean (ofxParam.h:46)
 pub const OFX_PARAM_TYPE_BOOLEAN: &CStr = c"OfxParamTypeBoolean";
+/// kOfxParamTypeRGB (ofxParam.h:52)
+pub const OFX_PARAM_TYPE_RGB: &CStr = c"OfxParamTypeRGB";
 /// kOfxParamTypeChoice (ofxParam.h:48)
 pub const OFX_PARAM_TYPE_CHOICE: &CStr = c"OfxParamTypeChoice";
 /// kOfxParamTypeString (ofxParam.h:64)

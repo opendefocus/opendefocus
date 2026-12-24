@@ -105,6 +105,8 @@ pub enum AxialAberrationType {
     BlueYellow = 2,
     /// Green and purple color combination
     GreenPurple = 3,
+    /// Two colours of the user
+    Custom = 4,
 }
 
 /// Settings structure for convolution operations.
@@ -170,7 +172,7 @@ pub struct ConvolveSettings {
     pub full_size_scale: f32,
     /// Amount of axial aberration applied to the colour channels
     pub axial_aberration_amount: f32,
-    /// Colour pairing: 1 is red-blue, 2 is blue-yellow and 3 is green-purple. Other values are read as red-blue.
+    /// Colour pairing: 1 is red-blue, 2 is blue-yellow, 3 is green-purple and 4 is custom. Other values are read as red-blue.
     pub axial_aberration_type: i32,
 
     /// Amount of spherical aberration, from -1 to 1; it also aligns the axial scales to 16 bytes.
@@ -337,63 +339,48 @@ impl ConvolveSettings {
             * crate::coma::reach(strength.into_iter().fold(0.0, f32::max))
     }
 
-    /// Returns the radius of each channel (red, green, blue, alpha) of a disc of signed `coc` under axial
-    /// aberration: the paired channels shrink by up to a quarter of the amount, on the side its sign and the CoC's
-    /// choose. Every channel keeps `coc` without axial aberration.
+    /// Returns the radius of each channel (red, green, blue, alpha) of a disc of signed `coc` under axial aberration, from
+    /// the scales of [`Self::with_axial_scales`]. Every channel keeps `coc` without axial aberration.
     #[must_use]
     pub fn axial_radii(&self, coc: f32) -> [f32; 4] {
-        if !GlobalFlags::from_bits_truncate(self.flags)
-            .contains(GlobalFlags::AXIAL_ABERRATION_ENABLE)
-        {
+        if !self.has_axial_aberration() {
             return [coc; 4];
         }
-        let amount = self.axial_aberration_amount;
-        let corrected = (amount * 0.25).abs();
-        let polarity = if coc < 0.0 { 1.0 } else { -1.0 } * amount;
-        let mut offsets = [0.0; 3];
-        match self.axial_aberration_type {
-            2 => {
-                if polarity < 0.0 {
-                    offsets[0] = corrected;
-                    offsets[1] = corrected;
-                }
-                if polarity > 0.0 {
-                    offsets[2] = corrected;
-                }
-            }
-            3 => {
-                if polarity > 0.0 {
-                    offsets[0] = corrected;
-                    offsets[2] = corrected;
-                }
-                if polarity < 0.0 {
-                    offsets[1] = corrected * 0.5;
-                }
-            }
-            _ => {
-                if polarity > 0.0 {
-                    offsets[0] = corrected;
-                }
-                offsets[1] = corrected * 0.5;
-                if polarity < 0.0 {
-                    offsets[2] = corrected;
-                }
-            }
-        }
-        [
-            coc * (1.0 - offsets[0]),
-            coc * (1.0 - offsets[1]),
-            coc * (1.0 - offsets[2]),
-            coc,
-        ]
+        let scale = if coc < 0.0 {
+            self.axial_far_scale
+        } else {
+            self.axial_near_scale
+        };
+        (scale * coc).to_array()
     }
 
-    /// Returns the settings with `axial_near_scale` and `axial_far_scale` derived from the axial aberration fields,
-    /// so that the shader scales a CoC instead of choosing the channel offsets for every source.
+    /// Whether axial aberration is on.
+    fn has_axial_aberration(&self) -> bool {
+        GlobalFlags::from_bits_truncate(self.flags).contains(GlobalFlags::AXIAL_ABERRATION_ENABLE)
+    }
+
+    /// Returns the settings with `axial_near_scale` and `axial_far_scale` derived from the amount and the RGB of the
+    /// fringes that a positive amount gives behind and in front of focus, so that the shader scales a CoC instead of
+    /// choosing the channel offsets for every source. A channel shrinks by up to a quarter of the amount where the fringe
+    /// lacks it. No channel of a fringe is above 1, so none grows past the CoC.
     #[must_use]
-    pub fn with_axial_scales(mut self) -> Self {
-        self.axial_near_scale = Vec4::from_array(self.axial_radii(1.0));
-        self.axial_far_scale = -Vec4::from_array(self.axial_radii(-1.0));
+    pub(crate) fn with_axial_scales(mut self, [behind, front]: [[f32; 3]; 2]) -> Self {
+        let offset = if self.has_axial_aberration() {
+            (self.axial_aberration_amount * 0.25).abs()
+        } else {
+            0.0
+        };
+        let scale = |fringe: [f32; 3]| {
+            let [red, green, blue] = fringe.map(|channel| 1.0 - offset * (1.0 - channel));
+            Vec4::new(red, green, blue, 1.0)
+        };
+        let (near, far) = if self.axial_aberration_amount < 0.0 {
+            (behind, front)
+        } else {
+            (front, behind)
+        };
+        self.axial_near_scale = scale(near);
+        self.axial_far_scale = scale(far);
         self
     }
 
@@ -407,6 +394,7 @@ impl ConvolveSettings {
             color_type: match self.axial_aberration_type {
                 2 => AxialAberrationType::BlueYellow,
                 3 => AxialAberrationType::GreenPurple,
+                4 => AxialAberrationType::Custom,
                 _ => AxialAberrationType::RedBlue,
             },
         }
@@ -417,6 +405,7 @@ impl ConvolveSettings {
 /// Unit tests for the convolution uniform layout.
 mod tests {
     use super::*;
+    use crate::datamodel::non_uniform::AxialAberration;
 
     /// Struct size must stay aligned with the WGSL uniform layout
     #[test]
@@ -516,33 +505,88 @@ mod tests {
     }
 
     #[test]
-    /// Verifies the uniform's axial scales reproduce `axial_radii` for both CoC signs and every colour pairing, so
-    /// the shader's `coc * scale` matches the CPU scatter.
-    fn axial_scales_reproduce_axial_radii() {
-        for (kind, amount) in [(1, 0.75), (2, -1.5), (3, 8.0)] {
-            let settings = ConvolveSettings {
-                flags: GlobalFlags::AXIAL_ABERRATION_ENABLE.bits(),
-                axial_aberration_amount: amount,
-                axial_aberration_type: kind,
+    /// Verifies the channel radii of every colour pair for both sides of focus and both signs of the amount: a channel
+    /// shrinks by a quarter of the amount times the share that the fringe lacks of it.
+    fn axial_radii_follow_the_fringe_colours() {
+        let pairs = [
+            (0, [0.0, 0.5, 1.0], [1.0, 0.5, 0.0]),
+            (1, [1.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
+            (2, [0.0, 1.0, 0.0], [1.0, 0.5, 1.0]),
+        ];
+        for (kind, behind, front) in pairs {
+            // The same colours as a custom pair, darker, as only their ratios count.
+            let custom = AxialAberration {
+                color_type: 3,
+                front_color: front.map(|channel| channel * 0.25),
+                back_color: behind.map(|channel| channel * 0.25),
                 ..Default::default()
-            }
-            .with_axial_scales();
-            for coc in [6.5, -6.5] {
-                let scale = if coc < 0.0 {
-                    settings.axial_far_scale
+            };
+            let pair = AxialAberration {
+                color_type: kind,
+                ..Default::default()
+            };
+            for (amount, coc) in [
+                (0.75, 6.5),
+                (0.75, -6.5),
+                (-1.5, 6.5),
+                (-1.5, -6.5),
+                (8.0, 2.0),
+            ] {
+                let fringe = if (coc < 0.0) == (amount > 0.0) {
+                    behind
                 } else {
-                    settings.axial_near_scale
+                    front
                 };
-                let expected = Vec4::from_array(settings.axial_radii(coc));
-                assert!(
-                    (scale * coc - expected).abs().max_element() < 1.0e-5,
-                    "{kind} {amount} {coc}"
-                );
+                for aberration in [pair, custom] {
+                    let radii = axial_settings(amount, &aberration).axial_radii(coc);
+                    for channel in 0..3 {
+                        let lost = f32::abs(amount * 0.25) * (1.0 - fringe[channel]);
+                        let expected = coc * (1.0 - lost);
+                        assert!(
+                            (radii[channel] - expected).abs() < 1.0e-5,
+                            "{kind} {amount} {coc}: {radii:?}"
+                        );
+                    }
+                    assert_eq!(radii[3].to_bits(), coc.to_bits());
+                }
             }
         }
-        let plain = ConvolveSettings::default().with_axial_scales();
+    }
+
+    #[test]
+    /// Verifies white and black fringes leave every channel its CoC, and no colour lets a channel grow past it.
+    fn colourless_fringes_change_nothing() {
+        for color in [[1.0; 3], [0.0; 3], [0.2; 3]] {
+            let aberration = AxialAberration {
+                color_type: 3,
+                front_color: color,
+                back_color: color,
+                ..Default::default()
+            };
+            for coc in [-5.0, 5.0] {
+                assert_eq!(axial_settings(2.0, &aberration).axial_radii(coc), [coc; 4]);
+            }
+        }
+        let bright = AxialAberration {
+            color_type: 3,
+            front_color: [9.0, 3.0, 0.5],
+            ..Default::default()
+        };
+        let radii = axial_settings(1.0, &bright).axial_radii(5.0);
+        assert!(radii.iter().all(|radius| *radius <= 5.0), "{radii:?}");
+        let plain = ConvolveSettings::default().with_axial_scales(bright.fringes());
         assert_eq!(plain.axial_near_scale, Vec4::ONE);
         assert_eq!(plain.axial_far_scale, Vec4::ONE);
+    }
+
+    /// Returns the uniform with axial aberration of `amount` and the colours of `aberration`.
+    fn axial_settings(amount: f32, aberration: &AxialAberration) -> ConvolveSettings {
+        ConvolveSettings {
+            flags: GlobalFlags::AXIAL_ABERRATION_ENABLE.bits(),
+            axial_aberration_amount: amount,
+            ..Default::default()
+        }
+        .with_axial_scales(aberration.fringes())
     }
 
     #[test]

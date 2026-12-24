@@ -24,3 +24,14 @@ Below is a video that shows the light ray entering the lens. But each light freq
 ## What does the Amount parameter do?
 It sets the angle light rays enters the lens:
 <video src="../../assets/axial_aberration_offset.webm" controls="controls" width="100%" loop></video>
+
+---
+
+## What does the Colors parameter do?
+It chooses the pair of colours: **Red / Blue**, **Blue / Yellow** or **Green / Purple**. A negative **Amount** swaps the two sides of focus.
+
+**Custom** takes the two colours from **Front Color**, for the fringes in front of the focus, and **Back Color**, for those behind it. Use it to match a real lens: pick both colours from a frame of it. Only the hue and how strong the colour is count, not how bright it is: a dark red gives the same fringe as a bright one, and white or grey gives none.
+
+A green behind the focus and a pink in front of it, as many fast lenses have:
+
+![Custom colours](../../assets/axial_aberration_custom.jpg)

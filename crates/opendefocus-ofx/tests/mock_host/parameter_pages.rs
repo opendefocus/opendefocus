@@ -101,13 +101,13 @@ fn display_ranges_reach_the_host() {
     }
 }
 
-/// Numbers can be animated; switches and choices, which grey out other parameters, cannot.
+/// Numbers and colours can be animated; switches and choices, which grey out other parameters, cannot.
 #[test]
 fn numbers_animate_and_switches_do_not() {
     let session = ready_session();
     for def in PARAMS {
         let props = session.param_props(def.name).expect("parameter is defined");
-        let number = matches!(def.kind, ParamKind::Double { .. } | ParamKind::Int { .. });
+        let number = !matches!(def.kind, ParamKind::Bool { .. } | ParamKind::Choice { .. });
         assert_eq!(
             prop_int(props, OFX_PARAM_PROP_ANIMATES, 0),
             Some(c_int::from(number)),

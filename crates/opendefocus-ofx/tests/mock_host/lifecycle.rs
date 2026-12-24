@@ -155,6 +155,7 @@ fn assert_param(session: &Session, def: &opendefocus_ofx::params::ParamDef) {
         opendefocus_ofx::params::ParamKind::Int { .. } => "OfxParamTypeInteger",
         opendefocus_ofx::params::ParamKind::Bool { .. } => "OfxParamTypeBoolean",
         opendefocus_ofx::params::ParamKind::Choice { .. } => "OfxParamTypeChoice",
+        opendefocus_ofx::params::ParamKind::Color { .. } => "OfxParamTypeRGB",
     };
     assert_eq!(
         session.param_kind(def.name).as_deref(),
@@ -190,6 +191,16 @@ fn assert_param(session: &Session, def: &opendefocus_ofx::params::ParamDef) {
                 "{}",
                 def.name
             );
+        }
+        opendefocus_ofx::params::ParamValue::Color(channels) => {
+            for (index, channel) in channels.into_iter().enumerate() {
+                assert_eq!(
+                    prop_double(props, OFX_PARAM_PROP_DEFAULT, index as c_int),
+                    Some(channel),
+                    "{}",
+                    def.name
+                );
+            }
         }
     }
     if let opendefocus_ofx::params::ParamKind::Choice { options, .. } = def.kind {

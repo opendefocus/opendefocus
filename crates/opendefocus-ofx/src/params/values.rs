@@ -12,6 +12,8 @@ pub enum ParamValue {
     Bool(bool),
     /// Zero-based index into the choice options.
     Choice(i32),
+    /// Red, green and blue, linear.
+    Color([f64; 3]),
 }
 
 /// Host-side type and range of a parameter.
@@ -47,10 +49,23 @@ pub enum ParamKind {
         /// Index selected before the user changes the parameter.
         default: i32,
     },
+    /// Colour parameter with a picker in the host.
+    Color {
+        /// Red, green and blue before the user changes the parameter.
+        default: [f64; 3],
+    },
 }
 
 /// Index of the "Direct" entry in the Math choice.
 pub(super) const DIRECT_MATH: i32 = 2;
+
+/// Reads a colour. Other kinds yield black.
+pub(super) fn color(value: ParamValue) -> [f32; 3] {
+    match value {
+        ParamValue::Color(channels) => channels.map(|channel| channel as f32),
+        _ => [0.0; 3],
+    }
+}
 
 /// Reads a choice index. Integers are taken as the same index; other kinds yield `0`.
 pub(super) fn choice(value: ParamValue) -> i32 {
@@ -60,30 +75,33 @@ pub(super) fn choice(value: ParamValue) -> i32 {
     }
 }
 
-/// Converts a value to `i32`. Booleans become `0` or `1` and doubles truncate toward zero.
+/// Converts a value to `i32`. Booleans become `0` or `1`, doubles truncate toward zero and colours yield `0`.
 pub(super) fn int(value: ParamValue) -> i32 {
     match value {
         ParamValue::Int(v) | ParamValue::Choice(v) => v,
         ParamValue::Bool(b) => b as i32,
         ParamValue::Double(d) => d as i32,
+        ParamValue::Color(_) => 0,
     }
 }
 
-/// Converts a value to `f32`. Booleans become `0.0` or `1.0`.
+/// Converts a value to `f32`. Booleans become `0.0` or `1.0` and colours `0.0`.
 pub(super) fn float(value: ParamValue) -> f32 {
     match value {
         ParamValue::Double(d) => d as f32,
         ParamValue::Int(v) | ParamValue::Choice(v) => v as f32,
         ParamValue::Bool(b) => b as i32 as f32,
+        ParamValue::Color(_) => 0.0,
     }
 }
 
-/// Converts a value to `bool`. Non-zero numbers are `true`.
+/// Converts a value to `bool`. Non-zero numbers are `true`, colours are not.
 pub(super) fn boolean(value: ParamValue) -> bool {
     match value {
         ParamValue::Bool(b) => b,
         ParamValue::Int(v) | ParamValue::Choice(v) => v != 0,
         ParamValue::Double(d) => d != 0.0,
+        ParamValue::Color(_) => false,
     }
 }
 
@@ -99,6 +117,16 @@ mod tests {
         assert_eq!(choice(ParamValue::Int(2)), 2);
         assert_eq!(choice(ParamValue::Bool(true)), 0);
         assert_eq!(choice(ParamValue::Double(1.5)), 0);
+    }
+
+    /// Checks that a colour reads its channels, and that it is nothing to the readers of numbers.
+    #[test]
+    fn color_reads_three_channels() {
+        let orange = ParamValue::Color([1.0, 0.5, 0.0]);
+        assert_eq!(color(orange), [1.0, 0.5, 0.0]);
+        assert_eq!(color(ParamValue::Double(1.0)), [0.0; 3]);
+        assert_eq!((int(orange), float(orange)), (0, 0.0));
+        assert!(!boolean(orange));
     }
 
     /// Checks that integers convert from booleans and truncate doubles toward zero.

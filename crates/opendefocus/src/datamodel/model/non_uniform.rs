@@ -51,6 +51,23 @@ pub struct AxialAberration {
     pub amount: f32,
     /// Color type for the aberration
     pub color_type: i32,
+    /// Linear RGB of the fringe in front of focus with [`AxialAberrationType::Custom`]. Only the ratios count, so a dark
+    /// colour gives the same fringe as a bright one, and white or black gives none.
+    #[cfg_attr(feature = "serde", serde(default = "default_front_color"))]
+    pub front_color: [f32; 3],
+    /// Linear RGB of the fringe behind focus with [`AxialAberrationType::Custom`].
+    #[cfg_attr(feature = "serde", serde(default = "default_back_color"))]
+    pub back_color: [f32; 3],
+}
+
+/// Returns the default fringe in front of focus, that of the red and blue pair.
+const fn default_front_color() -> [f32; 3] {
+    [1.0, 0.5, 0.0]
+}
+
+/// Returns the default fringe behind focus, that of the red and blue pair.
+const fn default_back_color() -> [f32; 3] {
+    [0.0, 0.5, 1.0]
 }
 
 impl Default for AxialAberration {
@@ -59,6 +76,8 @@ impl Default for AxialAberration {
             enable: false,
             amount: 0.5,
             color_type: AxialAberrationType::RedBlue as i32,
+            front_color: default_front_color(),
+            back_color: default_back_color(),
         }
     }
 }
@@ -73,6 +92,23 @@ impl AxialAberration {
     /// Sets `color_type` to the provided enum value.
     pub fn set_color_type(&mut self, value: AxialAberrationType) {
         self.color_type = value as i32;
+    }
+
+    /// Returns the fringe colours of a positive amount, behind focus and in front of it, with a largest channel of 1.
+    pub(crate) fn fringes(&self) -> [[f32; 3]; 2] {
+        match self.color_type() {
+            AxialAberrationType::RedBlue => [default_back_color(), default_front_color()],
+            AxialAberrationType::BlueYellow => [[1.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            AxialAberrationType::GreenPurple => [[0.0, 1.0, 0.0], [1.0, 0.5, 1.0]],
+            AxialAberrationType::Custom => [self.back_color, self.front_color].map(|color| {
+                let largest = color.into_iter().fold(0.0, f32::max);
+                if largest > 0.0 {
+                    color.map(|channel| channel.max(0.0) / largest)
+                } else {
+                    [1.0; 3]
+                }
+            }),
+        }
     }
 }
 
@@ -215,13 +251,15 @@ pub enum AxialAberrationType {
     BlueYellow = 1,
     /// Green and purple color combination
     GreenPurple = 2,
+    /// The colours in `front_color` and `back_color`
+    Custom = 3,
 }
 
 impl AxialAberrationType {
     /// Returns `true` if `value` is a variant of `AxialAberrationType`.
     #[must_use]
     pub const fn is_valid(value: i32) -> bool {
-        matches!(value, 0..=2)
+        matches!(value, 0..=3)
     }
 
     /// String value of the enum field names used in the settings definition.
@@ -234,6 +272,7 @@ impl AxialAberrationType {
             Self::RedBlue => "RED_BLUE",
             Self::BlueYellow => "BLUE_YELLOW",
             Self::GreenPurple => "GREEN_PURPLE",
+            Self::Custom => "CUSTOM",
         }
     }
 
@@ -244,6 +283,7 @@ impl AxialAberrationType {
             "RED_BLUE" => Some(Self::RedBlue),
             "BLUE_YELLOW" => Some(Self::BlueYellow),
             "GREEN_PURPLE" => Some(Self::GreenPurple),
+            "CUSTOM" => Some(Self::Custom),
             _ => None,
         }
     }
@@ -263,6 +303,7 @@ impl TryFrom<i32> for AxialAberrationType {
             0 => Ok(Self::RedBlue),
             1 => Ok(Self::BlueYellow),
             2 => Ok(Self::GreenPurple),
+            3 => Ok(Self::Custom),
             _ => Err(UnknownEnumValue(value)),
         }
     }

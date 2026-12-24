@@ -382,8 +382,7 @@ pub fn settings_to_convolve_settings(
         axial_aberration_type: match settings.non_uniform.axial_aberration.color_type {
             // The settings enum is zero-based while AxialAberrationType in
             // ConvolveSettings reserves zero as its invalid/default sentinel.
-            1 => 2,
-            2 => 3,
+            known @ 1..=3 => known + 1,
             // Zero and unknown values both map to 1.
             _ => 1,
         },
@@ -408,7 +407,7 @@ pub fn settings_to_convolve_settings(
         padding: 0,
         ..Default::default()
     }
-    .with_axial_scales()
+    .with_axial_scales(settings.non_uniform.axial_aberration.fringes())
 }
 
 #[cfg(test)]
