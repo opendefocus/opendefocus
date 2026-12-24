@@ -84,9 +84,6 @@ pub struct PreparedLayers {
     pub height: usize,
     /// One entry per pixel, `width * height` in total.
     pub pixels: Vec<AdaptiveLayerPixel>,
-    /// Distance from each foreground pixel to the estimated silhouette where
-    /// near-layer coverage changes locally; -1 where no such edge is present.
-    pub near_edge_distance: Vec<f32>,
 }
 
 #[derive(Debug, Clone)]

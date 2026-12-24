@@ -89,7 +89,6 @@ pub(super) fn lens_effect_cases() -> Vec<Case> {
         let prepared = PreparedLayers {
             width: w,
             height: h,
-            near_edge_distance: vec![-1.0; w * h],
             pixels: (0..w * h)
                 .map(|i| {
                     let color = std::array::from_fn(|c| source[[i / w, i % w, c]]);
@@ -148,7 +147,6 @@ pub(super) fn high_lens_cases() -> Vec<Case> {
     let prepared = PreparedLayers {
         width: w,
         height: h,
-        near_edge_distance: vec![-1.0; w * h],
         pixels: (0..w * h)
             .map(|index| {
                 let x = index % w;
@@ -283,7 +281,6 @@ pub(super) fn layer_path_cases() -> Vec<Case> {
         prepared: PreparedLayers {
             width: w,
             height: h,
-            near_edge_distance: vec![-1.0; w * h],
             pixels: (0..w * h)
                 .map(|index| {
                     let x = index % w;
@@ -392,7 +389,6 @@ pub(super) fn uniform_layers(
     PreparedLayers {
         width: w,
         height: h,
-        near_edge_distance: vec![-1.0; w * h],
         pixels: (0..w * h).map(|i| pixel(i % w, i / w)).collect(),
     }
 }

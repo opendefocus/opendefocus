@@ -64,11 +64,7 @@ impl WgpuRunner {
     ) -> Result<WorkingBuffer> {
         let width = u32::try_from(prepared.width).map_err(|_| Error::SizeLimitExceeded)?;
         let height = u32::try_from(prepared.height).map_err(|_| Error::SizeLimitExceeded)?;
-        if width == 0
-            || height == 0
-            || prepared.pixels.len() != prepared.width * prepared.height
-            || prepared.near_edge_distance.len() != prepared.width * prepared.height
-        {
+        if width == 0 || height == 0 || prepared.pixels.len() != prepared.width * prepared.height {
             return Err(Error::InvalidDimensions);
         }
         let limits = self.device.limits();
@@ -327,7 +323,6 @@ mod tests {
             let prepared = PreparedLayers {
                 width,
                 height,
-                near_edge_distance: vec![-1.0; width * height],
                 pixels: (0..width * height)
                     .map(|i| {
                         let valid = (i % 4) as f32 / 3.0;
@@ -437,7 +432,6 @@ mod tests {
         let prepared = PreparedLayers {
             width,
             height,
-            near_edge_distance: vec![-1.0; width * height],
             pixels: (0..width * height)
                 .map(|i| {
                     let near_valid = [0.0, 0.3, 1.0][i % 3];

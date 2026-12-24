@@ -38,8 +38,6 @@ async fn hardware_prepares_neutral_focus_as_a_sharp_occluding_layer() {
     assert_eq!(focused.near_valid, 1.0);
     assert_eq!(focused.far_rgba[0], 2.0);
     assert_eq!(focused.far_valid, 1.0);
-    assert_eq!(layers.near_edge_distance[8 * 16 + 7], 1.0);
-    assert_eq!(layers.near_edge_distance[8 * 16 + 8], 2.0);
     assert!(layers.pixels.iter().all(|pixel| {
         pixel
             .near_rgba
@@ -648,7 +646,6 @@ async fn hardware_pyramid_tent_weights_layers_at_odd_edges() {
     let prepared = PreparedLayers {
         width: 3,
         height: 3,
-        near_edge_distance: vec![-1.0; 9],
         pixels,
     };
     let pyramid = runner.build_adaptive_pyramid(&prepared).await.unwrap();

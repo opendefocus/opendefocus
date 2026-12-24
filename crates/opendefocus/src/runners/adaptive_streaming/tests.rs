@@ -262,7 +262,6 @@ fn crop_prepared_layers_extracts_the_core_rows() {
     let prepared = PreparedLayers {
         width: 4,
         height: 2,
-        near_edge_distance: (0..8).map(|index| index as f32).collect(),
         pixels,
     };
     let context = IVector4 {
@@ -281,7 +280,6 @@ fn crop_prepared_layers_extracts_the_core_rows() {
     assert_eq!((cropped.width, cropped.height), (2, 1));
     let near: Vec<f32> = cropped.pixels.iter().map(|pixel| pixel.near_coc).collect();
     assert_eq!(near, [5.0, 6.0]);
-    assert_eq!(cropped.near_edge_distance, [5.0, 6.0]);
 
     let outside = IVector4 {
         x: 13,
