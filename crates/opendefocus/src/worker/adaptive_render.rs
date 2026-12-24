@@ -46,6 +46,9 @@ mod lateral_tests;
 /// Hardware tests of the centre of the lens effects.
 mod lens_centre_tests;
 #[cfg(test)]
+/// Hardware test of the cuts on the other side of focus.
+mod mirror_tests;
+#[cfg(test)]
 /// Hardware tests of the onion rings of the generated bokeh.
 mod onion_ring_tests;
 #[cfg(test)]

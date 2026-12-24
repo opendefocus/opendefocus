@@ -58,6 +58,12 @@ pub(super) fn lens_for(
     )
 }
 
+/// Cuts catseye and barndoors from the same side in front of focus as behind it: the frozen values were taken so.
+fn keep_sides(settings: &mut crate::datamodel::Settings) {
+    settings.non_uniform.catseye.inverse_foreground = false;
+    settings.non_uniform.barndoors.inverse_foreground = false;
+}
+
 /// Plan item 4: six lens effects over a bright blob, foreground and background.
 pub(super) fn lens_effect_cases() -> Vec<Case> {
     use crate::datamodel::{Settings, UVector2};
@@ -100,6 +106,7 @@ pub(super) fn lens_effect_cases() -> Vec<Case> {
         };
         for effect in 0..6 {
             let mut settings = base.clone();
+            keep_sides(&mut settings);
             match effect {
                 0 => settings.non_uniform.catseye.enable = true,
                 1 => settings.non_uniform.barndoors.enable = true,
@@ -190,6 +197,7 @@ pub(super) fn high_lens_cases() -> Vec<Case> {
             };
             settings.render.center.x = center.x as f32;
             settings.render.center.y = center.y as f32;
+            keep_sides(&mut settings);
             settings.non_uniform.catseye.enable = mask & 1 != 0;
             settings.non_uniform.catseye.amount = 0.4;
             settings.non_uniform.catseye.gamma = if name == "combined-tight" {

@@ -60,8 +60,9 @@ bitflags! {
         const CATSEYE_ENABLED                               = 0b00000001;
         /// Flag indicating whether to invert catseye for foreground
         const CATSEYE_INVERSE                               = 0b00000010;
-        /// Flag indicating whether to invert catseye for foreground
-        const CATSEYE_INVERSE_FOREGROUND                    = 0b00000100;
+        /// Cut the catseye in front of focus on the same side as behind it. Without this flag it is mirrored there, as the
+        /// position inside a disc is measured in units of the signed CoC.
+        const CATSEYE_KEEPS_SIDE                            = 0b00000100;
         /// Flag indicating whether catseye is screen relative
         const CATSEYE_SCREEN_RELATIVE                       = 0b00001000;
         /// Enable the astigmatism artifact
@@ -70,8 +71,8 @@ bitflags! {
         const BARNDOORS_ENABLED                             = 0b00100000;
         /// Inverse the entirity of barndoors
         const BARNDOORS_INVERSE                             = 0b01000000;
-        /// Inverse barndoors only in foreground
-        const BARNDOORS_INVERSE_FOREGROUND                  = 0b10000000;
+        /// Cut the barndoors in front of focus on the same side as behind it, as with `CATSEYE_KEEPS_SIDE`
+        const BARNDOORS_KEEPS_SIDE                          = 0b10000000;
         /// Astigmatism with a negative amount, which squeezes along the perpendicular axis
         const ASTIGMATISM_TURNED                            = 0b100000000;
         /// Enable the spherical aberration profile of the discs
