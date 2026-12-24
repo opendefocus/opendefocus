@@ -584,7 +584,7 @@ class NonUniform:
         focus_tilt: Focus tilt.
         astigmatism: Astigmatism.
         barndoors: Barndoors.
-        inverse_foreground: Apply the effects inverted in the foreground.
+        inverse_foreground: Turn the bokeh and invert the effects in the foreground.
         eclipsed_bokeh: Let the blurred foreground cut into the bokeh behind it, as
             a real lens does. Needs depth.
     """

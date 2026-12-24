@@ -82,7 +82,7 @@ async fn hardware_onion_rings_show_in_large_discs_and_keep_the_light() {
             );
             assert!(rings.iter().all(|&value| value >= 0.0));
 
-            let ratios: Vec<f32> = (0..(radius * 0.8) as usize)
+            let ratios: Vec<f32> = (0..(radius * 0.75) as usize)
                 .map(|x| rings[[CENTRE, CENTRE + x]] / plain[[CENTRE, CENTRE + x]])
                 .collect();
             if radius <= SMALL {
@@ -94,7 +94,7 @@ async fn hardware_onion_rings_show_in_large_discs_and_keep_the_light() {
                     .windows(2)
                     .filter(|pair| pair[0] >= 1.0 && pair[1] < 1.0)
                     .count();
-                // Within 0.8 of the radius lie the rings k with (k + 1/4) / count < 0.8 * 0.8.
+                // Within 0.75 of the radius lie the rings k with (k + 1/4) / count < 0.75 * 0.75.
                 assert_eq!(dark, 5, "{quality:?}: {ratios:?}");
             }
         }

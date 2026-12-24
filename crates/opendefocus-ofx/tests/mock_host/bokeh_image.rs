@@ -10,6 +10,9 @@ use opendefocus::datamodel::render::FilterMode;
 pub(super) const BOKEH_W: usize = 15;
 /// Height of the non-square test bokeh image.
 pub(super) const BOKEH_H: usize = 5;
+/// Largest relative difference of tiles in the sampled gather. A GPU blends texels in steps of 1/256, and a position that
+/// is rounded differently in a tile can fall into the next step: 8.7e-6 was measured where one sample did.
+const MAX_SAMPLED_DIFFERENCE: f32 = 1.5e-5;
 /// Index of the Image option of the Filter Type choice.
 const IMAGE_FILTER: i32 = 3;
 
@@ -159,7 +162,7 @@ fn image_filter_tiles_match_the_full_frame() {
         &grid(&[0, 40, 96], &[0, 30, 80]),
         false,
     );
-    assert_stitched_matches_full(&full, &tiles);
+    assert_stitched_within(&full, &tiles, MAX_SAMPLED_DIFFERENCE);
 }
 
 /// Checks that tiles at half and quarter render scale match the full frame with the Image filter.
