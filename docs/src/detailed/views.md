@@ -6,6 +6,8 @@ A blurred shot is a poor place to judge a lens in. The **View** parameter (Defoc
 * **Bokeh Grid**: points of light all over the frame, which show what the lens effects do.
 * **Focus**: which parts of the image are in focus.
 
+With an [Input Encoding](../quickstart/inputs.md#input-encoding) other than Linear, a view comes out in that encoding like the result does, so the viewer of your host shows it correctly.
+
 !!! warning annotate "Before the final render"
     A view replaces the image in every render, also in the final one. Set **View** back to **Result** when you are done.
 

@@ -11,6 +11,8 @@ const WINDOW: [c_int; 4] = [0, 0, SIDE as c_int, SIDE as c_int];
 const OPTIONS: c_int = 8;
 /// Index of the sRGB option.
 const SRGB: c_int = 6;
+/// Option of the View choice that shows the bokeh.
+const BOKEH_VIEW: c_int = 1;
 
 /// Renders `source` with the `encoding` option and a blur of `size`, and returns the status and the session.
 fn render(
@@ -33,6 +35,27 @@ fn output(source: &[f32], encoding: c_int, size: f64, state: Option<&CStr>) -> V
     let (status, session) = render(source, encoding, size, state);
     assert_eq!(status, OFX_STAT_OK, "message: {:?}", session.last_message());
     session.clip_logical("Output")
+}
+
+/// Returns the sRGB value of `light`.
+fn srgb(light: f32) -> f32 {
+    if light <= 0.003_130_8 {
+        light * 12.92
+    } else {
+        1.055 * light.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+/// Encodes the colours of the premultiplied RGBA `values` as sRGB, as they were before the multiplication.
+fn encode_srgb(values: &mut [f32]) {
+    for pixel in values.as_chunks_mut::<4>().0 {
+        let alpha = pixel[3];
+        if alpha > 0.0 {
+            for value in &mut pixel[..3] {
+                *value = srgb(*value / alpha) * alpha;
+            }
+        }
+    }
 }
 
 /// Returns the largest difference between two frames.
@@ -70,13 +93,6 @@ fn hardware_an_unblurred_render_returns_the_encoded_source() {
 #[test]
 #[ignore = "needs a WGPU adapter"]
 fn hardware_an_encoded_light_blurs_as_linear_light() {
-    let encode = |light: f32| {
-        if light <= 0.003_130_8 {
-            light * 12.92
-        } else {
-            1.055 * light.powf(1.0 / 2.4) - 0.055
-        }
-    };
     let alpha = |index: usize| if index % SIDE < 30 { 1.0 } else { 0.5 };
     let frame = |colour: &dyn Fn(f32) -> f32, multiplied: bool| -> Vec<f32> {
         (0..SIDE * SIDE)
@@ -89,23 +105,39 @@ fn hardware_an_encoded_light_blurs_as_linear_light() {
             .collect()
     };
     let mut expected = output(&frame(&|light| light, true), 0, 6.0, None);
-    for pixel in expected.as_chunks_mut::<4>().0 {
-        let alpha = pixel[3];
-        for value in &mut pixel[..3] {
-            *value = encode(*value / alpha) * alpha;
-        }
-    }
+    encode_srgb(&mut expected);
     let cases = [
-        (frame(&encode, true), None),
-        (frame(&encode, false), Some(OFX_IMAGE_UN_PRE_MULTIPLIED)),
+        (frame(&srgb, true), None),
+        (frame(&srgb, false), Some(OFX_IMAGE_UN_PRE_MULTIPLIED)),
     ];
     for (source, state) in cases {
         let worst = largest_difference(&output(&source, SRGB, 6.0, state), &expected);
         assert!(worst < 1.0e-4, "{state:?}: {worst}");
     }
-    let unconverted = output(&frame(&encode, true), 0, 6.0, None);
+    let unconverted = output(&frame(&srgb, true), 0, 6.0, None);
     let dimmer = largest_difference(&unconverted, &expected);
     assert!(dimmer > 0.1, "the encoding must matter: {dimmer}");
+}
+
+/// Checks that the bokeh view is encoded like a result: its light is the bokeh of a linear shot, encoded.
+#[test]
+#[ignore = "needs a WGPU adapter"]
+fn hardware_a_view_is_encoded_like_the_result() {
+    let view = |encoding: c_int| {
+        let session = ready_session();
+        session.set_param_value("view", Value::Int(BOKEH_VIEW));
+        session.set_param_value("inputEncoding", Value::Int(encoding));
+        let source = vec![0.5; SIDE * SIDE * 4];
+        session.set_clip_image("Source", WINDOW, 4, &source, false);
+        session.set_clip_image("Output", WINDOW, 4, &source, false);
+        let status = session.render(WINDOW, 0.0);
+        assert_eq!(status, OFX_STAT_OK, "{:?}", session.last_message());
+        session.clip_logical("Output")
+    };
+    let mut expected = view(0);
+    encode_srgb(&mut expected);
+    let worst = largest_difference(&view(SRGB), &expected);
+    assert!(worst < 1.0e-4, "{worst}");
 }
 
 /// Checks that an option that does not exist fails the render, with a message.
