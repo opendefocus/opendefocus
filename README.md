@@ -1,17 +1,21 @@
-<h6 align="center">
-  <br>
+<p align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce) and (max-width: 768px)" srcset="https://raw.githubusercontent.com/opendefocus/opendefocus/main/resources/header_mobile.png">
     <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/opendefocus/opendefocus/main/resources/header.png">
     <source media="(max-width: 768px)" srcset="https://raw.githubusercontent.com/opendefocus/opendefocus/main/resources/header_mobile.avif">
     <img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/resources/header.avif" alt="OpenDefocus: a wizard on a pier in a thunderstorm, with the focus moving from the logo to the wizard and to the village behind" style="width: 100%;">
   </picture>
-  <br></br>
-  <p>Besides the colour grading and the falling rain, every effect on this 3D scene is OpenDefocus: the focus, the bokeh, the water on the lens, the colour fringes and the glow. <a href="https://opendefocus.github.io/opendefocus/developer/header_film.html">Render it yourself</a>.</p>
-  <p>Logo thanks to <a href="https://www.instagram.com/welmaakt/">Welmoed Boersma</a>!</p>
-</h6>
+</p>
 
-<h4 align="center">Lens-accurate defocus for images and VFX, rendered on the GPU</h4>
+<h3 align="center">Lens-accurate defocus for images and VFX, rendered on the GPU</h3>
+
+<p align="center">
+  <a href="https://opendefocus.github.io/opendefocus/download.html"><b>Download</b></a> •
+  <a href="https://opendefocus.github.io/opendefocus/demo/"><b>Try it in the browser</b></a> •
+  <a href="https://opendefocus.github.io/opendefocus/user_guide.html">User guide</a> •
+  <a href="https://opendefocus.github.io/opendefocus/hosts.html">Natron and Resolve</a> •
+  <a href="https://github.com/opendefocus/opendefocus/blob/main/CHANGELOG.md">Changelog</a>
+</p>
 
 <p align="center">
     <a href="https://crates.io/crates/opendefocus"><img src="https://img.shields.io/crates/l/opendefocus" alt="License" /></a>
@@ -20,19 +24,18 @@
     <a href="https://github.com/opendefocus/opendefocus/actions/workflows/test.yaml"><img src="https://github.com/opendefocus/opendefocus/actions/workflows/test.yaml/badge.svg" alt="Tests" /></a>
 </p>
 
-<p align="center">
-  <a href="https://opendefocus.github.io/opendefocus/download.html">Download</a> •
-  <a href="https://opendefocus.github.io/opendefocus/user_guide.html">User guide</a> •
-  <a href="https://opendefocus.github.io/opendefocus/hosts.html">Natron and Resolve</a> •
-  <a href="https://opendefocus.github.io/opendefocus/demo/">Try it in the browser</a> •
-  <a href="https://github.com/opendefocus/opendefocus/blob/main/CHANGELOG.md">Changelog</a>
-</p>
+OpenDefocus blurs an image the way a camera lens does. Give it an image and, if you have one, a depth pass or the camera's settings, and it renders the out-of-focus parts with the bokeh and the lens character you choose. It is free and open source, and comes as an OpenFX plugin (for example for Natron and DaVinci Resolve), a command-line tool, a viewer, and a Rust and Python library.
 
-![A night street defocused with OpenDefocus](https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/combined.jpg)
+## Before and after
 
-OpenDefocus blurs an image the way a camera lens does. Give it an image and, if you have one, a depth pass or the camera's settings. It renders the out-of-focus parts with the bokeh shape and lens character you choose. It runs on the GPU and comes as an OpenFX plugin (for example in Natron and DaVinci Resolve), a command-line tool, a viewer and a Rust library. It is free and open source.
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/opendefocus/opendefocus/main/resources/before_after.png">
+  <img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/resources/before_after.avif" alt="A line sweeps over a wizard on a pier: on its left the 3D render, sharp everywhere, on its right the same frame with the background out of focus and rain on the lens" width="100%">
+</picture>
 
-One photo, focused on the bike and on the city:
+A 3D render without and with OpenDefocus. Besides the colour grading and the falling rain, everything here and in the film above is OpenDefocus: the focus, the bokeh, the water on the lens, the colour fringes and the glow. You can [render the film yourself](https://opendefocus.github.io/opendefocus/developer/header_film.html).
+
+The same works on a photo. Here the focus moves from the bike to the city:
 
 <table>
   <tr>
@@ -59,43 +62,32 @@ No real lens is perfect, and these imperfections make a render feel photographed
 
 <table>
   <tr>
-    <td width="50%"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/catseye.jpg" alt="Catseye"></td>
-    <td width="50%"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/astigmatism.jpg" alt="Astigmatism"></td>
+    <td width="33%"><a href="https://opendefocus.github.io/opendefocus/detailed/non_uniform/catseye.html"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/catseye.jpg" alt="Catseye"></a></td>
+    <td width="33%"><a href="https://opendefocus.github.io/opendefocus/detailed/non_uniform/astigmatism.html"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/astigmatism.jpg" alt="Astigmatism"></a></td>
+    <td width="33%"><a href="https://opendefocus.github.io/opendefocus/detailed/non_uniform/axial_aberration.html"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/axial_background.jpg" alt="Axial aberration"></a></td>
   </tr>
   <tr>
     <td align="center"><sub>Catseye</sub></td>
     <td align="center"><sub>Astigmatism</sub></td>
-  </tr>
-</table>
-
-<table>
-  <tr>
-    <td width="50%"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/axial_background.jpg" alt="Axial aberration"></td>
-    <td width="50%"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/inverse_focus.jpg" alt="Inverse foreground, with the background in focus"></td>
-  </tr>
-  <tr>
     <td align="center"><sub>Axial aberration</sub></td>
-    <td align="center"><sub>Inverse foreground, with the background in focus</sub></td>
+  </tr>
+  <tr>
+    <td width="33%"><a href="https://opendefocus.github.io/opendefocus/detailed/water_drops.html"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/water_drops_on.jpg" alt="Water drops"></a></td>
+    <td width="33%"><a href="https://opendefocus.github.io/opendefocus/detailed/bokeh.html"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/onion_rings_on.jpg" alt="Onion rings"></a></td>
+    <td width="33%"><a href="https://opendefocus.github.io/opendefocus/detailed/non_uniform/eclipsed_bokeh.html"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/eclipsed_bokeh_on.jpg" alt="Eclipsed bokeh"></a></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Water drops</sub></td>
+    <td align="center"><sub>Onion rings</sub></td>
+    <td align="center"><sub>Eclipsed bokeh</sub></td>
   </tr>
 </table>
 
-<table>
-  <tr>
-    <td width="50%"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/eclipsed_bokeh_off.jpg" alt="Eclipsed bokeh off"></td>
-    <td width="50%"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/eclipsed_bokeh_on.jpg" alt="Eclipsed bokeh on"></td>
-  </tr>
-  <tr>
-    <td align="center"><sub>A railing in front of city lights</sub></td>
-    <td align="center"><sub>The same with eclipsed bokeh: the railing cuts into the bokeh</sub></td>
-  </tr>
-</table>
-
-* [Catseye](https://opendefocus.github.io/opendefocus/detailed/non_uniform/catseye.html): bokeh becomes cat-eye shaped towards the edges of the frame.
-* [Barndoors](https://opendefocus.github.io/opendefocus/detailed/non_uniform/barndoors.html): bokeh is cut off straight, as by the doors of a matte box.
-* [Astigmatism](https://opendefocus.github.io/opendefocus/detailed/non_uniform/astigmatism.html): bokeh stretches more towards the edges of the frame.
-* [Axial aberration](https://opendefocus.github.io/opendefocus/detailed/non_uniform/axial_aberration.html): coloured fringes that change between in front of and behind focus.
-* [Inverse foreground](https://opendefocus.github.io/opendefocus/detailed/non_uniform/inverse_foreground.html): the lens effects are mirrored in front of focus, as they are in a real lens.
-* [Eclipsed bokeh](https://opendefocus.github.io/opendefocus/detailed/non_uniform/eclipsed_bokeh.html): blurred foreground objects cut into the bokeh behind them.
+* **Shape of the bokeh:** [catseye](https://opendefocus.github.io/opendefocus/detailed/non_uniform/catseye.html), [barndoors](https://opendefocus.github.io/opendefocus/detailed/non_uniform/barndoors.html), [astigmatism](https://opendefocus.github.io/opendefocus/detailed/non_uniform/astigmatism.html), [coma](https://opendefocus.github.io/opendefocus/detailed/non_uniform/coma.html), [eclipsed bokeh](https://opendefocus.github.io/opendefocus/detailed/non_uniform/eclipsed_bokeh.html) behind blurred objects.
+* **Look inside the bokeh:** [spherical aberration](https://opendefocus.github.io/opendefocus/detailed/non_uniform/spherical_aberration.html), [onion rings and noise](https://opendefocus.github.io/opendefocus/detailed/bokeh.html), [shimmer](https://opendefocus.github.io/opendefocus/detailed/non_uniform/shimmer.html), [highlight boost](https://opendefocus.github.io/opendefocus/detailed/highlight_boost.html).
+* **Colour:** [axial aberration](https://opendefocus.github.io/opendefocus/detailed/non_uniform/axial_aberration.html) in front of and behind the focus, and [lateral aberration](https://opendefocus.github.io/opendefocus/detailed/post_effects.html) towards the edges of the frame.
+* **Plane of focus:** [field curvature](https://opendefocus.github.io/opendefocus/detailed/non_uniform/field_curvature.html) and [focus tilt](https://opendefocus.github.io/opendefocus/detailed/non_uniform/focus_tilt.html).
+* **Glass and light:** [water drops](https://opendefocus.github.io/opendefocus/detailed/water_drops.html), [a wet lens](https://opendefocus.github.io/opendefocus/detailed/wet_lens.html), [diffusion, bloom and vignetting](https://opendefocus.github.io/opendefocus/detailed/post_effects.html).
 
 ## Install
 
@@ -212,6 +204,10 @@ cargo xtask ui                # build and open the viewer
 ```
 
 The [building guide](https://opendefocus.github.io/opendefocus/developer/building.html) covers installers, the browser viewer and the other tools. To contribute, read [CONTRIBUTING.md](https://github.com/opendefocus/opendefocus/blob/main/CONTRIBUTING.md); coding agents start at [AGENTS.md](https://github.com/opendefocus/opendefocus/blob/main/AGENTS.md).
+
+## Thanks
+
+The logo is by [Welmoed Boersma](https://www.instagram.com/welmaakt/).
 
 ## License
 
