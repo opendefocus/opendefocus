@@ -641,7 +641,7 @@ async fn hardware_pyramid_tent_weights_layers_at_odd_edges() {
         pixel.far_valid = 1.0;
     }
     pixels[0].near_rgba = [4.0, 0.0, 0.0, 1.0];
-    pixels[0].near_coc = -4.0;
+    pixels[0].near_coc = 4.0;
     pixels[0].near_valid = 1.0;
     pixels[0].far_rgba = [0.0; 4];
     pixels[0].far_valid = 0.0;
@@ -662,7 +662,7 @@ async fn hardware_pyramid_tent_weights_layers_at_odd_edges() {
     );
     let mixed = pyramid.levels[1].pixels[0];
     assert!((mixed.near_rgba[0] - 4.0 * 9.0 / 49.0).abs() < 1e-6);
-    assert_eq!(mixed.near_coc, -4.0);
+    assert_eq!(mixed.near_coc, 4.0);
     assert!((mixed.near_valid - 9.0 / 49.0).abs() < 1e-6);
     assert!((mixed.far_rgba[2] - 0.4 * 40.0 / 49.0).abs() < 1e-6);
     assert_eq!(mixed.far_coc, 2.0);

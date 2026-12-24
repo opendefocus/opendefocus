@@ -1,5 +1,5 @@
 //! Analytic CPU reference helpers (disc coverage, pyramid and assertions) for the oracle-free tests.
-use crate::kernel::far_light;
+use crate::kernel::layer_light;
 use bytemuck::Zeroable;
 use ndarray::Array3;
 
@@ -178,7 +178,8 @@ pub(super) fn moments(image: &Array3<f32>, channel: usize) -> (f64, f64, f64, f6
 /// One pyramid reduction step in f64 (see `adaptive_pyramid.wgsl`): colours are
 /// the [1 3 3 1] tent-weighted mean of the four rows and columns from one before
 /// the cell on, near `CoC`s the valid-weighted mean, far `CoC`s the mean weighted
-/// by light (`far_light`), valid the mean; taps beyond the source drop out.
+/// by light (`layer_light`), valid the mean; taps beyond the source drop out, and
+/// near pixels far below the widest near `CoC` fade out (`near_share`).
 pub(super) fn reduce_reference(
     source: &[AdaptiveLayerPixel],
     (sw, sh): (usize, usize),
@@ -192,25 +193,37 @@ pub(super) fn reduce_reference(
                 (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
             let mut far_weight = 0.0f64;
             let tent = [1.0f64, 3.0, 3.0, 1.0];
+            let line = |cell: usize, tap: usize, size: usize| {
+                (cell * 2 + tap).checked_sub(1).filter(|&at| at < size)
+            };
+            let widest = (0..16)
+                .filter_map(|tap| {
+                    Some(source[line(ty, tap / 4, sh)? * sw + line(tx, tap % 4, sw)?])
+                })
+                .filter(|p| p.near_valid > 0.0)
+                .fold(0.0f32, |widest, p| widest.max(p.near_coc)) as f64;
             for (dy, wy) in tent.iter().enumerate() {
-                let Some(y) = (ty * 2 + dy).checked_sub(1).filter(|&y| y < sh) else {
+                let Some(y) = line(ty, dy, sh) else {
                     continue;
                 };
                 for (dx, wx) in tent.iter().enumerate() {
-                    let Some(x) = (tx * 2 + dx).checked_sub(1).filter(|&x| x < sw) else {
+                    let Some(x) = line(tx, dx, sw) else {
                         continue;
                     };
                     let w = wx * wy;
                     let p = source[y * sw + x];
-                    let nv = p.near_valid.clamp(0.0, 1.0) as f64 * w;
+                    let share = (p.near_coc as f64 + 1.0) / (widest + 1.0);
+                    let share = ((share - 0.25) / 0.25).clamp(0.0, 1.0);
+                    let kept = share * share * (3.0 - 2.0 * share);
+                    let nv = p.near_valid.clamp(0.0, 1.0) as f64 * w * kept;
                     let fv = p.far_valid.clamp(0.0, 1.0) as f64 * w;
                     for c in 0..4 {
-                        color[c] += p.near_rgba[c] as f64 * w;
+                        color[c] += p.near_rgba[c] as f64 * w * kept;
                         color[4 + c] += p.far_rgba[c] as f64 * w;
                     }
                     near_coc += p.near_coc as f64 * nv;
                     let [red, green, blue, _] = p.far_rgba;
-                    let light = far_light([red, green, blue], p.far_valid.clamp(0.0, 1.0));
+                    let light = layer_light([red, green, blue], p.far_valid.clamp(0.0, 1.0));
                     let fw = light as f64 * w;
                     far_coc += p.far_coc as f64 * fw;
                     far_weight += fw;
@@ -295,7 +308,7 @@ fn pyramid_reference_follows_the_odd_edge_rule() {
     ];
     pixels[0] = AdaptiveLayerPixel {
         near_rgba: [4.0, 0.0, 0.0, 1.0],
-        near_coc: -4.0,
+        near_coc: 4.0,
         near_valid: 1.0,
         ..AdaptiveLayerPixel::zeroed()
     };
@@ -303,7 +316,7 @@ fn pyramid_reference_follows_the_odd_edge_rule() {
     let mixed = reduced[0];
     // The corner pixel carries tent weight 3 x 3 of the 7 x 7 that the 3x3 source gives the cell.
     assert!((mixed.near_rgba[0] - 4.0 * 9.0 / 49.0).abs() < 1e-6);
-    assert_eq!(mixed.near_coc, -4.0);
+    assert_eq!(mixed.near_coc, 4.0);
     assert!((mixed.near_valid - 9.0 / 49.0).abs() < 1e-6);
     assert!((mixed.far_rgba[2] - 0.4 * 40.0 / 49.0).abs() < 1e-6);
     assert_eq!(mixed.far_coc, 2.0);

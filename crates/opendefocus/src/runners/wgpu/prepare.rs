@@ -234,7 +234,7 @@ impl WgpuRunner {
         turn.take(|| encoder.submit());
         self.wait_for_gpu()?;
         let features = features.read().await?;
-        let (summary, edge_distances) = summary.read().await?;
+        let summary = summary.read().await?;
         let host = match host {
             Some(host) => Some(Cow::Owned(host.read(width, height).await?)),
             None => None,
@@ -242,7 +242,6 @@ impl WgpuRunner {
         let layers = GatherLayers {
             size,
             pixels,
-            edge_distances,
             color,
             summary,
             host,
