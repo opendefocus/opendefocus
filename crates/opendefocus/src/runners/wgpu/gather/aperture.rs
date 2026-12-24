@@ -111,7 +111,7 @@ impl WgpuRunner {
     /// # Errors
     /// Returns `MissingLensSettings` without a lens, `InvalidDimensions` for a malformed mip chain,
     /// and `NonContiguousArray` when a mip cannot be uploaded directly.
-    pub(super) fn upload_aperture_texture(
+    pub(in crate::runners::wgpu) fn upload_aperture_texture(
         &self,
         aperture: &MipmapBuffer,
         lens: Option<&ConvolveSettings>,

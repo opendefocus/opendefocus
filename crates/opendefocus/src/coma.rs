@@ -1,6 +1,6 @@
-//! Coma: where the rays of an off-axis disc land, in the form the gather shader and the highlight scatter share. The
-//! shader's `coma_warp` and `coma_vector` repeat this maths.
-#[cfg(feature = "wgpu")]
+//! Coma: where the rays of an off-axis disc land. The shader's `coma_warp` and `coma_vector` repeat this maths, and
+//! tests compare the two.
+#[cfg(all(test, feature = "wgpu"))]
 use glam::Mat2;
 use glam::Vec2;
 
@@ -8,16 +8,16 @@ use glam::Vec2;
 /// It stays well below that because the tip of a disc is brighter by `1 / ((1 - 6 k) (1 - 2 k))`, which pixels sample
 /// too coarsely when it is steeper: at 0.15 a disc of 16 pixels lost 3 % of its light and moved by half a pixel.
 pub const COMA_MAX: f32 = 0.1;
-#[cfg(feature = "wgpu")]
+#[cfg(all(test, feature = "wgpu"))]
 /// Radius in full-size pixels up to which a disc has no coma, as pixels cannot show the tip of a small one.
 pub const COMA_FADE_FROM: f32 = 4.0;
-#[cfg(feature = "wgpu")]
+#[cfg(all(test, feature = "wgpu"))]
 /// Radius in full-size pixels from which a disc has all of its coma; in between it fades in smoothly.
 pub const COMA_FADE_TO: f32 = 16.0;
 /// Returns how much of its coma a disc of `radius` pixels shows, 0 to 1, for pixels that are `full_size_scale` pixels
 /// of the full-size frame wide.
 #[must_use]
-#[cfg(feature = "wgpu")]
+#[cfg(all(test, feature = "wgpu"))]
 pub fn fade(radius: f32, full_size_scale: f32) -> f32 {
     let t = ((radius.abs() * full_size_scale - COMA_FADE_FROM) / (COMA_FADE_TO - COMA_FADE_FROM))
         .clamp(0.0, 1.0);
@@ -46,7 +46,7 @@ pub fn reach(strength: f32) -> f32 {
 /// at `1 - 2 coma . d` in the direction `d`. Beyond the rim the position goes on in a straight line, so that the soft
 /// edge of a disc never meets the fold of the map.
 #[must_use]
-#[cfg(feature = "wgpu")]
+#[cfg(all(test, feature = "wgpu"))]
 pub fn warp(offset: Vec2, coma: Vec2) -> (Vec2, f32) {
     let length = offset.length();
     let direction = offset / length.max(1.0e-12);
@@ -64,7 +64,7 @@ pub fn warp(offset: Vec2, coma: Vec2) -> (Vec2, f32) {
     (pupil + slope * (offset - target), slope.determinant())
 }
 
-#[cfg(feature = "wgpu")]
+#[cfg(all(test, feature = "wgpu"))]
 /// Returns the change of the pupil position with the offset at `pupil`. Its determinant is the brightness there.
 fn slope(pupil: Vec2, coma: Vec2) -> Mat2 {
     // The Jacobian of the map: (1 - 2 along) I - 2 (pupil coma^T + coma pupil^T).

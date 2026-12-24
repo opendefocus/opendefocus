@@ -29,7 +29,12 @@ fn native_adaptive_shaders_validate() {
         .validate(&module)
         .unwrap_or_else(|error| panic!("{name}: {}", error.emit_to_string(source)));
         if name == "convolution" {
-            for required in ["adaptive_stream_compact", "adaptive_far_occlusion"] {
+            for required in [
+                "adaptive_stream_compact",
+                "adaptive_far_occlusion",
+                "measure_discs",
+                "draw_discs",
+            ] {
                 assert!(
                     module
                         .entry_points
@@ -41,6 +46,8 @@ fn native_adaptive_shaders_validate() {
         }
     }
     assert_eq!(std::mem::size_of::<super::GatherParams>(), 64);
+    assert_eq!(std::mem::size_of::<super::discs::Disc>(), 48);
+    assert_eq!(std::mem::size_of::<super::discs::DiscParams>(), 32);
     assert_eq!(std::mem::size_of::<super::PreviewParams>(), 96);
     assert_eq!(std::mem::size_of::<super::PostParams>(), 80);
     assert_eq!(std::mem::size_of::<super::water::WaterParams>(), 96);

@@ -1,56 +1,29 @@
 //! Highlight scatter of the half-resolution Fast path: small, much brighter than their surroundings pixels are drawn as exact bokeh discs, because a sampled gather only hits them with a few samples and shows spiral ribs.
-/// Aperture image sampling.
-mod aperture;
 /// Handover of crowded highlights to the gather.
 mod crowd;
-/// Eclipse of background highlights by the blurred foreground.
+/// Blurred foreground that cuts into the discs of background highlights.
 mod eclipse;
-/// Disc shapes of the aperture image and the lens effects.
-mod lens;
-/// The disc of one highlight that the lens shapes.
-mod shape;
-/// Shortcuts for the inside of plain discs.
-mod spans;
 
-use super::{SourceFrame, half::smoothstep};
-pub(super) use crate::convolve_settings::pixel_aspect_scale;
-pub(super) use aperture::Aperture;
-use eclipse::{Eclipse, FRONT_COC};
-pub(super) use lens::{Lens, astigmatic_stretch};
-use ndarray::{Array2, Array3, ArrayView2, ArrayViewMut1, ArrayViewMut2, ArrayViewMut3, Axis, s};
-use shape::Shape;
-use spans::Span;
-use std::ops::Range;
+use super::SourceFrame;
+use crate::coma;
+use crate::convolve_settings::{ASTIGMATIC_WARP, ConvolveSettings, GlobalFlags, NonUniformFlags};
+use crate::error::Result;
+use crate::renders::resize::MipmapBuffer;
+use crate::runners::{Disc, DiscScene, WgpuRunner};
+use eclipse::Foreground;
+use glam::Vec2;
+use ndarray::{Array2, Array3, ArrayView2, ArrayViewMut3};
 
 /// Index of the alpha channel.
 pub(super) const ALPHA: usize = 3;
-/// Rows per band of [`splat`].
-const SPLAT_BAND_ROWS: usize = 8;
-/// Parts per thread into which the preparation of the discs is split.
-const PARTS_PER_THREAD: usize = 8;
-/// Weights of lens-shaped discs that are kept at the same time, 256 MiB. More discs are drawn in several rounds.
-const MAX_KEPT_WEIGHTS: usize = 1 << 24;
+/// Smallest radius in pixels that a disc is weighed with; one below half a pixel fills its own pixel only.
+const MIN_DISC_RADIUS: f32 = 1.0e-2;
+/// Smallest share of the radius that astigmatism leaves the disc along its squeezed axis, which bounds the reach.
+const MIN_ASTIGMATIC_SQUEEZE: f32 = 0.25;
 /// Smallest disc radius in half-size pixels that is scattered; smaller discs are gathered well.
 const MIN_RADIUS: f32 = 2.0;
 /// Luma difference to the neighbour average at which scattering starts, and the one at which a pixel is scattered entirely.
 const START_DIFF: f32 = 1.0;
-/// CoC difference in half-size pixels from which a nearer surface starts to hide a highlight.
-const OCCLUDE_FROM: f32 = 1.0;
-/// CoC difference over which the hiding grows from none to complete.
-const OCCLUDE_RAMP: f32 = 2.0;
-/// Background CoC in half-size pixels at which a surface is blurred too much to hide a highlight at all.
-const FOCUS_BLUR_LIMIT: f32 = 2.0;
-/// CoC range below which a background surface stops hiding a highlight.
-const FOCUS_BLUR_RAMP: f32 = 1.5;
-/// Far probe radius of a far surface as a multiple of its CoC, as in the gather's far occlusion (`FAR_PROBE_SCALE`).
-const FAR_PROBE_SCALE: f32 = 2.0;
-/// Smallest CoC magnitude in render pixels the far probe is scaled from, the gather's `GATHER_MIN_COC`.
-const FAR_PROBE_MIN_COC: f32 = 0.5;
-/// Multiple of the probe radius from which a far highlight lies wholly behind the probed surface (`FAR_BEHIND_SCALE`).
-const FAR_BEHIND_SCALE: f32 = 1.25;
-/// Multiple of the probe radius up to which a far pixel blocks fully; its blocking fades out at the probe radius (`FAR_BLOCKED_SCALE`).
-const FAR_BLOCKED_SCALE: f32 = 0.8;
-
 /// One scattered highlight.
 pub(super) struct Highlight {
     /// Pixel row.
@@ -207,97 +180,6 @@ fn highlight_at(
     })
 }
 
-/// Returns how much of `highlight` is seen at pixel `(y, x)`, following the gather. A foreground highlight belongs to the front layer, one normalised gather in which no near source hides another, so it is always seen. A background highlight is hidden by surfaces that are in focus or barely blurred in front of it, when they are nearer (a larger CoC, positive is foreground), and by a less blurred far surface in front of it (`far_hidden`). Behind a blurred foreground it is dimmed by that foreground's `transmittance`, as the gather composites the front layer over the far one, unless `eclipsed`, where an [`Eclipse`] cuts its rays.
-fn visibility(
-    canvas: &Canvas<'_>,
-    (y, x): (usize, usize),
-    highlight: &Highlight,
-    transmittance: f32,
-) -> f32 {
-    if highlight.coc >= 0.0 {
-        return 1.0;
-    }
-    (1.0 - sharp_hidden(canvas, y, x, highlight.coc))
-        * (1.0 - far_hidden(canvas, y, x, highlight))
-        * behind_front(canvas, transmittance)
-}
-
-/// Returns how much of a background highlight the front layer of `transmittance` lets through, all of it where an
-/// [`Eclipse`] cuts its rays instead.
-fn behind_front(canvas: &Canvas<'_>, transmittance: f32) -> f32 {
-    if canvas.eclipsed {
-        1.0
-    } else {
-        transmittance.clamp(0.0, 1.0)
-    }
-}
-
-/// Returns how much of a background highlight with CoC `source_coc` a surface at pixel `(y, x)` that is in focus or in front of it hides. A blurred foreground surface belongs to the front layer and is left to its transmittance or the [`Eclipse`]: hiding the highlight there drew a hard cut through its disc along the silhouette. The hiding is averaged over 3x3 pixels to soften the silhouette; averaging the CoC instead made the seam between a near and a far surface read as in focus and drew a dark line through discs behind it.
-fn sharp_hidden(canvas: &Canvas<'_>, y: usize, x: usize, source_coc: f32) -> f32 {
-    let (coc, unit) = (canvas.coc, canvas.unit);
-    let (height, width) = coc.dim();
-    let rows = y.saturating_sub(1)..=(y + 1).min(height - 1);
-    let columns = x.saturating_sub(1)..=(x + 1).min(width - 1);
-    let count = rows.clone().count() * columns.clone().count();
-    let mut sum = 0.0;
-    for ny in rows {
-        for nx in columns.clone() {
-            let here = coc[[ny, nx]];
-            let sharp =
-                ((here + FOCUS_BLUR_LIMIT * unit) / (FOCUS_BLUR_RAMP * unit)).clamp(0.0, 1.0);
-            // Most of a disc lies on blurred background, which hides nothing.
-            if sharp <= 0.0 {
-                continue;
-            }
-            let nearer =
-                ((here - source_coc - OCCLUDE_FROM * unit) / (OCCLUDE_RAMP * unit)).clamp(0.0, 1.0);
-            let front = smoothstep(FRONT_COC[0] * unit, FRONT_COC[1] * unit, here);
-            sum += nearer * sharp * (1.0 - front);
-        }
-    }
-    sum / count as f32
-}
-
-/// Returns how much of a background `highlight` the far surface at pixel `(y, x)` hides, with the gather's far occlusion tested on the highlight's own ray: the surface probes a disc of [`FAR_PROBE_SCALE`] times its CoC, the highlight is behind it by its CoC (zero at the probe radius, one at [`FAR_BEHIND_SCALE`] times it), and its ray crosses the probe depth at `probe / radius` of the way from the pixel to the highlight, where the pixel there blocks it unless it is more blurred than the probe radius. Rays from highlights that do not lie behind the surface are never hidden.
-fn far_hidden(canvas: &Canvas<'_>, y: usize, x: usize, highlight: &Highlight) -> f32 {
-    let coc = canvas.coc;
-    let surface = coc[[y, x]];
-    if surface >= 0.0 {
-        return 0.0;
-    }
-    let probe = FAR_PROBE_SCALE * (-surface).max(FAR_PROBE_MIN_COC * canvas.unit);
-    let radius = -highlight.coc;
-    let behind = smoothstep(probe, probe * FAR_BEHIND_SCALE, radius);
-    if behind <= 0.0 {
-        return 0.0;
-    }
-    let along = probe / radius;
-    let crossing_y = y as f32 + along * (highlight.y as f32 - y as f32);
-    let crossing_x = x as f32 + along * (highlight.x as f32 - x as f32);
-    behind * bilinear_blocking(coc, crossing_y, crossing_x, probe)
-}
-
-/// Returns the far blocking of the probe disc of radius `probe` at the fractional pixel position, bilinear between the four nearest pixels: a pixel that is in focus or in front blocks fully, a far pixel fully up to [`FAR_BLOCKED_SCALE`] times the probe radius and not at all above it.
-fn bilinear_blocking(coc: &Array2<f32>, y: f32, x: f32, probe: f32) -> f32 {
-    let (height, width) = coc.dim();
-    let blocking = |row: f32, column: f32| {
-        let value = coc[[
-            (row as usize).min(height - 1),
-            (column as usize).min(width - 1),
-        ]];
-        if value >= 0.0 {
-            1.0
-        } else {
-            1.0 - smoothstep(probe * FAR_BLOCKED_SCALE, probe, -value)
-        }
-    };
-    let (top, left) = (y.floor().max(0.0), x.floor().max(0.0));
-    let (fy, fx) = ((y - top).clamp(0.0, 1.0), (x - left).clamp(0.0, 1.0));
-    let upper = blocking(top, left) * (1.0 - fx) + blocking(top, left + 1.0) * fx;
-    let lower = blocking(top + 1.0, left) * (1.0 - fx) + blocking(top + 1.0, left + 1.0) * fx;
-    upper * (1.0 - fy) + lower * fy
-}
-
 /// The frame [`splat`] draws highlights into and how.
 pub(super) struct Canvas<'a> {
     /// Signed CoC of the whole frame in the splat's pixels, positive in the foreground.
@@ -307,380 +189,106 @@ pub(super) struct Canvas<'a> {
     /// Size of one pixel of the sampled gather in the splat's pixels. The CoC thresholds of the occlusion follow the
     /// gather and are given in its pixels.
     pub(super) unit: f32,
-    /// Blurred foreground surfaces cut into the discs of background highlights, as in the gather.
-    pub(super) eclipsed: bool,
-    /// Factors (x, y) that pixel offsets are multiplied by before they are compared with the radius, which squeezes
-    /// the disc into an ellipse inside it ([`pixel_aspect_scale`]).
-    pub(super) scale: [f32; 2],
-    /// Aperture image and lens effects that shape the discs; `None` draws plain discs.
-    pub(super) lens: Option<&'a Lens>,
-    /// Shift (x, y) of a plain foreground disc per pixel of its radius, against the direction of the offset, in the
-    /// squeezed space of `scale`: the inverse-foreground bokeh shape's (`disc_shift`), zero without it. Accurate
-    /// shifts every foreground disc so, and a highlight drawn centred moved when switching between the qualities.
-    pub(super) phase: [f32; 2],
+    /// The gather's uniform for the full-size frame, whose filter resolution must be that of `aperture`.
+    pub(super) lens: &'a ConvolveSettings,
+    /// Aperture image, `None` for a disc.
+    pub(super) aperture: Option<&'a MipmapBuffer>,
 }
 
-/// One highlight prepared for [`splat`]: how far its disc reaches, the sum of its feathered weights over the frame and,
-/// with an eclipse, the foreground CoC range that can cut it.
-struct Disc<'h> {
-    /// The highlight.
-    highlight: &'h Highlight,
-    /// Pixels the disc reaches from its centre pixel in every direction.
-    reach: i64,
-    /// Sum of the disc's weights per channel over the frame, so that it spreads exactly its energy.
-    total: [f32; 4],
-    /// Weights of a lens-shaped disc, kept because they cost far more than a plain disc's, which has none.
-    stencil: Option<Stencil>,
-    /// Foreground CoC range of an eclipsed background highlight.
-    front: Option<[f32; 2]>,
-}
-
-/// The weights of a lens-shaped disc where it can reach.
-struct Stencil {
-    /// Reached columns, as offsets from the source, of every row from the topmost on, and where their weights start.
-    rows: Vec<(Range<i64>, usize)>,
-    /// The weights, row by row.
-    weights: Vec<[f32; 4]>,
-}
-
-impl Stencil {
-    /// Works out the weights of the disc of `highlight`, which reaches `reach` pixels, and their sum per channel.
-    fn new(lens: &Lens, highlight: &Highlight, reach: i64) -> (Self, [f32; 4]) {
-        let source = [highlight.y as f32, highlight.x as f32];
-        let shape = Shape::new(lens, source, highlight.radius.copysign(highlight.coc));
-        let mut stencil = Self {
-            rows: Vec::with_capacity(2 * reach as usize + 1),
-            weights: Vec::new(),
-        };
-        let mut total = [0.0; 4];
-        for dy in -reach..=reach {
-            let columns = shape.columns(dy, reach);
-            stencil.rows.push((columns.clone(), stencil.weights.len()));
-            let row = (highlight.y as i64 + dy) as f32;
-            stencil.weights.extend(columns.map(|dx| {
-                let weight = shape.weights([row, (highlight.x as i64 + dx) as f32]);
-                for (sum, value) in total.iter_mut().zip(weight) {
-                    *sum += value;
-                }
-                weight
-            }));
-        }
-        (stencil, total)
-    }
-
-    /// Returns the weights of the disc of `highlight`, which reaches `reach` pixels, at the frame `columns` of the frame
-    /// row `y`. The disc must reach all of them.
-    fn row(
-        &self,
-        highlight: &Highlight,
-        y: usize,
-        columns: Range<usize>,
-        reach: i64,
-    ) -> &[[f32; 4]] {
-        let (reached, start) = &self.rows[(y as i64 - highlight.y as i64 + reach) as usize];
-        let first = columns.start as i64 - highlight.x as i64 - reached.start;
-        &self.weights[start + first as usize..][..columns.len()]
-    }
-}
-
-/// Everything the bands of [`splat`] share.
-struct Scene<'a> {
-    /// The frame and how discs look in it.
-    canvas: &'a Canvas<'a>,
-    /// Front-layer transmittance of each pixel of the render.
-    transmittance: &'a ArrayView2<'a, f32>,
-    /// The highlights to draw.
-    discs: &'a [Disc<'a>],
-    /// The blurred foreground that cuts into background discs, with [`Canvas::eclipsed`].
-    eclipse: Option<&'a Eclipse<'a>>,
-    /// Where no surface hides a background disc ([`spans::open_up_to`]); `None` without background discs.
-    open: Option<&'a Array2<f32>>,
-}
-
-/// Returns the shift (x, y) in the squeezed space of `canvas.scale` that moves `highlight`'s plain disc away from its
-/// source: `canvas.phase` times the radius in the foreground, none behind the focal plane.
-fn disc_shift(highlight: &Highlight, canvas: &Canvas<'_>) -> [f32; 2] {
-    if highlight.coc > 0.0 {
-        canvas.phase.map(|phase| phase * highlight.radius)
-    } else {
-        [0.0; 2]
-    }
-}
-
-/// Returns the feathered weight of `highlight`'s disc at offset `(dy, dx)` from its centre pixel, given the squeeze
-/// `scale` and the `shift` of [`disc_shift`].
-fn disc_weight(
-    highlight: &Highlight,
-    scale: [f32; 2],
-    shift: [f32; 2],
-    (dy, dx): (i64, i64),
-) -> f32 {
-    let distance = (shift[0] - dx as f32 * scale[0]).hypot(shift[1] - dy as f32 * scale[1]);
-    (highlight.radius - distance + 0.5).clamp(0.0, 1.0)
-}
-
-impl<'h> Disc<'h> {
-    /// Prepares `highlight` for a frame of `canvas`.
-    fn new(highlight: &'h Highlight, canvas: &Canvas<'_>, eclipse: Option<&Eclipse<'_>>) -> Self {
-        let stretch = canvas.lens.map_or(1.0, |lens| {
-            lens.reach_scale([highlight.y as f32, highlight.x as f32])
-        });
-        let [shift_x, shift_y] = disc_shift(highlight, canvas);
-        let shift = (shift_x / canvas.scale[0]).hypot(shift_y / canvas.scale[1]);
-        let reach = (highlight.radius * stretch + shift).ceil() as i64 + 2;
-        // The weights outside the frame count too: a disc that the frame edge cuts is no brighter inside.
-        let (stencil, total) = match canvas.lens {
-            Some(lens) => {
-                let (stencil, total) = Stencil::new(lens, highlight, reach);
-                (Some(stencil), total)
-            }
-            None => (None, [spans::total(highlight, canvas, reach); 4]),
-        };
-        let front = eclipse
-            .filter(|_| highlight.coc < 0.0)
-            .and_then(|eclipse| eclipse.range(highlight.y, highlight.x, highlight.radius));
-        Self {
-            highlight,
-            reach,
-            total,
-            stencil,
-            front,
-        }
-    }
-}
-
-/// Adds every highlight to `render`, the part of the frame from `canvas.origin` on, as a disc with a one pixel feather
-/// whose total weight over the frame is one, so that every stripe of a frame draws the same disc. A disc is hidden where
-/// a nearer surface covers it and dimmed by `transmittance`, the front-layer transmittance of each pixel of `render`,
-/// see [`visibility`].
-pub(super) fn splat(
-    mut render: ArrayViewMut3<'_, f32>,
+/// Adds every highlight to `render`, the part of the frame from `canvas.origin` on, as the disc that the gather gives
+/// its source, whose total weight over the frame is one, so that every stripe of a frame draws the same disc. A disc is
+/// hidden where a nearer surface covers it and dimmed by `transmittance`, the front-layer transmittance of each pixel of
+/// `render`.
+///
+/// # Errors
+/// Returns an error when the frame does not fit a texture, the render is cancelled or GPU work fails.
+pub(super) async fn splat(
+    runner: &WgpuRunner,
+    render: &mut ArrayViewMut3<'_, f32>,
     transmittance: &ArrayView2<'_, f32>,
     canvas: &Canvas<'_>,
     highlights: &[Highlight],
-) {
-    let eclipse = canvas
-        .eclipsed
-        .then(|| Eclipse::new(canvas.coc, canvas.unit));
-    let open = highlights
+) -> Result<()> {
+    if highlights.is_empty() {
+        return Ok(());
+    }
+    let eclipsed =
+        GlobalFlags::from_bits_retain(canvas.lens.flags).contains(GlobalFlags::ECLIPSED_BOKEH);
+    let front = eclipsed.then(|| Foreground::new(canvas.coc, canvas.unit));
+    let discs: Vec<Disc> = highlights
         .iter()
-        .any(|highlight| highlight.coc < 0.0)
-        .then(|| spans::open_up_to(canvas.coc, canvas.unit));
-    let round = if canvas.lens.is_some() {
-        let largest = highlights.iter().map(|highlight| highlight.radius);
-        let side = 2.0 * largest.fold(0.0, f32::max) + 1.0;
-        MAX_KEPT_WEIGHTS / (side * side) as usize
-    } else {
-        highlights.len()
+        .map(|highlight| disc(highlight, canvas, front.as_ref()))
+        .collect();
+    let scene = DiscScene {
+        coc: canvas.coc,
+        origin: canvas.origin,
+        unit: canvas.unit,
+        lens: canvas.lens,
+        aperture: canvas.aperture,
+        near_map: front.as_ref().map(Foreground::near_map),
     };
-    for highlights in highlights.chunks(round.max(crate::parallel::thread_count())) {
-        let discs = prepare_discs(highlights, canvas, eclipse.as_ref());
-        let scene = Scene {
-            canvas,
-            transmittance,
-            discs: &discs,
-            eclipse: eclipse.as_ref(),
-            open: open.as_ref(),
-        };
-        draw_discs(render.view_mut(), &scene);
+    runner
+        .draw_discs(render, transmittance, &scene, &discs)
+        .await
+}
+
+/// Returns the disc of `highlight` for the GPU, with the smallest and largest CoC of the foreground `front` that can
+/// cut it.
+fn disc(highlight: &Highlight, canvas: &Canvas<'_>, front: Option<&Foreground<'_>>) -> Disc {
+    let (y, x) = (highlight.y, highlight.x);
+    let [red, green, blue, _] = highlight.rgba;
+    Disc {
+        source: [x as f32, y as f32],
+        // The lens divides offsets by the radius.
+        radius: highlight
+            .radius
+            .max(MIN_DISC_RADIUS)
+            .copysign(highlight.coc),
+        coc: highlight.coc,
+        light: [red, green, blue],
+        reach: reach(canvas.lens, highlight),
+        front: front
+            .filter(|_| highlight.coc < 0.0)
+            .and_then(|front| front.range(y, x, highlight.radius))
+            .unwrap_or_default(),
+        padding: [0.0; 2],
     }
 }
 
-/// Prepares every one of the `highlights`, in order.
-fn prepare_discs<'h>(
-    highlights: &'h [Highlight],
-    canvas: &Canvas<'_>,
-    eclipse: Option<&Eclipse<'_>>,
-) -> Vec<Disc<'h>> {
-    let parts = PARTS_PER_THREAD * crate::parallel::thread_count();
-    crate::parallel::run_queue(
-        highlights
-            .chunks(highlights.len().div_ceil(parts).max(1))
-            .map(|chunk| {
-                move || {
-                    chunk
-                        .iter()
-                        .map(|highlight| Disc::new(highlight, canvas, eclipse))
-                        .collect::<Vec<_>>()
-                }
-            })
-            .collect(),
-    )
-    .into_iter()
-    .flatten()
-    .collect()
+/// Returns how many pixels the disc of `highlight` reaches from its source: coma draws it out, astigmatism squeezes it
+/// along one axis, which stretches the other, and the inverse-foreground bokeh shape shifts it.
+fn reach(lens: &ConvolveSettings, highlight: &Highlight) -> f32 {
+    let real = lens.full_region.truncate().truncate().as_vec2()
+        + Vec2::new(highlight.x as f32, highlight.y as f32);
+    let radius = highlight.radius.max(0.5);
+    let shift = crate::runners::disc_shift(Some(lens)).length() * radius;
+    let stretch = coma::reach(lens.coma_vector(real).length()) * astigmatic_reach(lens, real);
+    (radius * stretch + shift).ceil() + 2.0
 }
 
-/// Draws the discs of `scene` into `render`, in bands of rows.
-fn draw_discs(mut render: ArrayViewMut3<'_, f32>, scene: &Scene<'_>) {
-    crate::parallel::run_queue(
-        render
-            .axis_chunks_iter_mut(Axis(0), SPLAT_BAND_ROWS)
-            .enumerate()
-            .map(|(index, band)| {
-                let first_row = scene.canvas.origin[0] + index * SPLAT_BAND_ROWS;
-                move || splat_band(band, first_row, scene)
-            })
-            .collect(),
-    );
+/// Returns how many times its radius a disc of a source at the frame position `real` (x, y) can reach under the
+/// astigmatism of `lens`.
+fn astigmatic_reach(lens: &ConvolveSettings, real: Vec2) -> f32 {
+    let on = GlobalFlags::from_bits_retain(lens.flags).contains(GlobalFlags::USE_NON_UNIFORM)
+        && NonUniformFlags::from_bits_retain(lens.non_uniform_flags)
+            .contains(NonUniformFlags::ASTIGMATISM_ENABLED);
+    if !on {
+        return 1.0;
+    }
+    let screen = ((real - lens.center) / lens.screen_normalizer()).abs();
+    let strength = screen.max_element().powf(1.0 / lens.astigmatism_gamma);
+    astigmatic_stretch(lens.astigmatism_amount, strength)
 }
 
-/// Draws the discs of `scene` into `band`, the render rows from frame row `first_row` on; see [`splat`].
-fn splat_band(mut band: ArrayViewMut3<'_, f32>, first_row: usize, scene: &Scene<'_>) {
-    let canvas = scene.canvas;
-    let (frame_height, frame_width) = canvas.coc.dim();
-    let (rows, columns, _) = band.dim();
-    let left = canvas.origin[1];
-    let last_row = (first_row + rows).min(frame_height) as i64 - 1;
-    let end_column = (left + columns).min(frame_width) as i64;
-    for disc in scene.discs {
-        let (centre_y, centre_x) = (disc.highlight.y as i64, disc.highlight.x as i64);
-        for y in
-            (centre_y - disc.reach).max(first_row as i64)..=(centre_y + disc.reach).min(last_row)
-        {
-            let mut row = band.index_axis_mut(Axis(0), y as usize - first_row);
-            let span = match &disc.stencil {
-                Some(stencil) => {
-                    let columns = &stencil.rows[(y - centre_y + disc.reach) as usize].0;
-                    Span {
-                        touched: columns.clone(),
-                        solid: columns.clone(),
-                    }
-                }
-                None => Span::new(disc.highlight, canvas, y - centre_y, disc.reach),
-            };
-            let within = |offsets: &Range<i64>| {
-                let start = (centre_x + offsets.start).clamp(left as i64, end_column);
-                start as usize..(centre_x + offsets.end).clamp(start, end_column) as usize
-            };
-            let (touched, solid) = (within(&span.touched), within(&span.solid));
-            let slow = if draw_row(&mut row, y as usize, solid.clone(), disc, scene) {
-                (touched.start..solid.start).chain(solid.end..touched.end)
-            } else {
-                touched.chain(0..0)
-            };
-            for x in slow {
-                draw_pixel(
-                    row.index_axis_mut(Axis(0), x - left),
-                    (y as usize, x),
-                    disc,
-                    scene,
-                );
-            }
-        }
-    }
-}
-
-/// Draws `disc` at the frame `columns` of `row`, frame row `y`, where its weight is one or kept in its stencil, and
-/// returns whether it did: not where something may hide a part of them, and not into a render without exactly RGBA. The
-/// values equal [`draw_pixel`]'s.
-fn draw_row(
-    row: &mut ArrayViewMut2<'_, f32>,
-    y: usize,
-    columns: Range<usize>,
-    disc: &Disc<'_>,
-    scene: &Scene<'_>,
-) -> bool {
-    let (canvas, highlight) = (scene.canvas, disc.highlight);
-    let near = highlight.coc >= 0.0;
-    let seen_whole = || {
-        disc.front.is_none()
-            && scene.open.is_some_and(|open| {
-                let limits = open.slice(s![y, columns.clone()]);
-                limits.iter().all(|&limit| -highlight.coc <= limit)
-            })
-    };
-    if columns.is_empty() || row.ncols() != ALPHA + 1 || !(near || seen_whole()) {
-        return false;
-    }
-    let [top, left] = canvas.origin;
-    let render_columns = columns.start - left..columns.end - left;
-    let transmittance = scene
-        .transmittance
-        .slice(s![y - top, render_columns.clone()]);
-    let mut row = row.slice_mut(s![render_columns, ..]);
-    let (Some(values), Some(transmittance)) = (row.as_slice_mut(), transmittance.as_slice()) else {
-        return false;
-    };
-    let pixels = values.as_chunks_mut::<{ ALPHA + 1 }>().0;
-    let light = highlight.rgba;
-    // A channel without weight gets no light.
-    let total = disc
-        .total
-        .map(|total| if total > 0.0 { total } else { f32::INFINITY });
-    let add = |pixel: &mut [f32; 4], seen: f32, weight: &[f32; 4]| {
-        for channel in 0..=ALPHA {
-            pixel[channel] += light[channel] * seen * weight[channel] / total[channel];
-        }
-    };
-    let dimmed = !near && !canvas.eclipsed;
-    let seen = |transmittance: &f32| {
-        if dimmed {
-            transmittance.clamp(0.0, 1.0)
-        } else {
-            1.0
-        }
-    };
-    if let Some(stencil) = &disc.stencil {
-        let weights = stencil.row(highlight, y, columns, disc.reach);
-        for ((pixel, transmittance), weight) in pixels.iter_mut().zip(transmittance).zip(weights) {
-            add(pixel, seen(transmittance), weight);
-        }
-    } else if dimmed {
-        for (pixel, transmittance) in pixels.iter_mut().zip(transmittance) {
-            add(pixel, seen(transmittance), &[1.0; 4]);
-        }
-    } else {
-        for pixel in pixels {
-            add(pixel, 1.0, &[1.0; 4]);
-        }
-    }
-    true
-}
-
-/// Draws `disc` into the render `pixel` at the frame position `(y, x)`.
-fn draw_pixel(
-    mut pixel: ArrayViewMut1<'_, f32>,
-    (y, x): (usize, usize),
-    disc: &Disc<'_>,
-    scene: &Scene<'_>,
-) {
-    let (canvas, highlight) = (scene.canvas, disc.highlight);
-    let weight = if let Some(stencil) = &disc.stencil {
-        stencil.row(highlight, y, x..x + 1, disc.reach)[0]
-    } else {
-        let offset = (y as i64 - highlight.y as i64, x as i64 - highlight.x as i64);
-        let shift = disc_shift(highlight, canvas);
-        [disc_weight(highlight, canvas.scale, shift, offset); 4]
-    };
-    if weight.iter().all(|&value| value <= 0.0) {
-        return;
-    }
-    let [top, left] = canvas.origin;
-    let transmittance = scene.transmittance[[y - top, x - left]];
-    let open = highlight.coc < 0.0
-        && scene
-            .open
-            .is_some_and(|open| -highlight.coc <= open[[y, x]]);
-    let mut seen = if open {
-        behind_front(canvas, transmittance)
-    } else {
-        visibility(canvas, (y, x), highlight, transmittance)
-    };
-    if let (Some(eclipse), Some(range)) = (scene.eclipse, disc.front)
-        && seen > 0.0
-    {
-        let ray = [(y, highlight.y), (x, highlight.x)]
-            .map(|(pixel, source)| (pixel as f32 - source as f32) / highlight.radius);
-        seen *= 1.0 - eclipse.hidden((y, x), ray, range);
-    }
-    for (channel, value) in pixel.iter_mut().take(ALPHA + 1).enumerate() {
-        if disc.total[channel] > 0.0 {
-            *value += highlight.rgba[channel] * seen * weight[channel] / disc.total[channel];
-        }
-    }
+/// Returns how many times its radius a disc can reach under astigmatism of `amount` at the screen position `strength`,
+/// zero at the lens centre and one at the frame edge.
+pub(super) fn astigmatic_stretch(amount: f32, strength: f32) -> f32 {
+    1.0 / (1.0 - ASTIGMATIC_WARP * amount.abs() * strength).max(MIN_ASTIGMATIC_SQUEEZE)
 }
 
 #[cfg(test)]
-/// Tests for highlight extraction and the disc splat.
+/// Hardware tests for the discs.
+mod disc_tests;
+#[cfg(test)]
+/// Tests for the search for highlights.
 mod tests;
