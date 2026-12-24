@@ -13,7 +13,7 @@
   <a href="https://opendefocus.github.io/opendefocus/download.html"><b>Download</b></a> •
   <a href="https://opendefocus.github.io/opendefocus/demo/"><b>Try it in the browser</b></a> •
   <a href="https://opendefocus.github.io/opendefocus/user_guide.html">User guide</a> •
-  <a href="https://opendefocus.github.io/opendefocus/hosts.html">Natron and Resolve</a> •
+  <a href="https://opendefocus.github.io/opendefocus/hosts.html">Nuke, Natron and Resolve</a> •
   <a href="https://github.com/opendefocus/opendefocus/blob/main/CHANGELOG.md">Changelog</a>
 </p>
 
@@ -24,7 +24,7 @@
     <a href="https://github.com/opendefocus/opendefocus/actions/workflows/test.yaml"><img src="https://github.com/opendefocus/opendefocus/actions/workflows/test.yaml/badge.svg" alt="Tests" /></a>
 </p>
 
-OpenDefocus blurs an image the way a camera lens does. Give it an image and, if you have one, a depth pass or the camera's settings, and it renders the out-of-focus parts with the bokeh and the lens character you choose. It is free and open source, and comes as an OpenFX plugin (for example for Natron and DaVinci Resolve), a command-line tool, a viewer, and a Rust and Python library.
+OpenDefocus blurs an image the way a camera lens does. Give it an image and, if you have one, a depth pass or the camera's settings, and it renders the out-of-focus parts with the bokeh and the lens character you choose. It is free and open source, and comes as an OpenFX plugin (for hosts such as Nuke, Natron and DaVinci Resolve), a command-line tool, a viewer, and a Rust and Python library.
 
 ## Before and after
 
@@ -92,7 +92,7 @@ No real lens is perfect, and these imperfections make a render feel photographed
 
 ## Install
 
-Download the installer for Linux, macOS or Windows from the [download page](https://opendefocus.github.io/opendefocus/download.html) and restart your host. The plugin needs a GPU. The [Natron and Resolve guide](https://opendefocus.github.io/opendefocus/hosts.html) shows where to find it and how to connect a depth pass, and the [quickstart](https://opendefocus.github.io/opendefocus/quickstart/index.html) explains the options.
+Download the installer for Linux, macOS or Windows from the [download page](https://opendefocus.github.io/opendefocus/download.html) and restart your host. The plugin needs a GPU. The [Nuke, Natron and Resolve guide](https://opendefocus.github.io/opendefocus/hosts.html) shows where to find it and how to connect a depth pass, and the [quickstart](https://opendefocus.github.io/opendefocus/quickstart/index.html) explains the options.
 
 ## How it works
 

@@ -65,7 +65,7 @@ file new ones there, not here.
 **Verified only on** Apple M1 / Metal with Natron 2.6 and DaVinci Resolve Free.
 
 **Unverified:** Linux and Windows hosts, installers and signing,
-Resolve Studio, Nuke Studio/Indie (Nuke Non-Commercial does not load OFX), the
+Resolve Studio, Nuke, Nuke Studio and Nuke Indie (Nuke Non-Commercial does not load OFX), the
 Nuke camera input
 (`NukeOfxCameraSuite`), animated parameters, save/load, abort, 1x1 and odd
 sizes, non-zero RoD origins, pixel aspect, 8K, multi-plane layers.

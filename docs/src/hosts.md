@@ -1,16 +1,16 @@
-# <i class="fa-solid fa-plug"></i> Natron and DaVinci Resolve
+# <i class="fa-solid fa-plug"></i> Nuke, Natron and DaVinci Resolve
 
-OpenDefocus runs as an OpenFX plugin, so any host that loads OpenFX can use it. This page shows how to install it and use it in **Natron** and **DaVinci Resolve**.
+OpenDefocus runs as an OpenFX plugin, so any host that loads OpenFX can use it. This page shows how to install it and use it in **Nuke**, **Natron** and **DaVinci Resolve**.
 
-| | <i class="fa-solid fa-circle-nodes"></i> Natron | <i class="fa-solid fa-film"></i> DaVinci Resolve |
-| --- | --- | --- |
-| Best for | Compositing with a separate **Depth** input | Grading and editing: the effect on a clip |
-| Defocus modes | 2D and Depth | 2D (Depth needs a second input, see [below](#depth-in-resolve)) |
-| Where it appears | Node menu, **OpenDefocus** | Effects, **Open FX > OpenDefocus** |
-| Checked on | Natron 2.6 alpha, macOS arm64 | Resolve Free 21.1.1, macOS arm64 |
+| | <i class="fa-solid fa-diagram-project"></i> Nuke | <i class="fa-solid fa-circle-nodes"></i> Natron | <i class="fa-solid fa-film"></i> DaVinci Resolve |
+| --- | --- | --- | --- |
+| Best for | Compositing with a separate **Depth** input and a **Camera** | Compositing with a separate **Depth** input | Grading and editing: the effect on a clip |
+| Defocus modes | 2D and Depth | 2D and Depth | 2D (Depth needs a second input, see [below](#depth-in-resolve)) |
+| Where it appears | Node menu, **OpenDefocus** | Node menu, **OpenDefocus** | Effects, **Open FX > OpenDefocus** |
+| Checked on | Not run yet | Natron 2.6 alpha, macOS arm64 | Resolve Free 21.1.1, macOS arm64 |
 
 > [!NOTE]
-> Only these combinations have been run. Linux, Windows, Resolve Studio and other versions should work, but are untested. Nuke Non-Commercial does not load OpenFX plugins.
+> Only these combinations have been run. Nuke, Linux, Windows, Resolve Studio and other versions should work, but are untested. Do you use one of them? [Tell us](https://github.com/opendefocus/opendefocus/issues/new/choose) how it goes. Nuke Indie loads OpenFX plugins [since 12.2v3](https://www.foundry.com/products/nuke-family/nuke-indie/faq); Nuke Non-Commercial does not.
 
 ---
 
@@ -28,6 +28,19 @@ To install by hand, copy `OpenDefocus.ofx.bundle` into the OpenFX folder of your
 
 > [!IMPORTANT]
 > The plugin renders on the GPU (through WGPU). The machine needs a GPU, or on Linux a software Vulkan driver such as Mesa lavapipe.
+
+---
+
+## <i class="fa-solid fa-diagram-project"></i> Nuke
+
+OpenDefocus appears in the node menu under **OpenDefocus**, or press `Tab` in the node graph and type its name.
+
+1. Connect your image to **Source**.
+2. Connect the depth map to **Depth**. The plugin reads the first channel of RGBA and does not select layers, so for a depth in the `depth` layer put a **Shuffle** before this input that copies `depth.Z` to `rgba.red`.
+3. On the **Defocus** tab set **Defocus Mode** to **Depth**.
+4. Set **Math** to what your depth map contains: **1/Z** for the depth of Nuke's own ScanlineRender. Set **Focal Plane** to the value that should stay sharp. See [Depth math](./detailed/depth_math.md) and [Focal plane](./detailed/focal_plane_setup.md).
+
+Nuke is the one host with a **Camera** input: connect the camera of the shot, and it gives the focal length and filmback. See [Camera input](./detailed/camera_input.md).
 
 ---
 
