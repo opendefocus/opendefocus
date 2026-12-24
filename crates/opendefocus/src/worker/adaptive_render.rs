@@ -92,7 +92,7 @@ use crate::datamodel::{Settings, render::RenderSpecs};
 use crate::{
     error::Result,
     is_bokeh_filter_preview,
-    post::{water::WaterDrops, wet_lens::WetLens},
+    post::{vignetting::Vignetting, water::WaterDrops, wet_lens::WetLens},
     renders::resize::MipmapBuffer,
     runners::{Turn, WgpuRunner},
     validate_adaptive_settings,
@@ -172,11 +172,44 @@ pub(crate) async fn render(
 }
 
 /// Renders with an explicit per-block pixel limit. [`render`] passes the device limit, so smaller limits split the frame into more blocks.
-/// When water drops, a wet lens, lateral chromatic aberration, diffusion or bloom are enabled, they run after the gather; otherwise the render
-/// is unchanged.
+/// Vignetting is the last of the post effects and darkens the finished pixels.
 /// # Errors
 /// Returns an error when the render inputs are invalid or GPU work fails.
 async fn render_with_block_limit(
+    runner: &WgpuRunner,
+    render_specs: &RenderSpecs,
+    settings: &Settings,
+    mut image: ArrayViewMut3<'_, f32>,
+    depth: Option<Array2<f32>>,
+    filter: Option<Array3<f32>>,
+    max_block_pixels: usize,
+) -> Result<()> {
+    render_effects(
+        runner,
+        render_specs,
+        settings,
+        image.view_mut(),
+        depth,
+        filter,
+        max_block_pixels,
+    )
+    .await?;
+    if let Some(vignetting) = Vignetting::new(settings) {
+        let requested = &render_specs.render_region;
+        let (rows, columns) = region::window(requested, region::origin(&render_specs.full_region));
+        vignetting.apply(
+            &mut image.slice_mut(ndarray::s![rows, columns, ..]),
+            [requested.x, requested.y],
+        );
+    }
+    Ok(())
+}
+
+/// Renders the frame with every effect but vignetting. When water drops, a wet lens, lateral chromatic aberration,
+/// diffusion or bloom are enabled, they run after the gather; otherwise the render is unchanged.
+/// # Errors
+/// Returns an error when the render inputs are invalid or GPU work fails.
+async fn render_effects(
     runner: &WgpuRunner,
     render_specs: &RenderSpecs,
     settings: &Settings,

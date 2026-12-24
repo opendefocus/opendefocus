@@ -138,6 +138,8 @@ const MAX_WET_SIZE: f32 = 2.0;
 const MAX_WATER_DISPERSION: f32 = 0.25;
 /// Largest lateral chromatic aberration gamma.
 const MAX_LATERAL_GAMMA: f32 = 4.0;
+/// Largest exponent of the vignetting fall-off.
+const MAX_VIGNETTING_FALLOFF: f32 = 10.0;
 
 /// Rejects wet lens parameters that are non-finite, negative or above their largest value. A disabled effect is not
 /// checked.
@@ -179,7 +181,7 @@ fn validate_wet_lens(wet: &datamodel::post::WetLens) -> Result<()> {
 
 /// Rejects post effect parameters that are non-finite or outside their range: water drop shares, a lateral aberration amount within
 /// plus or minus 0.05 and a gamma above 0 up to 4, diffusion and bloom amounts from 0 to 1, sizes from 0 to 1 of the
-/// frame width, and a nonnegative threshold. Disabled effects are not checked.
+/// frame width, a nonnegative threshold, and the vignetting. Disabled effects are not checked.
 ///
 /// # Errors
 /// Returns [`Error::AdaptiveSettingsUnsupported`] naming the rejected setting.
@@ -234,6 +236,17 @@ fn validate_post_effects(post: &datamodel::post::Settings) -> Result<()> {
     }
     if post.bloom.enable && !(post.bloom.threshold.is_finite() && post.bloom.threshold >= 0.0) {
         return reject("bloom threshold must be finite and nonnegative");
+    }
+    let vignetting = &post.vignetting;
+    if vignetting.enable
+        && !(unit(vignetting.amount)
+            && (0.0..1.0).contains(&vignetting.start)
+            && vignetting.falloff > 0.0
+            && vignetting.falloff <= MAX_VIGNETTING_FALLOFF)
+    {
+        return reject(
+            "vignetting amount must be between 0 and 1, start from 0 to below 1 and falloff above 0 up to 10",
+        );
     }
     Ok(())
 }

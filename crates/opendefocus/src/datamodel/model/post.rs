@@ -1,5 +1,5 @@
 //! Settings of the post effects that act on the image the lens forms: water drops, lateral chromatic aberration,
-//! diffusion and bloom.
+//! diffusion, bloom and vignetting.
 
 /// Fraction of the light that diffusion moves into the halo by default.
 const DEFAULT_DIFFUSION_AMOUNT: f32 = 0.2;
@@ -231,8 +231,41 @@ impl Default for WetLens {
     }
 }
 
+/// Share of the light that the frame corners lose to vignetting by default.
+const DEFAULT_VIGNETTING_AMOUNT: f32 = 0.4;
+/// Exponent of the vignetting by default: the light falls with the square of the field height, as it does in most lenses.
+const DEFAULT_VIGNETTING_FALLOFF: f32 = 2.0;
+
+/// Vignetting: the image darkens from the lens centre towards the corners, whatever is in focus. With `h` the distance
+/// from the lens centre over half the frame diagonal, a pixel keeps
+/// `1 - amount * clamp((h - start) / (1 - start), 0, 1) ^ falloff` of its colour. Alpha does not change.
+#[derive(Clone, Debug, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
+pub struct Vignetting {
+    /// Whether the effect runs.
+    pub enable: bool,
+    /// Share of the light that the frame corners lose, from 0 to 1.
+    pub amount: f32,
+    /// Distance from the lens centre at which the darkening starts, from 0 (the centre) to below 1 (the corners).
+    pub start: f32,
+    /// How the light falls off from there, above 0 up to 10: 1 is even, more keeps the middle brighter.
+    pub falloff: f32,
+}
+
+impl Default for Vignetting {
+    fn default() -> Self {
+        Self {
+            enable: false,
+            amount: DEFAULT_VIGNETTING_AMOUNT,
+            start: 0.0,
+            falloff: DEFAULT_VIGNETTING_FALLOFF,
+        }
+    }
+}
+
 /// All post effects, applied to the defocused image in this order: water drops, wet lens, lateral chromatic aberration, diffusion,
-/// then bloom.
+/// bloom, then vignetting, as the light that scatters in front of or inside the lens falls off with the rest.
 #[derive(Clone, Debug, Copy, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Settings {
@@ -248,4 +281,7 @@ pub struct Settings {
     pub diffusion: Diffusion,
     /// Bloom settings
     pub bloom: Bloom,
+    /// Vignetting settings
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub vignetting: Vignetting,
 }

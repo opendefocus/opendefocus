@@ -168,6 +168,12 @@ pub const GROUPS: &[GroupDef] = &[
         page: "pagePost",
         parent: None,
     },
+    GroupDef {
+        name: "vignetting",
+        label: "Vignetting",
+        page: "pagePost",
+        parent: None,
+    },
 ];
 
 /// Returns the page that lists the parameters of `group`, or `None` if no group in [`GROUPS`] has

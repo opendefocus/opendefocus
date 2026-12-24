@@ -6,6 +6,9 @@ use crate::{
     lens_field::LensField,
 };
 
+/// Darkening of the finished image towards the corners.
+#[cfg(feature = "wgpu")]
+pub(crate) mod vignetting;
 /// Water drops on glass in front of the lens.
 pub(crate) mod water;
 #[cfg_attr(
