@@ -9,6 +9,14 @@ Spherical aberration is an artifact of lenses whose edge focuses light at a diff
 
 ---
 
+## Example of effect
+The same lights behind the focus without spherical aberration (first image) and with an **Amount** of 0.7 (second image).
+
+![Spherical aberration off](../../assets/spherical_aberration_off.jpg)
+![Spherical aberration on](../../assets/spherical_aberration_on.jpg)
+
+---
+
 ## What does the Amount parameter do?
 It sets how strongly the light is pushed towards the rim (far field) or the core (near field). Positive values do what is described above, negative values swap the two sides of the focal plane. The range is -1 to 1.
 

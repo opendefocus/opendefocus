@@ -53,10 +53,21 @@ It is also possible to change the colour combination with the **Colors** paramet
 
 ---
 
+## Spherical aberration
+[<i class="fa-solid fa-bullseye"></i> Spherical aberration](../detailed/non_uniform/spherical_aberration.md) moves the light inside a bokeh: behind the focus to a bright rim, like a soap bubble, and in front of the focus to a bright core.
+
+Its parameter is **Amount** (-1 to 1, default 0.5). Negative swaps both sides of the focus.
+
+![Spherical aberration](../assets/spherical_aberration_on.jpg)
+
+---
+
 ## Coma
 [<i class="fa-solid fa-meteor"></i> Coma](../detailed/non_uniform/coma.md) makes one side of the bokeh brighter and the other dimmer towards the corners of the image, as fast lenses do wide open.
 
 Its parameter is **Amount** (-1 to 1, default 0.5): positive points the tails away from the centre, negative towards it.
+
+![Coma](../assets/coma_on.jpg)
 
 ---
 
@@ -65,6 +76,8 @@ Its parameter is **Amount** (-1 to 1, default 0.5): positive points the tails aw
 
 Its parameters are **Amount** (0 to 1, default 0.6), **Color** (tint of the bands, 0 to 1, default 0.6), **Softness** (from thin lines at 0 to broad bands at 1, default 0.9), **Scale** (size of the pattern), **Angle** (direction of the bands) and **Seed**.
 
+![Shimmer](../assets/shimmer_on.jpg)
+
 ---
 
 ## Field curvature
@@ -72,12 +85,18 @@ Its parameters are **Amount** (0 to 1, default 0.6), **Color** (tint of the band
 
 Its parameter is **Amount**: how much the blur changes at the corners, in pixels (default 10). Positive focuses the corners closer to the camera, negative farther away.
 
+![Field curvature](../assets/field_curvature_on.jpg)
+> A flat wall in focus: the centre stays sharp, the corners do not.
+
 ---
 
 ## Focus tilt
 [<i class="fa-solid fa-angles-up"></i> Focus tilt](../detailed/non_uniform/focus_tilt.md) lets the plane of focus lean, as with a tilt lens. One side of the frame focuses closer than the other, which can keep a whole floor sharp.
 
 Its parameters are **Amount** (how much the blur changes, in pixels, default 10) and **Angle** (the side that focuses closer, default -90 for the bottom).
+
+![Focus tilt](../assets/focus_tilt_on.jpg)
+> The whole floor is in focus, the posts melt away towards the top.
 
 ---
 
@@ -94,3 +113,7 @@ What happens visually, is the following:
 
 ## Eclipsed bokeh
 Turn on **Eclipsed Bokeh** to let blurred foreground objects cut into the bokeh of the background, instead of only dimming it. More on the [<i class="fa-solid fa-moon"></i> Eclipsed bokeh](../detailed/non_uniform/eclipsed_bokeh.md) page.
+
+![Eclipsed bokeh off](../assets/eclipsed_bokeh_off.jpg)
+![Eclipsed bokeh on](../assets/eclipsed_bokeh_on.jpg)
+> A railing in front of city lights, without and with eclipsed bokeh.
