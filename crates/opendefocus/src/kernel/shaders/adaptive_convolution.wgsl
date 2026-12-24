@@ -2494,6 +2494,8 @@ const GROUP_MAX_DEVIATION: f32 = 0.06;
 const GROUP_MAX_SKEW: f32 = 0.5;
 // Darkest reference the relative tolerance applies to.
 const GROUP_REFERENCE_FLOOR: f32 = 0.01;
+// Squares along each side of a node across an aperture edge that are weighed apart.
+const EDGE_SQUARES: u32 = 4u;
 
 // What one tile needs to decide whether nodes may be aggregated.
 struct ImageGroups {
@@ -2535,6 +2537,13 @@ fn image_groups(tile: vec2<u32>, near_tree: bool, potential: bool) -> ImageGroup
     return groups;
 }
 
+// Mip of a group layer that covers a pixel of `texels` aperture texels, at least one. Between two mips the averaged area
+// grows with the square of the scale, the mip blend linearly.
+fn square_lod(texels: f32) -> f32 {
+    let lod = log2(texels);
+    return floor(lod) + (exp2(2.0 * fract(lod)) - 1.0) / 3.0;
+}
+
 // Mean aperture weight of a square of `side` pixels around `uv`; `texels` is the
 // size of a pixel in aperture texels.
 fn image_square_weight(uv: vec2<f32>, side: u32, texels: f32) -> vec4<f32> {
@@ -2542,9 +2551,7 @@ fn image_square_weight(uv: vec2<f32>, side: u32, texels: f32) -> vec4<f32> {
     if side == 1u { return aperture_texel(uv, 0, max(lod, 0.0)); }
     let level = firstTrailingBit(side);
     if texels >= 1.0 {
-        // Between two mips the averaged area grows with the square of the
-        // scale, the mip blend linearly.
-        return aperture_texel(uv, level, floor(lod) + (exp2(2.0 * fract(lod)) - 1.0) / 3.0);
+        return aperture_texel(uv, level, square_lod(texels));
     }
     // The aperture is magnified: blend the two squares around this one so that
     // the spread of the averaged positions is kept.
@@ -2602,24 +2609,26 @@ fn is_image_edge(node: IntegralNode, index: u32, near_tree: bool, potential_radi
     return node_deviation(index, near_tree) < EDGE_MAX_VARIATION * max(max(color.x, color.y), color.z);
 }
 
-// Mean aperture weight of the pixels of a square node of `side` pixels whose
-// centre lies at `middle` from the destination, through a disc of `radius`:
-// the samples the exact walk takes, in one loop that every pixel of a tile
-// runs alike. `turn` is the `aperture_turn`.
+// Mean aperture weight of a square node of `side` pixels across an edge of the aperture, whose centre lies `middle` from
+// the destination, through a disc of `radius`. It takes at most 4x4 squares of one read each, so it is exact up to 4x4
+// pixels; a read per pixel of larger nodes cost a fifth of the frame. The groups of a magnified aperture are off by a
+// percent at a hard edge, so there every pixel is read.
 fn image_edge_weight(middle: vec2<f32>, side: u32, radius: f32, texels: f32, turn: f32) -> vec4<f32> {
+    let count = select(min(side, EDGE_SQUARES), side, texels < 1.0);
+    let square = side / count;
+    let level = firstTrailingBit(square);
+    let lod = select(square_lod(texels), max(log2(texels), 0.0), level == 0u);
+    let first = middle - 0.5 * f32(side - square);
     var sum = vec4<f32>(0.0);
-    let lod = max(log2(texels), 0.0);
-    // Whole pixels, so that a sample does not depend on the node that holds it.
-    let first = middle - 0.5 * f32(side - 1u);
-    for (var y = 0u; y < side; y++) {
-        for (var x = 0u; x < side; x++) {
-            let uv = vec2<f32>(0.5) + turn * (first + vec2<f32>(f32(x), f32(y))) / (2.0 * radius);
+    for (var y = 0u; y < count; y++) {
+        for (var x = 0u; x < count; x++) {
+            let uv = vec2<f32>(0.5) + turn * (first + f32(square) * vec2<f32>(f32(x), f32(y))) / (2.0 * radius);
             let normalized = 2.0 * uv - vec2<f32>(1.0);
-            // The exact walk clips its samples to the disc; the aperture texture is not.
-            if dot(normalized, normalized) < 1.0 { sum += aperture_texel(uv, 0u, lod); }
+            // The exact walk clips its samples to the disc, and so do the group layers; the aperture itself is not.
+            if level > 0u || dot(normalized, normalized) < 1.0 { sum += aperture_texel(uv, level, lod); }
         }
     }
-    return sum / f32(side * side);
+    return sum / f32(count * count);
 }
 
 // Contribution of one pixel to `image_tree` for the channels of `mask`, whose
