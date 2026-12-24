@@ -50,7 +50,6 @@ OpenDefocus does not read deep images. Cut the deep image into a few ranges of d
   | 8 | 1.1 s | 12 s | 2.6 GB |
 
   The empty part of a layer costs little, so a small object is cheaper than a full frame.
-* **In front of focus, lights are not cut.** When both layers lie in front of the focal plane, the front one dims the lights of the other evenly, as a merge does.
 * **Eclipsed Bokeh** only acts within the frontmost layer. The lights of the other layers are cut by the layers in front of them anyway.
 * **The host needs to give an effect several inputs.** Natron does. The Edit and Color pages of DaVinci Resolve give an effect only its clip, so the plugin does not show up there.
 

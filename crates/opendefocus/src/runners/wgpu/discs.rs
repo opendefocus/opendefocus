@@ -12,7 +12,7 @@ use crate::abort::get_aborted;
 use crate::convolve_settings::ConvolveSettings;
 use crate::error::{Error, Result};
 use crate::renders::resize::MipmapBuffer;
-use crate::runners::adaptive::Fronts;
+use crate::runners::adaptive::{Fronts, NEAR_MAP_LEVELS};
 use ndarray::{Array2, ArrayView2, ArrayViewMut3, Axis, s};
 use std::ops::Range;
 
@@ -49,8 +49,10 @@ pub(crate) struct Disc {
     pub(crate) reach: f32,
     /// Smallest and largest foreground CoC that can cut the disc, zero without any.
     pub(crate) front: [f32; 2],
+    /// Width in pixels of the light that the disc stands for.
+    pub(crate) width: f32,
     /// Explicit padding that keeps the storage layout aligned.
-    pub(crate) padding: [f32; 2],
+    pub(crate) padding: f32,
 }
 
 /// Uniform parameters of the disc passes (`DiscParams`).
@@ -233,7 +235,8 @@ impl DiscBindings {
 impl WgpuRunner {
     /// Adds the `discs` to `render`, the part of the frame of `scene` from its origin on, each spread so that its weights
     /// over the frame sum to one: every stripe of a frame draws the same disc. A disc is hidden where a nearer surface
-    /// covers it and dimmed by `transmittance`, the front-layer transmittance of each pixel of `render`.
+    /// covers it and dimmed by `transmittance`, the front-layer transmittance of each pixel of `render`. What picture
+    /// layers in front leave of it gets brighter by what they cover, since they are composited over the result.
     ///
     /// # Errors
     /// Returns `SizeLimitExceeded` when the frame does not fit a texture, `AdaptiveCancelled` when aborted, and a GPU
@@ -293,6 +296,13 @@ impl WgpuRunner {
                 count,
             );
         }
+        let corner = [
+            scene.lens.full_region.x + scene.origin[1] as i32,
+            scene.lens.full_region.y + scene.origin[0] as i32,
+        ];
+        let gain = self
+            .fronts()
+            .map(|fronts| fronts.gain((rows, columns), corner));
         let lists = self.storage_buffer("Disc tiles", bytemuck::cast_slice(&tiles.lists));
         let limits = self.device.limits();
         let pixels = limits.max_storage_buffer_binding_size / (COLORS * size_of::<f32>()) as u64;
@@ -310,7 +320,10 @@ impl WgpuRunner {
                 let columns =
                     area_columns.start - scene.origin[1]..area_columns.end - scene.origin[1];
                 let front = transmittance.slice(s![rows.clone(), columns.clone()]);
-                let front: Vec<f32> = front.iter().copied().collect();
+                let mut front: Vec<f32> = front.iter().copied().collect();
+                if let Some(gain) = &gain {
+                    front.extend(gain.slice(s![rows.clone(), columns.clone()]));
+                }
                 let front = self.storage_buffer("Disc transmittance", bytemuck::cast_slice(&front));
                 let params = DiscParams {
                     band: [
@@ -390,7 +403,14 @@ impl WgpuRunner {
         let mips = scene
             .aperture
             .map_or(0, |aperture| aperture.get_images_view().len() - 1);
-        let sampler = self.gather_sampler(scene.aperture.is_some(), mips as f32);
+        // The maps of the picture layers in front are read at the level that fits the width of a light.
+        let layered = self.fronts().is_some();
+        let levels = if layered {
+            mips.max(NEAR_MAP_LEVELS as usize)
+        } else {
+            mips
+        };
+        let sampler = self.gather_sampler(scene.aperture.is_some() || layered, levels as f32);
         let shimmer = self.shimmer_pattern(&lens)?.map_or_else(
             || (aperture.clone(), sampler.clone()),
             |pattern| (pattern.view, pattern.sampler),

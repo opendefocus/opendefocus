@@ -113,14 +113,10 @@ impl Fronts {
         NearMap::from_base(base, size, frame, Vec::new())
     }
 
-    /// Returns the front-layer `transmittance` of a part of the frame at `origin` (x, y) divided by what the picture
-    /// layers in front leave open there. The light of a source that they cut ray by ray is multiplied by it, because
-    /// the layers are composited over the result.
-    pub(crate) fn without_cover(
-        &self,
-        transmittance: &ndarray::ArrayView2<'_, f32>,
-        origin: [i32; 2],
-    ) -> Array2<f32> {
+    /// Returns one over the part that the layers leave open, for a part of the frame of `size` (rows and columns) at
+    /// `origin` (x, y). The light of a source that they cut ray by ray is multiplied by it, because the layers are
+    /// composited over the result.
+    pub(crate) fn gain(&self, size: (usize, usize), origin: [i32; 2]) -> Array2<f32> {
         let (rows, columns) = self.open.dim();
         let at = |position: usize, axis: usize, count: usize| {
             mirrored(
@@ -128,9 +124,9 @@ impl Fronts {
                 count,
             )
         };
-        Array2::from_shape_fn(transmittance.dim(), |(y, x)| {
+        Array2::from_shape_fn(size, |(y, x)| {
             let open = self.open[[at(y, 1, rows), at(x, 0, columns)]];
-            transmittance[[y, x]].clamp(0.0, 1.0) / open.max(SMALLEST_OPEN)
+            1.0 / open.max(SMALLEST_OPEN)
         })
     }
 }
@@ -188,7 +184,7 @@ mod tests {
     fn empty_and_opaque_layers() {
         let zeros = Array2::zeros((2, 2));
         assert!(FrontLayer::new(zeros.clone(), zeros).is_none());
-        let light = fronts().without_cover(&Array2::ones((4, 4)).view(), [10, 20]);
+        let light = fronts().gain((4, 4), [10, 20]);
         assert!((light[[0, 0]] - 2.0).abs() < 1.0e-6);
         assert!(light[[0, 3]].is_finite());
     }

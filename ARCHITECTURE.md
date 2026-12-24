@@ -245,8 +245,13 @@ The size is a share of `settings.render.resolution.x`, so proxies and ROIs match
   normalise it, so it divides by the open share instead, and it may not skip the
   layers that cover a whole reach, as a gather may: that left the disc bright
   behind a sharp surface. A surface at a CoC of exactly zero is moved to 0.01,
-  since the test divides by it. Only sources behind focus are cut: a layer that
-  lies in front of focus and behind another one is dimmed evenly. The effects of
+  since the test divides by it. Sources in front of focus are cut too, with their
+  rays running the other way. The front gather is a coverage, so what the test
+  hides is subtracted from it and its normaliser shrinks to the open part of the
+  aperture (`cut_front`): read off the sources themselves where they fill the
+  aperture, else from 256 rays. A disc reads the maps at the level that fits the
+  width of the light it stands for; at the finest level the discs of a wide light
+  each had a sharp cut, seen as a comb of lines. The effects of
   the whole picture run once, on the composite. A single layer takes the plain
   path and `LAYERED` is a pipeline constant, so other renders are bit-identical.
 - No setting, host, or saved state may select a CPU render path; there is none.
