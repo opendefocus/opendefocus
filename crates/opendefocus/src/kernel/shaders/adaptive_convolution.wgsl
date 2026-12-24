@@ -1485,11 +1485,11 @@ fn node_spread(node: IntegralNode, index: u32, near_tree: bool) -> f32 {
     return min(node_deviation(index, near_tree) / total, 1.0);
 }
 
-// `node_spread` of the occupancy that a potential disc sums, for shimmer and coma: nothing varies in a node that is wholly or
-// not at all occupied.
+// `node_spread` of the occupancy that a potential disc sums, for spherical aberration, shimmer and coma: nothing varies in
+// a node that is wholly or not at all occupied.
 fn potential_spread(node: IntegralNode) -> f32 {
     let area = f32((node.bounds.z - node.bounds.x) * (node.bounds.w - node.bounds.y));
-    return select(1.0, 0.0, (has_shimmer() || has_coma()) && (node.occupied_area <= 0.0 || node.occupied_area >= area));
+    return select(1.0, 0.0, (has_spherical() || has_shimmer() || has_coma()) && (node.occupied_area <= 0.0 || node.occupied_area >= area));
 }
 
 fn aperture_node_class_unweighted(
@@ -3736,7 +3736,8 @@ fn add_integrals(a: LensIntegral, b: LensIntegral) -> LensIntegral {
 fn far_hidden_node_class(bounds: vec4<u32>, destination: vec2<u32>, node: IntegralNode, index: u32) -> NodeClass {
     if !PLAIN_CIRCLE {
         var spread = 1.0;
-        if has_shimmer() { spread = node_spread(node, index, false); }
+        // Spherical aberration accepts no node of an image aperture, so the spread is not read for one.
+        if has_shimmer() || (has_spherical() && (lens_flags() & GLOBAL_SIMPLE_DISC) != 0u) { spread = node_spread(node, index, false); }
         return aperture_node_class_for(bounds, destination, node.coc_min, node.coc_max, -1.0, 1.0, CHANNEL_MASK, spread);
     }
     var result = NodeClass(0u, 0u, vec4<f32>(0.0));
