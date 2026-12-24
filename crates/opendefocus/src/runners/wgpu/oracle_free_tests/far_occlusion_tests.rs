@@ -90,20 +90,49 @@ async fn hardware_far_surface_hides_the_background_behind_it() {
         },
     )
     .await;
-    assert_surface_hides_background(&outputs, SILHOUETTE - HIDDEN_DISTANCE);
+    assert_surface_hides_background(&outputs, SILHOUETTE - HIDDEN_DISTANCE, [1e-4, 1e-2]);
+}
+
+/// Far `CoC` of the farther part of a stepped surface, beyond the probe of its nearer part (4 px).
+const DEEPER_COC: f32 = 8.0;
+/// Largest leak beside the step, before enough of the probe disc is open to look deeper.
+const STEP_LEAK: f32 = 1e-2;
+/// Column where the nearer part of that surface ends.
+const STEP: usize = 28;
+
+/// The occluder scene with a surface that has a step in depth. At the step, a ray to the background crosses the probe
+/// of the nearer part over the farther part, which is more blurred than that probe and still in front of the
+/// background. It counted as open, and the background showed through as a bright crack along the step.
+#[tokio::test]
+#[ignore = "requires an available hardware GPU"]
+async fn hardware_step_in_depth_shows_no_background_behind_it() {
+    let (_, outputs) = render_far_layer(
+        |x, _| if x < SILHOUETTE { SURFACE } else { BACKGROUND },
+        |x, _| match x {
+            0..STEP => SURFACE_COC,
+            STEP..SILHOUETTE => DEEPER_COC,
+            _ => BACKGROUND_COC,
+        },
+    )
+    .await;
+    assert_surface_hides_background(&outputs, STEP, [STEP_LEAK, 1e-2]);
 }
 
 /// Asserts that the exact and the sampled output of the occluder scene show the surface colour in every channel
-/// left of column `hidden_end`, away from the frame edge.
-fn assert_surface_hides_background(outputs: &[Array3<f32>; 2], hidden_end: usize) {
+/// left of column `hidden_end`, away from the frame edge, within `tolerances` (exact, sampled).
+fn assert_surface_hides_background(
+    outputs: &[Array3<f32>; 2],
+    hidden_end: usize,
+    tolerances: [f32; 2],
+) {
     // The sampled gather reads filtered layers and a sampled probe disc.
-    for ((label, tolerance), output) in [("exact", 1e-4), ("sampled", 1e-2)].iter().zip(outputs) {
+    for ((label, tolerance), output) in ["exact", "sampled"].iter().zip(tolerances).zip(outputs) {
         for y in 8..SIZE.1 - 8 {
             for x in 8..hidden_end {
                 for (channel, expected) in SURFACE.iter().enumerate() {
                     let actual = output[[y, x, channel]];
                     assert!(
-                        (actual - expected).abs() <= *tolerance,
+                        (actual - expected).abs() <= tolerance,
                         "{label}: background leaks into the surface at ({x}, {y}) channel {channel}: {actual}"
                     );
                 }
@@ -132,7 +161,7 @@ async fn hardware_far_surface_hides_the_background_in_every_channel_with_axial_a
         Some(&lens),
     )
     .await;
-    assert_surface_hides_background(&outputs, SILHOUETTE - HIDDEN_DISTANCE);
+    assert_surface_hides_background(&outputs, SILHOUETTE - HIDDEN_DISTANCE, [1e-4, 1e-2]);
 }
 
 /// A far surface that recedes steeply (0.75 px of `CoC` per row) is not an occluder: its farther rows lie on the

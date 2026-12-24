@@ -103,7 +103,9 @@ struct LensIntegral {
 // behind the destination's own far surface (`far_behind_weight`). `state` is
 // FAR_UNOCCLUDED, FAR_HIDDEN or FAR_PARTIAL; a partial occluder is the
 // probe-disc model of radius `probe` described at FAR_PROBE_SCALE, with its
-// edge softened by `softness` pixels.
+// edge softened by `softness` pixels. Of sources behind the CoC `until` it hides
+// the part `left`; a deeper occluder hides the others (FAR_DEEPER_SCALE), and
+// `again` marks that one.
 struct FarOcclusion {
     state: u32,
     probe: f32,
@@ -113,6 +115,9 @@ struct FarOcclusion {
     edge: f32,
     one_sided: f32,
     open: f32,
+    until: f32,
+    left: f32,
+    again: bool,
     eclipse: vec2<f32>,
 };
 
@@ -3132,6 +3137,22 @@ fn center_blur_weight(center_near: LayerSample, center_far: LayerSample) -> f32 
 const FAR_PROBE_SCALE: f32 = 2.0;
 const FAR_BEHIND_SCALE: f32 = 1.25;
 const FAR_BLOCKED_SCALE: f32 = 0.8;
+// A pixel within the probe disc that is more blurred than the probe is open, but may be a second surface that the ray
+// meets later. Where such pixels fill part of the disc, a second probe, this many times deeper, decides over the
+// sources behind it. Without it, a step in depth on a dark surface (CoC 2 beside 9) let a bright background (CoC 60)
+// through as a crack along the step. The two occluders are walked one after the other: carrying both through one walk
+// cost 20 % of a frame, also where no pixel had a second surface.
+const FAR_DEEPER_SCALE: f32 = 4.0;
+// Share of the probe disc from which such pixels start to hand over to the deeper probe, and from which they do so
+// entirely.
+const FAR_DEEPER_START: f32 = 0.02;
+const FAR_DEEPER_FULL: f32 = 0.04;
+// The deeper probe takes over only where it is less open than the first one: from this part less, and entirely from
+// that part less. Near the outline of the surface it reaches past it and hides less than the first one, which drew a
+// bright streak there; on receding ground both are equally open, and a second walk would only cost time.
+const FAR_DEEPER_GAIN_START: f32 = 0.25;
+const FAR_DEEPER_GAIN_FULL: f32 = 0.5;
+
 // The fitted occluder edge is softened by up to one pixel on its covered side,
 // scaled down as the open fraction falls to FAR_SOFT_OPEN so that visibility
 // vanishes continuously with the open area.
@@ -3152,7 +3173,7 @@ const FAR_HIDDEN: u32 = 1u;
 const FAR_PARTIAL: u32 = 2u;
 
 fn far_unoccluded() -> FarOcclusion {
-    return FarOcclusion(FAR_UNOCCLUDED, 0.0, 0.0, 0.0, vec2<f32>(0.0), 0.0, 0.0, 0.0, vec2<f32>(0.0));
+    return FarOcclusion(FAR_UNOCCLUDED, 0.0, 0.0, 0.0, vec2<f32>(0.0), 0.0, 0.0, 0.0, 0.0, 1.0, false, vec2<f32>(0.0));
 }
 
 // Smallest far CoC the probe is scaled from. A ray from a far source of CoC r
@@ -3208,7 +3229,7 @@ fn far_occlusion_from_cover(probe: f32, cover: vec4<f32>) -> FarOcclusion {
     let behind = probe * FAR_BEHIND_SCALE;
     let open = 1.0 - clamp(cover.x / cover.y, 0.0, 1.0);
     if open <= 0.0 {
-        return FarOcclusion(FAR_HIDDEN, probe, behind, 0.0, vec2<f32>(0.0), 0.0, 0.0, 0.0, vec2<f32>(0.0));
+        return FarOcclusion(FAR_HIDDEN, probe, behind, 0.0, vec2<f32>(0.0), 0.0, 0.0, 0.0, probe, 1.0, false, vec2<f32>(0.0));
     }
     let edge = cap_height(open);
     let moment = cover.zw / (cover.y * probe);
@@ -3221,7 +3242,7 @@ fn far_occlusion_from_cover(probe: f32, cover: vec4<f32>) -> FarOcclusion {
         normal = moment / moment_length;
     }
     let softness = min(open / FAR_SOFT_OPEN, 1.0);
-    return FarOcclusion(FAR_PARTIAL, probe, behind, softness, normal, edge, one_sided, open, vec2<f32>(0.0));
+    return FarOcclusion(FAR_PARTIAL, probe, behind, softness, normal, edge, one_sided, open, probe, 1.0, false, vec2<f32>(0.0));
 }
 
 // Hidden fraction of a wholly behind source whose half-plane part is
@@ -3237,10 +3258,42 @@ fn far_edge_hidden(along_normal: f32, occlusion: FarOcclusion) -> f32 {
     return 1.0 - clamp((along_normal - occlusion.edge) * occlusion.probe + occlusion.softness, 0.0, 1.0);
 }
 
+// Whether the area `second` that a second surface may fill is enough of the first probe disc to look deeper.
+fn far_deeper_needed(cover: vec4<f32>, second: f32) -> bool {
+    return second > FAR_DEEPER_START * cover.y;
+}
+
+// Part of the sources that hands over to the deeper probe, from the covers of both probe discs and the area `second`
+// of the first one that a second surface may fill.
+fn far_deeper_share(cover: vec4<f32>, second: f32, deeper: vec4<f32>) -> f32 {
+    if deeper.y <= 0.0 || !far_deeper_needed(cover, second) { return 0.0; }
+    let filled = (second / cover.y - FAR_DEEPER_START) / (FAR_DEEPER_FULL - FAR_DEEPER_START);
+    let open = 1.0 - cover.x / cover.y;
+    let gain = (open - (1.0 - deeper.x / deeper.y)) / max(open, 1.0e-6);
+    return min(filled, 1.0) * clamp((gain - FAR_DEEPER_GAIN_START) / (FAR_DEEPER_GAIN_FULL - FAR_DEEPER_GAIN_START), 0.0, 1.0);
+}
+
+// The occluder of a surface, of which the part `share` hands over to one with the probe `deeper`.
+fn far_shallow_occlusion(occlusion: FarOcclusion, deeper: f32, share: f32) -> FarOcclusion {
+    var shallow = occlusion;
+    shallow.until = deeper;
+    shallow.left = 1.0 - share;
+    return shallow;
+}
+
+// The occluder that takes over the part `share`. All it hides lies behind its own probe.
+fn far_deeper_occlusion(occlusion: FarOcclusion, share: f32) -> FarOcclusion {
+    var deeper = occlusion;
+    deeper.until = 0.5 * occlusion.probe;
+    deeper.left = share;
+    deeper.again = true;
+    return deeper;
+}
+
 // Hidden fraction of one far source of CoC `coc` at `offset` from the destination.
 fn far_pixel_hidden(coc: f32, offset: vec2<f32>, occlusion: FarOcclusion) -> f32 {
     if occlusion.state == FAR_UNOCCLUDED || coc <= occlusion.probe { return 0.0; }
-    let behind = far_behind_weight(coc, occlusion.probe);
+    let behind = far_behind_weight(coc, occlusion.probe) * mix(1.0, occlusion.left, far_behind_weight(coc, occlusion.until));
     if occlusion.state == FAR_HIDDEN { return behind; }
     return behind * far_hidden_fraction(far_edge_hidden(dot(occlusion.normal, offset / coc), occlusion), occlusion);
 }
@@ -3255,7 +3308,12 @@ fn scale_interval(value: Interval, factor: f32) -> Interval {
 fn far_node_hidden(node: IntegralNode, bounds: vec4<u32>, destination: vec2<u32>, occlusion: FarOcclusion) -> f32 {
     if occlusion.state == FAR_UNOCCLUDED || node.coc_max <= occlusion.probe { return 0.0; }
     if node.coc_min < occlusion.behind { return -1.0; }
-    if occlusion.state == FAR_HIDDEN { return 1.0; }
+    var left = 1.0;
+    if occlusion.left < 1.0 && node.coc_max > occlusion.until {
+        if node.coc_min < occlusion.until * FAR_BEHIND_SCALE { return -1.0; }
+        left = occlusion.left;
+    }
+    if occlusion.state == FAR_HIDDEN { return left; }
     let radius = Interval(node.coc_min, node.coc_max);
     let crossing_x = ratio_interval(Interval(f32(bounds.x) - f32(destination.x), f32(bounds.z - 1u) - f32(destination.x)), radius);
     let crossing_y = ratio_interval(Interval(f32(bounds.y) - f32(destination.y), f32(bounds.w - 1u) - f32(destination.y)), radius);
@@ -3264,7 +3322,7 @@ fn far_node_hidden(node: IntegralNode, bounds: vec4<u32>, destination: vec2<u32>
     let most_hidden = far_edge_hidden(along_x.lo + along_y.lo, occlusion);
     let least_hidden = far_edge_hidden(along_x.hi + along_y.hi, occlusion);
     if most_hidden == least_hidden || occlusion.one_sided == 0.0 {
-        return far_hidden_fraction(most_hidden, occlusion);
+        return left * far_hidden_fraction(most_hidden, occlusion);
     }
     return -1.0;
 }
@@ -3463,12 +3521,20 @@ fn combine_hidden(far: f32, near: f32) -> f32 {
     return 1.0 - (1.0 - far) * (1.0 - near);
 }
 
+// What the occluder `far` adds to the fraction that `near` hides, which the first occluder counts already.
+fn combine_hidden_again(far: f32, near: f32) -> f32 {
+    if far == 0.0 || near >= 1.0 { return 0.0; }
+    if far < 0.0 || near < 0.0 { return -1.0; }
+    return far * (1.0 - near);
+}
+
 // Hidden fraction of one far source of CoC `coc` at `offset` from `destination`,
 // and that of the far surface alone.
 fn far_source_hidden(destination: vec2<u32>, offset: vec2<f32>, coc: f32, occlusion: FarOcclusion) -> vec2<f32> {
     let far = far_pixel_hidden(coc, offset, occlusion);
-    if !ECLIPSED || far >= 1.0 { return vec2<f32>(far); }
-    return vec2<f32>(combine_hidden(far, near_eclipse(destination, offset, coc, occlusion.eclipse, 0.0)), far);
+    if !ECLIPSED || (far >= 1.0 && !occlusion.again) { return vec2<f32>(far); }
+    let near = near_eclipse(destination, offset, coc, occlusion.eclipse, 0.0);
+    return vec2<f32>(select(combine_hidden(far, near), combine_hidden_again(far, near), occlusion.again), far);
 }
 
 // Distances from `destination` to the nearest and farthest pixel centre of a
@@ -3560,7 +3626,7 @@ fn far_walk(mode: u32, destination: vec2<u32>, occlusion: FarOcclusion, origin: 
 // `leaf_hidden` and `leaf_far`.
 fn far_walk_leaf(mode: u32, local: vec2<u32>, known: vec2<f32>, destination: vec2<u32>, occlusion: FarOcclusion, origin: vec2<u32>) -> FarWalk {
     if mode == FAR_WALK_COVER {
-        return FarWalk(far_leaf_cover(local, destination, occlusion.probe, origin), vec4<f32>(0.0), vec4<f32>(0.0));
+        return far_leaf_cover(local, destination, occlusion.probe, origin);
     }
     return far_leaf_hidden(local, known, destination, occlusion, origin);
 }
@@ -3577,6 +3643,7 @@ fn far_cover_step(node: IntegralNode, bounds: vec4<u32>, destination: vec2<u32>,
         let area = f32((node.bounds.z - node.bounds.x) * (node.bounds.w - node.bounds.y));
         let center = 0.5 * (vec2<f32>(bounds.xy) + vec2<f32>(bounds.zw - vec2<u32>(1u))) - vec2<f32>(destination);
         step.sums.cover = vec4<f32>(blocked, area, center * (area - blocked));
+        step.sums.premul.x = far_second_surface(area - blocked, node.coc_min, radius);
         return step;
     }
     step.descend = true;
@@ -3590,8 +3657,9 @@ fn far_hidden_step(node: IntegralNode, index: u32, bounds: vec4<u32>, destinatio
     var step = FarStep(false, -1.0, -1.0, far_walk_empty());
     let far = far_node_hidden(node, bounds, destination, occlusion);
     var hidden = far;
-    if ECLIPSED && far < 1.0 {
-        hidden = combine_hidden(far, near_eclipse_node(node, index, bounds, destination, occlusion.eclipse));
+    if ECLIPSED && (far < 1.0 || occlusion.again) {
+        let near = near_eclipse_node(node, index, bounds, destination, occlusion.eclipse);
+        hidden = select(combine_hidden(far, near), combine_hidden_again(far, near), occlusion.again);
     }
     if node.weighted_valid <= 0.0 || hidden == 0.0 { return step; }
     let classification = far_hidden_node_class(bounds, destination, node, index);
@@ -3619,27 +3687,32 @@ fn far_hidden_step(node: IntegralNode, index: u32, bounds: vec4<u32>, destinatio
     return step;
 }
 
+// The part of the `open` area of far pixels of CoC `coc` in the probe disc of `radius` that blocks the deeper probe as
+// a second surface.
+fn far_second_surface(open: f32, coc: f32, radius: f32) -> f32 {
+    return open * far_blocking_weight(coc, FAR_DEEPER_SCALE * radius);
+}
+
 // Cover of the plain probe disc of `radius` around `destination`: blocked
 // area, total area and the first moment of the open area. Valid far pixels
-// block with `far_blocking_weight`; invalid pixels are open.
-fn far_cover(destination: vec2<u32>, radius: f32, origin: vec2<u32>, extent: vec2<u32>) -> vec4<f32> {
+// block with `far_blocking_weight`; invalid pixels are open. The first
+// component of `premul` is the open area of a second surface.
+fn far_cover(destination: vec2<u32>, radius: f32, origin: vec2<u32>, extent: vec2<u32>) -> FarWalk {
     var probe = far_unoccluded();
     probe.probe = radius;
-    return far_walk(FAR_WALK_COVER, destination, probe, origin, extent).cover;
+    return far_walk(FAR_WALK_COVER, destination, probe, origin, extent);
 }
 
-fn far_leaf_cover(local: vec2<u32>, destination: vec2<u32>, radius: f32, origin: vec2<u32>) -> vec4<f32> {
+fn far_leaf_cover(local: vec2<u32>, destination: vec2<u32>, radius: f32, origin: vec2<u32>) -> FarWalk {
+    var sums = far_walk_empty();
     let offset = vec2<f32>(local + origin) - vec2<f32>(destination);
     let weight = clamp(radius - length(offset) + 0.5, 0.0, 1.0);
-    if weight <= 0.0 { return vec4<f32>(0.0); }
+    if weight <= 0.0 { return sums; }
     let pixel = load_integral_pixel(local, false);
     let blocked = select(0.0, weight * pixel.valid * far_blocking_weight(pixel.coc, radius), pixel.valid > 0.0);
-    return vec4<f32>(blocked, weight, offset * (weight - blocked));
-}
-
-// Occluder of the far surface at `destination`, probed with `probe`.
-fn far_occlusion(destination: vec2<u32>, probe: f32, origin: vec2<u32>, extent: vec2<u32>) -> FarOcclusion {
-    return far_occlusion_from_cover(probe, far_cover(destination, probe, origin, extent));
+    sums.cover = vec4<f32>(blocked, weight, offset * (weight - blocked));
+    if pixel.valid > 0.0 { sums.premul.x = far_second_surface(weight - blocked, pixel.coc, radius); }
+    return sums;
 }
 
 // Weighted far sources behind the probed surface that the occluder hides, in
@@ -3651,6 +3724,10 @@ fn far_hidden_integral(destination: vec2<u32>, occlusion: FarOcclusion, origin: 
     if occlusion.state == FAR_UNOCCLUDED && occlusion.eclipse.y <= 0.0 { return LensIntegral(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0)); }
     let sums = far_walk(FAR_WALK_HIDDEN, destination, occlusion, origin, extent);
     return LensIntegral(sums.premul, sums.valid, sums.cover);
+}
+
+fn add_integrals(a: LensIntegral, b: LensIntegral) -> LensIntegral {
+    return LensIntegral(a.premul + b.premul, a.valid + b.valid, a.presence + b.presence);
 }
 
 // Far node classification for the hidden integral. A plain circle needs only
@@ -4099,15 +4176,35 @@ fn far_hidden_at(position: vec2<u32>) -> LensIntegral {
     let center = vec2<f32>(position) + vec2<f32>(0.5);
     let center_far = sample_layer(center, 1.0, 1u, false);
     let probe = far_probe_radius(center_far);
-    let behind = far_behind_reachable(far_tile_reach(position.x, position.y), probe);
+    let reach = far_tile_reach(position.x, position.y);
+    let behind = far_behind_reachable(reach, probe);
     let eclipse = near_eclipse_range(position);
     if !behind && eclipse.y <= 0.0 { return none; }
     let center_near = sample_layer(center, 1.0, settings.samples.x, true);
     if center_blur_weight(center_near, center_far) <= 0.0 { return none; }
     var occlusion = far_unoccluded();
-    if behind { occlusion = far_occlusion(position, probe, vec2<u32>(0u), settings.frame.xy); }
+    let deeper = FAR_DEEPER_SCALE * probe;
+    var share = 0.0;
+    var deeper_cover = vec4<f32>(0.0);
+    if behind {
+        let own = far_cover(position, probe, vec2<u32>(0u), settings.frame.xy);
+        occlusion = far_occlusion_from_cover(probe, own.cover);
+        if far_deeper_needed(own.cover, own.premul.x) && far_behind_reachable(reach, deeper) {
+            deeper_cover = far_cover(position, deeper, vec2<u32>(0u), settings.frame.xy).cover;
+            share = far_deeper_share(own.cover, own.premul.x, deeper_cover);
+        }
+        occlusion = far_shallow_occlusion(occlusion, deeper, share);
+    }
     occlusion.eclipse = eclipse;
-    return far_hidden_integral(position, occlusion, vec2<u32>(0u), settings.frame.xy);
+    var hidden = far_hidden_integral(position, occlusion, vec2<u32>(0u), settings.frame.xy);
+    if share > 0.0 {
+        occlusion = far_deeper_occlusion(far_occlusion_from_cover(deeper, deeper_cover), share);
+        if occlusion.state != FAR_UNOCCLUDED {
+            occlusion.eclipse = eclipse;
+            hidden = add_integrals(hidden, far_hidden_integral(position, occlusion, vec2<u32>(0u), settings.frame.xy));
+        }
+    }
+    return hidden;
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -4176,8 +4273,8 @@ fn sampled_weight(destination: vec2<u32>, distance: vec2<f32>, coc: f32, search_
 }
 // Sampled counterpart of `far_cover` over the smooth pattern of the budget:
 // each in-frame sample of the far layer inside the probe disc counts once.
-fn sampled_far_cover(center: vec2<f32>, radius: f32) -> vec4<f32> {
-    var cover = vec4<f32>(0.0);
+fn sampled_far_cover(center: vec2<f32>, radius: f32) -> FarWalk {
+    var sums = far_walk_empty();
     for (var i = 0u; i < settings.samples.x; i++) {
         let offset_index = settings.samples.z + i * 2u;
         let offset = vec2<f32>(sample_offsets[offset_index], sample_offsets[offset_index + 1u]) * radius;
@@ -4185,10 +4282,11 @@ fn sampled_far_cover(center: vec2<f32>, radius: f32) -> vec4<f32> {
         if inside_frame(position) {
             let sample = sample_layer(position, radius, settings.samples.x, false);
             let blocked = max(sample.valid, 0.0) * far_blocking_weight(abs(sample.coc), radius);
-            cover += vec4<f32>(blocked, 1.0, offset * (1.0 - blocked));
+            sums.cover += vec4<f32>(blocked, 1.0, offset * (1.0 - blocked));
+            if sample.valid > 0.0 { sums.premul.x += far_second_surface(1.0 - blocked, abs(sample.coc), radius); }
         }
     }
-    return cover;
+    return sums;
 }
 // Weighted colour and weight sums of sampled far sources, and with ECLIPSED the
 // same sums without the eclipse.
@@ -4203,13 +4301,14 @@ struct FarSum {
 // `offset_base`, scaled to the disc of `radius` around `destination` and
 // squeezed into the bokeh footprint (`footprint_extent`), without the offsets
 // inside `inner`, which a denser pass covers. Hidden sources are weighted out
-// with `occlusion`. Each sample stands for the disc area over
-// `count`, so passes with different counts add up.
+// with `occlusion`; a second occluder (`again`) gives only what it hides, below zero. Each sample stands for the disc
+// area over `count`, so passes with different counts add up.
 fn sampled_far_disc(destination: vec2<u32>, count: u32, offset_base: u32, radius: f32, inner: f32, occlusion: FarOcclusion) -> FarSum {
     let center = vec2<f32>(destination) + vec2<f32>(0.5);
     let axis_count = select(1.0, select(8.0, 16.0, count >= 256u), count >= 64u);
     let sample_area = 1.0 / f32(max(count, 1u));
     let extent = footprint_extent();
+    let whole = select(1.0, 0.0, occlusion.again);
     var result = FarSum(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
     for (var i = 0u; i < count; i++) {
         let offset_index = offset_base + i * 2u;
@@ -4221,11 +4320,11 @@ fn sampled_far_disc(destination: vec2<u32>, count: u32, offset_base: u32, radius
             let weight = sampled_weight(destination, far_offset, sample.coc, radius, max(radius / axis_count, 1.0))
                 * (sample_area * sample.valid);
             let hidden = far_source_hidden(destination, far_offset, abs(sample.coc), occlusion);
-            let seen = weight * (1.0 - hidden.x);
+            let seen = weight * (whole - hidden.x);
             result.sum += sample.color * seen;
             result.weight += seen;
             if ECLIPSED {
-                let unhidden = weight * (1.0 - hidden.y);
+                let unhidden = weight * (whole - hidden.y);
                 result.unhidden_sum += sample.color * unhidden;
                 result.unhidden_weight += unhidden;
             }
@@ -4281,9 +4380,18 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
     let extent = footprint_extent();
     let center_blur = center_blur_weight(center_near, center_far);
     var occlusion = far_unoccluded();
+    var deeper_share = 0.0;
+    var deeper_cover = vec4<f32>(0.0);
     let probe = far_probe_radius(center_far);
     if center_blur > 0.0 && far_behind_reachable(far_radius, probe) {
-        occlusion = far_occlusion_from_cover(probe, sampled_far_cover(center, probe));
+        let own = sampled_far_cover(center, probe);
+        occlusion = far_occlusion_from_cover(probe, own.cover);
+        let deeper = FAR_DEEPER_SCALE * probe;
+        if far_deeper_needed(own.cover, own.premul.x) && far_behind_reachable(far_radius, deeper) {
+            deeper_cover = sampled_far_cover(center, deeper).cover;
+            deeper_share = far_deeper_share(own.cover, own.premul.x, deeper_cover);
+        }
+        occlusion = far_shallow_occlusion(occlusion, deeper, deeper_share);
     }
     if center_blur > 0.0 { occlusion.eclipse = near_eclipse_range(destination); }
     // A foreground disc lies shifted by its phase (`disc_phase`); a pattern centred on the destination left part of
@@ -4330,7 +4438,17 @@ fn sampled_gather(destination: vec2<u32>, count: u32, offset_base: u32, near_rad
             }
         }
     }
-    let far = sampled_far_gather(destination, count, offset_base, far_radius, probe, occlusion);
+    var far = sampled_far_gather(destination, count, offset_base, far_radius, probe, occlusion);
+    if deeper_share > 0.0 {
+        let deeper = FAR_DEEPER_SCALE * probe;
+        var second = far_deeper_occlusion(far_occlusion_from_cover(deeper, deeper_cover), deeper_share);
+        second.eclipse = occlusion.eclipse;
+        let hidden = sampled_far_gather(destination, count, offset_base, far_radius, probe, second);
+        far.sum += hidden.sum;
+        far.weight += hidden.weight;
+        far.unhidden_sum += hidden.unhidden_sum;
+        far.unhidden_weight += hidden.unhidden_weight;
+    }
     let far_sum = far.sum;
     var far_weight = far.weight;
     if !lens_active {
@@ -4458,7 +4576,7 @@ struct AdaptiveStreamingSettings {
 
 @group(0) @binding(17) var<uniform> stream: AdaptiveStreamingSettings;
 
-const STREAM_STRIDE: u32 = 74u;
+const STREAM_STRIDE: u32 = 79u;
 
 fn stream_output_index(position: vec2<u32>) -> u32 {
     return (position.y * stream.output_extent.x + position.x) * STREAM_STRIDE;
@@ -4508,7 +4626,8 @@ fn stream_center_phase(position: vec2<u32>, base: u32) {
 // source behind the far surface can reach the pixel. Slot 16 sums the hidden
 // far validity over the source chunks for the final `far_visible_color` and
 // slot 18 holds the far tile reach; the cover areas (blocked, total, open moment) accumulate in the result slots 68
-// to 71, which only the final phase overwrites. Slots 72 and 73 hold `LocalIntegral.split_front`.
+// to 71, which only the final phase overwrites. Slots 72 and 73 hold `LocalIntegral.split_front`,
+// 74 to 77 the cover of the deeper probe and 78 the area of a second surface.
 fn stream_far_probe_radius(base: u32) -> f32 {
     let center_near = LayerSample(stream_read_vec4(base, 4u), output[base + 8u], output[base + 9u]);
     let center_far = LayerSample(stream_read_vec4(base, 10u), output[base + 14u], output[base + 15u]);
@@ -4528,7 +4647,13 @@ fn adaptive_convolution_stream_high(@builtin(global_invocation_id) gid: vec3<u32
         let front = integrate_disk(destination, 1.0, 1.0, true, stream.source_origin, stream.source_extent);
         let probe = stream_far_probe_radius(base);
         if probe > 0.0 {
-            stream_add_vec4(base, 68u, far_cover(destination, probe, stream.source_origin, stream.source_extent));
+            let own = far_cover(destination, probe, stream.source_origin, stream.source_extent);
+            stream_add_vec4(base, 68u, own.cover);
+            let deeper = FAR_DEEPER_SCALE * probe;
+            if far_behind_reachable(output[base + 18u], deeper) {
+                output[base + 78u] += own.premul.x;
+                stream_add_vec4(base, 74u, far_cover(destination, deeper, stream.source_origin, stream.source_extent).cover);
+            }
         }
         stream_add_vec4(base, 20u, front.premul);
         stream_add_vec4(base, 24u, front.valid);
@@ -4546,9 +4671,22 @@ fn adaptive_convolution_stream_high(@builtin(global_invocation_id) gid: vec3<u32
             let eclipse = near_eclipse_range(destination);
             if probe > 0.0 || eclipse.y > 0.0 {
                 var occlusion = far_unoccluded();
-                if probe > 0.0 { occlusion = far_occlusion_from_cover(probe, stream_read_vec4(base, 68u)); }
+                let deeper = FAR_DEEPER_SCALE * probe;
+                var share = 0.0;
+                if probe > 0.0 {
+                    let cover = stream_read_vec4(base, 68u);
+                    share = far_deeper_share(cover, output[base + 78u], stream_read_vec4(base, 74u));
+                    occlusion = far_shallow_occlusion(far_occlusion_from_cover(probe, cover), deeper, share);
+                }
                 occlusion.eclipse = eclipse;
-                let hidden = far_hidden_integral(destination, occlusion, stream.source_origin, stream.source_extent);
+                var hidden = far_hidden_integral(destination, occlusion, stream.source_origin, stream.source_extent);
+                if share > 0.0 {
+                    occlusion = far_deeper_occlusion(far_occlusion_from_cover(deeper, stream_read_vec4(base, 74u)), share);
+                    if occlusion.state != FAR_UNOCCLUDED {
+                        occlusion.eclipse = eclipse;
+                        hidden = add_integrals(hidden, far_hidden_integral(destination, occlusion, stream.source_origin, stream.source_extent));
+                    }
+                }
                 far.premul -= hidden.premul;
                 far.valid -= hidden.valid;
                 output[base + 16u] += hidden.valid.w;
@@ -4783,12 +4921,20 @@ fn disc_sharp_hidden(pixel: vec2<i32>, coc: f32) -> f32 {
 // How much the far surface at `pixel` hides of a background light of CoC `coc` at `distance`: the far occlusion of the
 // gather, tested on the light's own ray. The surface probes a disc of `FAR_PROBE_SCALE` times its CoC, and the ray
 // crosses the probe depth at `probe / -coc` of the way to the light, where the pixel there blocks it unless it is more
-// blurred than the probe radius. Lights that do not lie behind the surface are never hidden.
+// blurred than the probe radius. A second probe, `FAR_DEEPER_SCALE` times deeper, finds a farther surface that the ray
+// meets later. Lights that do not lie behind the surface are never hidden.
 fn disc_far_hidden(pixel: vec2<i32>, distance: vec2<f32>, coc: f32) -> f32 {
     let surface = disc_coc_at(pixel);
     if surface >= 0.0 { return 0.0; }
     let probe = FAR_PROBE_SCALE * max(-surface, GATHER_MIN_COC * disc_params.unit);
-    let behind = smoothstep(probe, probe * FAR_BEHIND_SCALE, -coc);
+    let hidden = disc_probe_hides(pixel, distance, coc, probe);
+    if hidden >= 1.0 { return hidden; }
+    return max(hidden, disc_probe_hides(pixel, distance, coc, FAR_DEEPER_SCALE * probe));
+}
+
+// How much the pixel where the ray to the light crosses the depth of CoC `probe` hides of it; see `disc_far_hidden`.
+fn disc_probe_hides(pixel: vec2<i32>, distance: vec2<f32>, coc: f32, probe: f32) -> f32 {
+    let behind = far_behind_weight(-coc, probe);
     if behind <= 0.0 { return 0.0; }
     let crossing = vec2<f32>(pixel) + distance * (probe / -coc);
     let corner = floor(crossing);
@@ -4796,7 +4942,7 @@ fn disc_far_hidden(pixel: vec2<i32>, distance: vec2<f32>, coc: f32) -> f32 {
     var blocked = vec4<f32>(0.0);
     for (var index = 0; index < 4; index++) {
         let here = disc_coc_at(vec2<i32>(corner) + vec2<i32>(index & 1, index >> 1u));
-        blocked[index] = select(1.0 - smoothstep(probe * FAR_BLOCKED_SCALE, probe, -here), 1.0, here >= 0.0);
+        blocked[index] = select(far_blocking_weight(-here, probe), 1.0, here >= 0.0);
     }
     return behind * mix(mix(blocked.x, blocked.y, share.x), mix(blocked.z, blocked.w, share.x), share.y);
 }

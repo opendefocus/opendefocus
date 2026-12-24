@@ -45,7 +45,7 @@ fn streamed_opacity_requires_every_source_core_to_be_opaque() {
 async fn hardware_stream_compaction_preserves_odd_tail_pixels() {
     let runner = WgpuRunner::new().await.expect("hardware GPU required");
     let pixels = 65usize;
-    let source: Vec<f32> = (0..pixels * 74).map(|index| index as f32 + 0.25).collect();
+    let source: Vec<f32> = (0..pixels * 79).map(|index| index as f32 + 0.25).collect();
     let accumulator = runner
         .device
         .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -84,7 +84,7 @@ async fn hardware_stream_compaction_preserves_odd_tail_pixels() {
         for channel in 0..4 {
             assert_eq!(
                 compacted[pixel * 4 + channel],
-                source[pixel * 74 + 68 + channel]
+                source[pixel * 79 + 68 + channel]
             );
         }
     }
