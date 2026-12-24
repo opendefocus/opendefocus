@@ -1,7 +1,8 @@
 # Headless Natron leak repro for org.opendefocus.OpenDefocus.
 # Env: OD_W, OD_H (size), OD_Q (quality), OD_DEPTH (1 = depth connected, 0 = not),
-#      OD_MODE (vary = maxSize changes every frame, fixed = unchanged), OD_N (frames), OD_OUT (output dir)
-# Run via guard.sh (RSS watchdog). Prints "FRAME i rss_mb=..." after each frame.
+#      OD_MODE (vary = the size changes every frame, fixed = unchanged), OD_N (frames), OD_OUT (output dir)
+# Without depth it renders in the 2D mode. Prints "FRAME i rss_mb=..." after each frame. The memory grows while the
+# renderer fills its caches, which took 40 frames at 960x540, and must stay level after that.
 import os
 import sys
 
@@ -48,8 +49,9 @@ node.connectInput(0, boxed(src))
 if DEPTH:
     node.connectInput(1, boxed(dep))
 for n, v in [
-    ("defocusMode", 1),
-    ("directCoc", True),
+    ("defocusMode", 1 if DEPTH else 0),
+    ("math", 2),
+    ("size", 24.0),
     ("maxSize", 24.0),
     ("cameraMaxSize", 24.0),
     ("quality", Q),
@@ -63,7 +65,8 @@ print("CFG", W, H, Q, DEPTH, MODE, N, "rss0_mb=%d" % rss_mb())
 sys.stdout.flush()
 for i in range(1, N + 1):
     if MODE == "vary":
-        node.getParam("maxSize").setValue(20.0 + (i % 5))
+        for name in ("size", "maxSize"):
+            node.getParam(name).setValue(20.0 + (i % 5))
     app1.render(w, i, i)
     print("FRAME", i, "rss_mb=%d" % rss_mb())
     sys.stdout.flush()
