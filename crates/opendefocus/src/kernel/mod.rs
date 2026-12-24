@@ -77,6 +77,13 @@ pub(crate) fn layer_light(color: [f32; 3], valid: f32) -> f32 {
     (color[0] * 0.2126 + color[1] * 0.7152 + color[2] * 0.0722).max(0.0) + 1.0e-3 * valid
 }
 
+/// Weight of the `CoC` of a far pixel with the `light` of [`layer_light`], as `far_density` in the pyramid shader.
+#[cfg(test)]
+pub(crate) fn far_density(light: f32, coc: f32) -> f32 {
+    // `DENSITY_COC_FLOOR` in the shader.
+    light / coc.abs().max(12.0).powi(2)
+}
+
 /// Pack a prepared layer.
 #[allow(
     clippy::inline_always,
@@ -93,9 +100,12 @@ pub(crate) fn adaptive_pack_pixel(source: &[f32], index: usize) -> [[f32; 4]; 4]
         [source[base], source[base + 1], source[base + 2]],
         near_valid,
     ) + 0.1 * near_valid;
-    let far_light = layer_light(
-        [source[base + 4], source[base + 5], source[base + 6]],
-        far_valid,
+    let far_light = far_density(
+        layer_light(
+            [source[base + 4], source[base + 5], source[base + 6]],
+            far_valid,
+        ),
+        source[base + 9],
     );
     [
         [

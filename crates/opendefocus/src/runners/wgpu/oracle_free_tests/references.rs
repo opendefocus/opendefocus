@@ -1,5 +1,5 @@
 //! Analytic CPU reference helpers (disc coverage, pyramid and assertions) for the oracle-free tests.
-use crate::kernel::layer_light;
+use crate::kernel::{far_density, layer_light};
 use bytemuck::Zeroable;
 use ndarray::Array3;
 
@@ -178,7 +178,7 @@ pub(super) fn moments(image: &Array3<f32>, channel: usize) -> (f64, f64, f64, f6
 /// One pyramid reduction step in f64 (see `adaptive_pyramid.wgsl`): colours are
 /// the [1 3 3 1] tent-weighted mean of the four rows and columns from one before
 /// the cell on, near `CoC`s the valid-weighted mean, far `CoC`s the mean weighted
-/// by light (`layer_light`), valid the mean; taps beyond the source drop out, and
+/// by light over disc area (`far_density`), valid the mean; taps beyond the source drop out, and
 /// near pixels far below the widest near `CoC` fade out (`near_share`).
 pub(super) fn reduce_reference(
     source: &[AdaptiveLayerPixel],
@@ -224,7 +224,7 @@ pub(super) fn reduce_reference(
                     near_coc += p.near_coc as f64 * nv;
                     let [red, green, blue, _] = p.far_rgba;
                     let light = layer_light([red, green, blue], p.far_valid.clamp(0.0, 1.0));
-                    let fw = light as f64 * w;
+                    let fw = far_density(light, p.far_coc) as f64 * w;
                     far_coc += p.far_coc as f64 * fw;
                     far_weight += fw;
                     near_valid += nv;

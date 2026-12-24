@@ -9,6 +9,10 @@ use std::f32::consts::FRAC_PI_4;
 /// entirely. Up to the first number a frame is drawn as before.
 const CROWD: [f32; 2] = [64.0, 128.0];
 
+/// Radius in half-size pixels up to which [`CROWD`] holds. A larger disc takes as many more highlights as its area is
+/// larger: the gather's samples lie farther apart there, and a mesh of them showed in the disc of a dim window.
+const CROWD_RADIUS: f32 = 32.0;
+
 /// What a highlight counts for, in quarters: one of a light of several pixels draws one disc, where a point draws up to
 /// four.
 const QUARTERS: [u32; 2] = [4, 1];
@@ -55,12 +59,9 @@ pub(super) fn thin_out(
             let right = (highlight.x + reach + 1).min(width);
             let square = (counts[[bottom, right]] + counts[[top, left]])
                 - (counts[[top, right]] + counts[[bottom, left]]);
-            let kept = 1.0
-                - smoothstep(
-                    CROWD[0],
-                    CROWD[1],
-                    FRAC_PI_4 * square as f32 / QUARTERS[0] as f32,
-                );
+            let area = (highlight.radius / CROWD_RADIUS).powi(2).max(1.0);
+            let crowd = FRAC_PI_4 * square as f32 / QUARTERS[0] as f32 / area;
+            let kept = 1.0 - smoothstep(CROWD[0], CROWD[1], crowd);
             if kept < 1.0 {
                 spread(&highlight, 1.0 - kept, rgba, coc);
             }

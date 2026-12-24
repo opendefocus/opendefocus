@@ -125,6 +125,24 @@ fn only_crowded_highlights_go_to_the_gather() {
 }
 
 #[test]
+/// A larger disc takes more highlights before the gather does: its samples lie farther apart, and the same highlights,
+/// which are a crowd in a small disc, showed them as a mesh.
+fn a_large_disc_takes_more_highlights() {
+    let left = |radius: f32| {
+        let (mut rgba, coc) = frame(-radius, 0.0);
+        for y in (2..SIZE - 2).step_by(2) {
+            for x in (2..SIZE - 2).step_by(2) {
+                rgba[[y, x, 0]] = 30.0;
+            }
+        }
+        extract(&mut rgba, &coc, radius);
+        rgba[[SIZE / 2, SIZE / 2, 0]]
+    };
+    assert!(left(32.0) > 1.0, "a crowd goes to the gather");
+    assert_eq!(left(4.0 * SIZE as f32), 0.0);
+}
+
+#[test]
 /// The light the gather takes over is spread over the same surface only, and none is lost.
 fn crowded_light_stays_on_its_surface() {
     let split = SIZE / 2;
