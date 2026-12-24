@@ -8,6 +8,10 @@ pub const OFX_PROP_LABEL: &CStr = c"OfxPropLabel";
 pub const OFX_PROP_TYPE: &CStr = c"OfxPropType";
 /// kOfxPropName (ofxCore.h:758)
 pub const OFX_PROP_NAME: &CStr = c"OfxPropName";
+/// kOfxPropChangeReason (ofxCore.h)
+pub const OFX_PROP_CHANGE_REASON: &CStr = c"OfxPropChangeReason";
+/// kOfxChangeUserEdited (ofxCore.h)
+pub const OFX_CHANGE_USER_EDITED: &CStr = c"OfxChangeUserEdited";
 /// kOfxPluginPropFilePath (ofxCore.h:722)
 pub const OFX_PLUGIN_PROP_FILE_PATH: &CStr = c"OfxPluginPropFilePath";
 /// kOfxTypeParameter (ofxParam.h:18)

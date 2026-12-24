@@ -10,6 +10,7 @@ use opendefocus::datamodel::circle_of_confusion::{CameraData, WorldUnit};
 
 mod axial_aberration;
 mod iris;
+mod lens_preset;
 
 /// The controls of the post effects.
 mod post;
@@ -453,7 +454,7 @@ impl Viewer {
     ///
     /// Returns true if any setting changed.
     fn non_uniform_controls(&mut self, ui: &mut egui::Ui) -> bool {
-        let mut changed = false;
+        let mut changed = lens_preset::controls(ui, &mut self.settings);
         let non_uniform = &mut self.settings.non_uniform;
         let catseye = &mut non_uniform.catseye;
         section(ui, "Catseye");

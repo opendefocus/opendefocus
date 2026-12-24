@@ -32,6 +32,7 @@ use crate::suites::{
 mod define;
 mod enable;
 mod layout;
+mod lens_preset;
 mod notice;
 mod param_def;
 mod ranges;
@@ -44,6 +45,7 @@ mod values;
 pub use define::*;
 pub use enable::*;
 pub use layout::*;
+pub use lens_preset::*;
 pub use notice::*;
 pub use param_def::*;
 pub use ranges::*;

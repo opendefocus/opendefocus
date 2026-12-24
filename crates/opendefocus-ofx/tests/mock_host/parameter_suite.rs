@@ -282,12 +282,102 @@ pub(super) unsafe extern "C" fn get_value(
     unsafe { read_param(param, out) }
 }
 
+/// Stores the value or values the plugin sets on a parameter, by the type the parameter was defined with. `int` and
+/// `doubles` are the trailing arguments, read as either type.
+fn set_values(param: OfxParamHandle, int: usize, doubles: [f64; 3]) -> OfxStatus {
+    if let Some(status) = injected_fault() {
+        return status;
+    }
+    let found = with(|s| {
+        let rec = s.params.iter().find(|p| p.handle == param as usize)?;
+        Some((rec.name.clone(), rec.kind.clone(), rec.props))
+    });
+    let Some((name, kind, props)) = found else {
+        return OFX_STAT_ERR_BAD_HANDLE;
+    };
+    with(|s| s.params_set.push(name));
+    let count = match kind.as_str() {
+        "OfxParamTypeRGB" => 3,
+        "OfxParamTypeDouble" => 1,
+        _ => return store((props, MOCK_VALUE.to_string()), 0, Value::Int(int as c_int)),
+    };
+    for (index, value) in (0..).zip(doubles).take(count) {
+        store((props, MOCK_VALUE.to_string()), index, Value::Double(value));
+    }
+    OFX_STAT_OK
+}
+
+/// `paramSetValue`: `(OfxParamHandle, ...)`. Integers and doubles arrive in registers of their own.
+#[cfg(not(any(windows, all(target_vendor = "apple", target_arch = "aarch64"))))]
+pub(super) unsafe extern "C" fn set_value(
+    param: OfxParamHandle,
+    int: usize,
+    red: f64,
+    green: f64,
+    blue: f64,
+) -> OfxStatus {
+    set_values(param, int, [red, green, blue])
+}
+
+/// Windows passes every variadic argument in the next integer register too, with the bits of a double.
+#[cfg(windows)]
+pub(super) unsafe extern "C" fn set_value(
+    param: OfxParamHandle,
+    first: usize,
+    second: usize,
+    third: usize,
+) -> OfxStatus {
+    let doubles = [first, second, third].map(|bits| f64::from_bits(bits as u64));
+    set_values(param, first, doubles)
+}
+
+/// Apple arm64: the trailing arguments are on the stack; see [`get_value_at_time`].
+#[cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
+pub(super) unsafe extern "C" fn set_value(
+    param: OfxParamHandle,
+    _x1: usize,
+    _x2: usize,
+    _x3: usize,
+    _x4: usize,
+    _x5: usize,
+    _x6: usize,
+    _x7: usize,
+    first: usize,
+    second: usize,
+    third: usize,
+) -> OfxStatus {
+    let doubles = [first, second, third].map(|bits| f64::from_bits(bits as u64));
+    set_values(param, first, doubles)
+}
+
 /// Variadic slots the plugin never calls. The stub returns `kOfxStatFailed` and reads nothing.
 pub(super) unsafe extern "C" fn variadic_failed(_param: OfxParamHandle) -> OfxStatus {
     if let Some(status) = injected_fault() {
         return status;
     }
     OFX_STAT_FAILED
+}
+
+/// Records that the plugin opens an undo step.
+unsafe extern "C" fn param_edit_begin(_set: OfxParamSetHandle, name: *const c_char) -> OfxStatus {
+    if let Some(status) = injected_fault() {
+        return status;
+    }
+    // SAFETY: the plugin passes a valid NUL-terminated name.
+    let name = unsafe { CStr::from_ptr(name) }
+        .to_string_lossy()
+        .into_owned();
+    with(|s| s.edits.push(Some(name)));
+    OFX_STAT_OK
+}
+
+/// Records that the plugin closes its undo step.
+unsafe extern "C" fn param_edit_end(_set: OfxParamSetHandle) -> OfxStatus {
+    if let Some(status) = injected_fault() {
+        return status;
+    }
+    with(|s| s.edits.push(None));
+    OFX_STAT_OK
 }
 
 /// Returns the mock parameter suite table, built once and shared.
@@ -308,7 +398,7 @@ pub(super) fn parameter_suite() -> &'static OfxParameterSuiteV1 {
                 paramGetValueAtTime: transmute::<*const (), _>(get_value_at_time as *const ()),
                 paramGetDerivative: transmute::<*const (), _>(variadic_failed as *const ()),
                 paramGetIntegral: transmute::<*const (), _>(variadic_failed as *const ()),
-                paramSetValue: transmute::<*const (), _>(variadic_failed as *const ()),
+                paramSetValue: transmute::<*const (), _>(set_value as *const ()),
                 paramSetValueAtTime: transmute::<*const (), _>(variadic_failed as *const ()),
                 paramGetNumKeys: param_num_keys,
                 paramGetKeyTime: param_key_time,
