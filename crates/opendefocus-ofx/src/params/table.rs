@@ -612,6 +612,8 @@ pub const PARAMS: &[ParamDef] = &[
     water_drops::REFRACTION,
     water_drops::DISPERSION,
     water_drops::EDGES,
+    water_drops::AUTO_BLUR,
+    water_drops::DISTANCE,
     water_drops::BLUR,
     water_drops::BRIGHTNESS,
     water_drops::SEED,

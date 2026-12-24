@@ -80,8 +80,8 @@ pub(super) unsafe fn read_input_encoding(
 }
 
 /// Scales the settings that are measured in pixels, so a render at scale `s` shows the same
-/// picture as the full-scale render, reduced by `s`. Only the circle of confusion sizes are in
-/// pixels; the camera max size is too. Barndoor and bokeh positions are relative to the frame.
+/// picture as the full-scale render, reduced by `s`. Only the circle of confusion sizes, the
+/// camera max size and the blur of the water drops are in pixels. Barndoor and bokeh positions are relative to the frame.
 #[allow(
     clippy::float_cmp,
     reason = "1.0 is the exact unscaled sentinel; skipping the multiply keeps the output bit-identical"
@@ -95,4 +95,5 @@ pub(super) fn scale_pixel_settings(settings: &mut Settings, scale: f64) {
     coc.size *= scale;
     coc.max_size *= scale;
     settings.defocus.camera_max_size *= scale;
+    settings.post.water_drops.blur *= scale;
 }

@@ -2,10 +2,18 @@
 //! that blur them.
 use super::post_applies;
 use crate::{
-    adaptive_source_padding,
-    datamodel::{Settings, defocus::DefocusMode, post},
+    adaptive_coc_from_owned_depth, adaptive_source_padding,
+    datamodel::{Settings, circle_of_confusion::Math, defocus::DefocusMode, post},
     lens_field::LensField,
 };
+use ndarray::Array2;
+
+#[cfg(test)]
+mod tests;
+
+/// Without a focal plane, as in 2D mode, a sharp scene blurs the drops by the frame width over this, and a scene that is
+/// blurred as much as that has its focus on the glass.
+const SHARP_SCENE_BLUR_DIVISOR: f32 = 48.0;
 
 /// How far the steepest drop looks beyond [`WaterDrops::reach`]: the largest share that the shader picks.
 const LARGEST_REACH: f32 = 1.45;
@@ -90,18 +98,52 @@ impl WaterDrops {
     }
 }
 
+/// Returns the radius in pixels of the blur of the drops of `settings`: [`post::WaterDrops::blur`], or with the automatic
+/// blur what the focus gives glass in front of the lens.
+pub(crate) fn blur_radius(settings: &Settings) -> f32 {
+    let water = &settings.post.water_drops;
+    let defocus = &settings.defocus;
+    if !water.auto_blur {
+        return water.blur;
+    }
+    if defocus.defocus_mode() == DefocusMode::Twod {
+        // There is no focal plane: the more the scene is blurred, the nearer the focus is to the glass.
+        let width = settings.render.resolution.x as f32 * LensField::new(settings).aspect[0];
+        return (width / SHARP_SCENE_BLUR_DIVISOR - defocus.get_size().abs()).max(0.0);
+    }
+    // A depth that holds blur sizes says nothing about the focus.
+    if defocus.use_direct_math {
+        return defocus.get_max_size();
+    }
+    let depth = match defocus.circle_of_confusion.math() {
+        Math::OneDividedByZ => water.distance.recip(),
+        Math::Real => water.distance,
+    };
+    let depth = Array2::from_elem((1, 1), depth);
+    adaptive_coc_from_owned_depth(depth, settings, defocus.get_max_size())[[0, 0]].abs()
+}
+
 /// Returns the settings that blur the layer of drops of `settings` by the bokeh of the lens, or `None` when the drops
 /// are in focus.
 pub(crate) fn blur_settings(settings: &Settings) -> Option<Settings> {
-    let blur = settings.post.water_drops.blur;
+    let blur = blur_radius(settings);
     if blur <= 0.0 || WaterDrops::new(settings).is_none() {
         return None;
     }
     let mut settings = settings.clone();
+    let mut size = blur;
+    // The automatic radius is in pixels already: take out what `get_size` would multiply it by.
+    if settings.post.water_drops.auto_blur {
+        let defocus = &mut settings.defocus;
+        defocus.size_multiplier = 1.0;
+        size /= defocus.circle_of_confusion.pixel_aspect * defocus.proxy_scale();
+    }
     settings.post = post::Settings::default();
     settings.defocus.set_defocus_mode(DefocusMode::Twod);
-    settings.defocus.circle_of_confusion.size = blur;
-    settings.defocus.circle_of_confusion.max_size = blur;
+    settings.defocus.circle_of_confusion.size = size;
+    settings.defocus.circle_of_confusion.max_size = size;
+    // A camera would limit the blur by its own maximum size.
+    settings.defocus.circle_of_confusion.camera_data = None;
     settings.defocus.highlight_boost.enable = false;
     settings.non_uniform.field_curvature.enable = false;
     settings.non_uniform.focus_tilt.enable = false;

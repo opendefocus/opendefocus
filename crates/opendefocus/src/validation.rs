@@ -217,11 +217,13 @@ fn validate_post_effects(post: &datamodel::post::Settings) -> Result<()> {
         && !([water.blur, water.brightness, water.speed]
             .iter()
             .all(|value| value.is_finite() && *value >= 0.0)
+            && water.distance.is_finite()
+            && water.distance > 0.0
             && water.angle.is_finite()
             && water.frame.is_finite())
     {
         return reject(
-            "water drop blur, brightness and speed must be finite and nonnegative, and angle and frame finite",
+            "water drop blur, brightness and speed must be finite and nonnegative, distance above 0, and angle and frame finite",
         );
     }
     validate_wet_lens(&post.wet_lens)?;

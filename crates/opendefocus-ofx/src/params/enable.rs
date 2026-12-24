@@ -66,7 +66,7 @@ pub(super) const GATED_BY_TOGGLE: &[(&str, &[&str])] = &[
             "waterDropsRefraction",
             "waterDropsDispersion",
             "waterDropsEdges",
-            "waterDropsBlur",
+            "waterDropsAutoBlur",
             "waterDropsBrightness",
             "waterDropsSeed",
         ],
@@ -153,6 +153,22 @@ pub unsafe fn sync_enabled(param_set: OfxParamSetHandle) -> Result<()> {
     for name in ["axialAberrationFrontColor", "axialAberrationBackColor"] {
         // SAFETY: as above.
         unsafe { set_enabled(&suites, param_set, name, custom) }?;
+    }
+    // The blur of the drops is either automatic, from a distance, or set by hand.
+    // SAFETY: as above.
+    let (drops, automatic) = unsafe {
+        (
+            param_handle(&suites, param_set, "waterDropsEnable")?,
+            param_handle(&suites, param_set, "waterDropsAutoBlur")?,
+        )
+    };
+    let (drops, automatic) = (param_get_bool(drops, 0.0)?, param_get_bool(automatic, 0.0)?);
+    for (name, on) in [
+        ("waterDropsDistance", drops && automatic),
+        ("waterDropsBlur", drops && !automatic),
+    ] {
+        // SAFETY: as above.
+        unsafe { set_enabled(&suites, param_set, name, on) }?;
     }
     // The side applies to the bokeh grid (choice index 2) only.
     // SAFETY: as above.

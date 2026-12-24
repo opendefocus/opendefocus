@@ -109,7 +109,7 @@ fn pixel_map_converts_canonical_rectangles_at_reduced_scale() {
     );
 }
 
-/// Checks that a reduced render scale shrinks only the pixel-measured circle of confusion sizes.
+/// Checks that a reduced render scale shrinks only the sizes that are measured in pixels.
 #[test]
 fn scale_pixel_settings_scales_only_the_pixel_sizes() {
     let mut settings = Settings::default();
@@ -119,10 +119,12 @@ fn scale_pixel_settings_scales_only_the_pixel_sizes() {
     settings.defocus.circle_of_confusion.size = 8.0;
     settings.defocus.circle_of_confusion.max_size = 12.0;
     settings.defocus.camera_max_size = 20.0;
+    settings.post.water_drops.blur = 30.0;
     scale_pixel_settings(&mut settings, 0.5);
     assert_eq!(settings.defocus.circle_of_confusion.size, 4.0);
     assert_eq!(settings.defocus.circle_of_confusion.max_size, 6.0);
     assert_eq!(settings.defocus.camera_max_size, 10.0);
+    assert_eq!(settings.post.water_drops.blur, 15.0);
     assert_eq!(settings.bokeh, before.bokeh);
     assert_eq!(settings.non_uniform, before.non_uniform);
 }

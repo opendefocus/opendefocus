@@ -714,7 +714,11 @@ class WaterDrops:
             half the frame diagonal, 0 to 1.
         dispersion: How far the drops spread the colours, 0 to 0.25; water has 0.02.
         edges: How dark the edges of the drops are, 0 to 1.
-        blur: Radius in pixels of the blur of the drops; 0 is in focus.
+        auto_blur: Blur the drops as the focus blurs glass in front of the lens.
+        distance: Distance of the glass from the camera in the units of the depth,
+            above 0; used by the automatic blur with depth.
+        blur: Without auto_blur, radius in pixels of the blur of the drops; 0 is
+            in focus.
         brightness: Gain on the light in the drops, 0 or more; 1 is real.
         seed: Selects the random drops.
     """
@@ -731,6 +735,8 @@ class WaterDrops:
     refraction: float = 0.35
     dispersion: float = 0.08
     edges: float = 0.4
+    auto_blur: bool = True
+    distance: float = 0.1
     blur: float = 0.0
     brightness: float = 1.0
     seed: int = 0
