@@ -12,12 +12,12 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use image::ImageFormat;
-#[cfg(feature = "gpu")]
-use ndarray::Array2;
 use ndarray::s;
+#[cfg(feature = "gpu")]
+use ndarray::{Array2, Array3};
 use opendefocus::{
     Layer, OpenDefocusRenderer,
-    datamodel::{UVector2, Vector2, defocus::DefocusMode, render::FilterMode},
+    datamodel::{UVector2, Vector2, defocus::DefocusMode, post::WaterMap, render::FilterMode},
 };
 use serde_json::json;
 use std::{
@@ -103,6 +103,30 @@ fn tell_of_long_compilation() {
     });
 }
 
+/// Loads the images of what is on the glass: the lens dirt and the map of the water drops.
+///
+/// # Errors
+///
+/// Returns an error if a file cannot be loaded, or `settings` turn on an effect without its image.
+#[cfg(feature = "gpu")]
+fn load_glass(
+    args: &Args,
+    settings: &opendefocus::datamodel::Settings,
+) -> Result<[Option<Array3<f32>>; 2]> {
+    let dirt = args.lens_dirt.as_ref().map(|path| load(path)).transpose()?;
+    ensure!(
+        !settings.non_uniform.lens_dirt.enable || dirt.is_some(),
+        "Lens dirt requires --lens-dirt"
+    );
+    let water_map = args.water_map.as_ref().map(|path| load(path)).transpose()?;
+    let water = &settings.post.water_drops;
+    ensure!(
+        !water.enable || water.map() == WaterMap::None || water_map.is_some(),
+        "A map of the water drops requires --water-map"
+    );
+    Ok([dirt, water_map])
+}
+
 /// Runs one render from validated arguments: loads inputs, renders `--repeat` frames,
 /// writes the output, optional preview and classifier overlay, and prints the JSON report.
 ///
@@ -146,11 +170,7 @@ pub async fn run(args: Args) -> Result<()> {
             || filter.is_some(),
         "Image filter mode requires --bokeh"
     );
-    let dirt = args.lens_dirt.as_ref().map(|path| load(path)).transpose()?;
-    ensure!(
-        !settings.non_uniform.lens_dirt.enable || dirt.is_some(),
-        "Lens dirt requires --lens-dirt"
-    );
+    let [dirt, water_map] = load_glass(&args, &settings)?;
     settings.render.resolution = UVector2 {
         x: width as u32,
         y: height as u32,
@@ -168,6 +188,9 @@ pub async fn run(args: Args) -> Result<()> {
     let mut renderer = OpenDefocusRenderer::new(&mut settings).await?;
     if let Some(dirt) = &dirt {
         renderer = renderer.with_lens_dirt(dirt)?;
+    }
+    if let Some(map) = &water_map {
+        renderer = renderer.with_water_map(map, None)?;
     }
     let initialization_ms = init_start.elapsed().as_secs_f64() * 1000.0;
     let stripe_height = match args.render_mode {
@@ -247,6 +270,7 @@ pub async fn run(args: Args) -> Result<()> {
         "preview": args.preview,
         "device": settings.render.device_name, "input": input, "depth": args.depth, "bokeh": args.bokeh,
         "layers": args.layer, "layer_depths": args.layer_depth, "lens_dirt": args.lens_dirt,
+        "water_map": args.water_map,
         "output": output_path, "width": width, "height": height, "stripe_height": stripe_height,
         "load_ms": load_ms, "initialization_ms": initialization_ms, "frames": frames,
         "save_ms": save_start.elapsed().as_secs_f64() * 1000.0,
@@ -277,6 +301,7 @@ fn validate_paths(args: &Args, input: &Path, output: &Path) -> Result<()> {
         args.depth.as_deref(),
         args.bokeh.as_deref(),
         args.lens_dirt.as_deref(),
+        args.water_map.as_deref(),
         args.settings.as_deref(),
     ]
     .into_iter()

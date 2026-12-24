@@ -57,7 +57,8 @@ impl LensPreset {
     /// look does not use goes back to its default.
     ///
     /// Everything else keeps its value: size, focus with its tilt, camera with its iris, eclipsed bokeh, lens dirt,
-    /// highlight boost, quality, and the frame of the water drops and of the wet lens, which the host's time decides.
+    /// highlight boost, quality, the use of a map of the water drops, and the frame of the water drops and of the wet lens,
+    /// which the host's time decides.
     pub fn apply(&self, settings: &mut Settings) {
         let defaults = Settings::default();
         settings.bokeh = defaults.bokeh;
@@ -68,12 +69,14 @@ impl LensPreset {
             lens_dirt: settings.non_uniform.lens_dirt,
             ..defaults.non_uniform
         };
-        let (drops_frame, wet_frame) = (
+        let (drops_frame, drops_map, wet_frame) = (
             settings.post.water_drops.frame,
+            settings.post.water_drops.map,
             settings.post.wet_lens.frame,
         );
         settings.post = defaults.post;
         settings.post.water_drops.frame = drops_frame;
+        settings.post.water_drops.map = drops_map;
         settings.post.wet_lens.frame = wet_frame;
         (self.look)(settings);
     }
@@ -298,6 +301,7 @@ mod tests {
         settings.post.diffusion.size = 0.5;
         settings.post.water_drops.seed = 3;
         settings.post.water_drops.frame = 12.0;
+        settings.post.water_drops.map = 1;
         settings.post.wet_lens.drops = 0.5;
         settings.post.wet_lens.frame = 34.0;
         settings
@@ -317,8 +321,10 @@ mod tests {
             assert_eq!(changed.defocus, kept.defocus, "{name}");
             let mut post = changed.post;
             assert_eq!(post.water_drops.frame, 12.0, "{name}");
+            assert_eq!(post.water_drops.map, 1, "{name}");
             assert_eq!(post.wet_lens.frame, 34.0, "{name}");
             post.water_drops.frame = fresh.post.water_drops.frame;
+            post.water_drops.map = fresh.post.water_drops.map;
             post.wet_lens.frame = fresh.post.wet_lens.frame;
             assert_eq!(post, fresh.post, "{name}");
             let mut lens = changed.non_uniform;

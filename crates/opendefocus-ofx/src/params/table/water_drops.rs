@@ -1,5 +1,5 @@
 //! The rows of the water drops group in the parameter table.
-use super::{ParamDef, ParamKind, boolean, float, int};
+use super::{ParamDef, ParamKind, boolean, choice, float, int};
 
 /// Switches the effect.
 pub(super) const ENABLE: ParamDef = ParamDef {
@@ -215,4 +215,17 @@ pub(super) const SEED: ParamDef = ParamDef {
     },
     group: "waterDrops",
     apply: |s, v| s.post.water_drops.seed = int(v) as u32,
+};
+
+/// Use of the map.
+pub(super) const MAP: ParamDef = ParamDef {
+    name: "waterDropsMap",
+    label: "Map",
+    hint: "What the image in the WaterMap input does. Where Drops Land: white has as many drops as set here, black has none. Own Drops: the image is the height of the water, with black as dry glass and white as high as Size, and replaces the random drops",
+    kind: ParamKind::Choice {
+        options: &["None", "Where Drops Land", "Own Drops"],
+        default: 0,
+    },
+    group: "waterDrops",
+    apply: |s, v| s.post.water_drops.map = choice(v),
 };

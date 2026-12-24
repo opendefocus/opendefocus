@@ -354,7 +354,8 @@ impl Processor {
                 self.lens_dirt = None;
                 Ok(Output::LensDirtCleared)
             }
-            Job::Render { settings, region } => self.render_job(settings, region).await,
+            // Boxed, as every other job would carry the size of the settings along.
+            Job::Render { settings, region } => Box::pin(self.render_job(settings, region)).await,
         }
     }
 

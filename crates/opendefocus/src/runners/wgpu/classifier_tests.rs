@@ -50,7 +50,7 @@ fn native_adaptive_shaders_validate() {
     assert_eq!(std::mem::size_of::<super::discs::DiscParams>(), 32);
     assert_eq!(std::mem::size_of::<super::PreviewParams>(), 96);
     assert_eq!(std::mem::size_of::<super::PostParams>(), 80);
-    assert_eq!(std::mem::size_of::<super::water::WaterParams>(), 96);
+    assert_eq!(std::mem::size_of::<super::water::WaterParams>(), 112);
     assert_eq!(std::mem::size_of::<super::wet_lens::WetLensParams>(), 96);
     assert_eq!(std::mem::size_of::<crate::post::wet_lens::Light>(), 48);
     assert_eq!(std::mem::size_of::<crate::post::wet_lens::Blob>(), 32);

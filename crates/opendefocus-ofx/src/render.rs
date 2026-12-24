@@ -39,6 +39,8 @@ use crate::suites::{
 const CLIP_BOKEH: &core::ffi::CStr = c"Bokeh";
 /// Name of the clip with the dirt on the lens.
 const CLIP_LENS_DIRT: &core::ffi::CStr = c"LensDirt";
+/// Name of the clip with the map of the water drops.
+const CLIP_WATER_MAP: &core::ffi::CStr = c"WaterMap";
 /// Name of the output clip the render writes into.
 const CLIP_OUTPUT: &core::ffi::CStr = c"Output";
 

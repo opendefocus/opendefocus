@@ -2,19 +2,20 @@
 //! images, and draws the window through the Adaptive WGPU renderer.
 
 use opendefocus::Layer;
+use opendefocus::datamodel::post::WaterMap;
 
 use super::compiling::compile_notice;
 use super::{
-    Array3, CLIP_BOKEH, CLIP_LENS_DIRT, CLIP_OUTPUT, COMPONENTS_ALPHA, COMPONENTS_RGBA,
-    DefocusMode, Failure, FetchedPicture, FilterMode, HostSuites, Image, InputEncoding, Instance,
-    OFX_PROP_TIME, OFX_STAT_FAILED, OFX_STAT_OK, OfxImageClipHandle, OfxImageEffectHandle,
-    OfxPropertySetHandle, OfxStatus, OfxTime, OpenDefocusRenderer, Outcome, Picture, PixelMap,
-    Props, Rect, RenderSpecs, ResultMode, Settings, check_abort, check_image, clear_window,
-    clip_handles, clip_pixel_aspect, connected_pictures, cover, fail, fetch_image, instance_mut,
-    is_connected, lens_frame, overlaps, read_effect_settings, read_input_encoding, read_window,
-    reads_remote_source, rect_text, render_scale, render_window, report, run_until_aborted, s,
-    set_frame, source_padding, source_request, stored_suites, take_turn, top_down, with_context,
-    write_window,
+    Array3, CLIP_BOKEH, CLIP_LENS_DIRT, CLIP_OUTPUT, CLIP_WATER_MAP, COMPONENTS_ALPHA,
+    COMPONENTS_RGBA, DefocusMode, Failure, FetchedPicture, FilterMode, HostSuites, Image,
+    InputEncoding, Instance, OFX_PROP_TIME, OFX_STAT_FAILED, OFX_STAT_OK, OfxImageClipHandle,
+    OfxImageEffectHandle, OfxPropertySetHandle, OfxStatus, OfxTime, OpenDefocusRenderer, Outcome,
+    Picture, PixelMap, Props, Rect, RenderSpecs, ResultMode, Settings, check_abort, check_image,
+    clear_window, clip_handles, clip_pixel_aspect, connected_pictures, cover, fail, fetch_image,
+    instance_mut, is_connected, lens_frame, overlaps, read_effect_settings, read_input_encoding,
+    read_window, reads_remote_source, rect_text, render_scale, render_window, report,
+    run_until_aborted, s, set_frame, source_padding, source_request, stored_suites, take_turn,
+    top_down, with_context, write_window,
 };
 use crate::layers::PluginKind;
 
@@ -40,6 +41,12 @@ fn reads_depth(settings: &Settings) -> bool {
             settings.render.result_mode(),
             ResultMode::Bokeh | ResultMode::BokehGrid
         )
+}
+
+/// Whether the render reads the `WaterMap` clip.
+pub(super) fn uses_water_map(settings: &Settings) -> bool {
+    let water = &settings.post.water_drops;
+    water.enable && water.map() != WaterMap::None
 }
 
 /// Performs one Render call and returns the first failure. Checks the in-args, the window and the
@@ -88,6 +95,7 @@ pub(super) fn try_render(
         CLIP_BOKEH,
     )?;
     let lens_dirt_clip = image_clip(settings.non_uniform.lens_dirt.enable, CLIP_LENS_DIRT)?;
+    let water_map_clip = image_clip(uses_water_map(&settings), CLIP_WATER_MAP)?;
 
     let (output_clip, _) = clip_handles(&suites, effect, CLIP_OUTPUT)?;
     let map = PixelMap {
@@ -111,6 +119,7 @@ pub(super) fn try_render(
         FrameInputs {
             bokeh_clip,
             lens_dirt_clip,
+            water_map_clip,
             time,
             window,
             encoding,
@@ -131,6 +140,8 @@ pub(super) struct FrameInputs {
     pub(super) bokeh_clip: Option<OfxImageClipHandle>,
     /// Handle of the `LensDirt` clip; set only when lens dirt is on.
     pub(super) lens_dirt_clip: Option<OfxImageClipHandle>,
+    /// Handle of the `WaterMap` clip; set only when the water drops use it.
+    pub(super) water_map_clip: Option<OfxImageClipHandle>,
     /// Render time, passed to every image fetch.
     pub(super) time: OfxTime,
     /// Output window in full-frame pixel coordinates.
@@ -158,6 +169,7 @@ pub(super) fn render_frame(
     let FrameInputs {
         bokeh_clip,
         lens_dirt_clip,
+        water_map_clip,
         time,
         window,
         encoding,
@@ -207,8 +219,9 @@ pub(super) fn render_frame(
         .transpose()
     };
     let images = LensImages {
-        bokeh: read(bokeh_clip, "Bokeh")?,
-        dirt: read(lens_dirt_clip, "LensDirt")?,
+        bokeh: read(bokeh_clip, "Bokeh")?.map(|(_, image)| image),
+        dirt: read(lens_dirt_clip, "LensDirt")?.map(|(_, image)| image),
+        water: read(water_map_clip, "WaterMap")?,
     };
     draw(
         suites,
@@ -234,6 +247,8 @@ pub(super) struct LensImages {
     bokeh: Option<Array3<f32>>,
     /// Dirt on the front glass, when lens dirt is on.
     dirt: Option<Array3<f32>>,
+    /// Map of the water drops and its bounds in pixels, when they use one.
+    water: Option<(Rect, Array3<f32>)>,
 }
 
 /// The geometry of one Render call, in pixels.
@@ -285,6 +300,14 @@ pub(super) fn draw(
         .map_err(|error| Failure::Message(format!("LensDirt image: {error} {context}")))?;
     if let Some(dirty) = &dirty {
         renderer = dirty;
+    }
+    let mapped = images
+        .water
+        .map(|(bounds, map)| renderer.with_water_map(&map, Some(top_down(bounds, origin))))
+        .transpose()
+        .map_err(|error| Failure::Message(format!("WaterMap image: {error} {context}")))?;
+    if let Some(mapped) = &mapped {
+        renderer = mapped;
     }
     // The renderer needs pristine source context around the window; see `source_request`.
     let mut request = source_request(
@@ -396,7 +419,7 @@ fn read_whole(
     clip: OfxImageClipHandle,
     name: &'static str,
     time: OfxTime,
-) -> Outcome<Array3<f32>> {
+) -> Outcome<(Rect, Array3<f32>)> {
     let image = fetch_image(suites, clip, time, name)?;
     let bounds = image.bounds;
     if bounds.width() == 0 || bounds.height() == 0 {
@@ -406,12 +429,12 @@ fn read_whole(
     // SAFETY: the image was fetched in this action, `bounds` is its own bounds, and it is only read.
     let values = unsafe { read_window(&image, bounds, channels) };
     if channels == 4 {
-        return Ok(values);
+        return Ok((bounds, values));
     }
     let mut rgba = Array3::<f32>::zeros((bounds.height(), bounds.width(), 4));
     for channel in 0..4 {
         rgba.slice_mut(s![.., .., channel])
             .assign(&values.slice(s![.., .., 0]));
     }
-    Ok(rgba)
+    Ok((bounds, rgba))
 }

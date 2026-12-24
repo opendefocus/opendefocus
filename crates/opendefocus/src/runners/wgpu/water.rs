@@ -24,8 +24,10 @@ pub(super) struct WaterParams {
     motion: [f32; 4],
     /// Cosine and sine of the direction in which drops run, and the point (x, y) that the glass turns about.
     fall: [f32; 4],
-    /// Spread of the colours, darkness of the edges, and zeros.
+    /// Spread of the colours, darkness of the edges, use of the map (`WaterMap`), and zero.
     look: [f32; 4],
+    /// Full-frame pixel (x, y) at which the map starts, and its width and height in pixels of the frame.
+    map: [f32; 4],
 }
 
 impl WaterParams {
@@ -112,7 +114,13 @@ impl WgpuRunner {
             drops: [water.radius, water.amount, water.reach, water.brightness],
             motion: [water.time, water.running, water.fine, water.irregularity],
             fall: water.fall,
-            look: [water.dispersion, water.edges, 0.0, 0.0],
+            look: [
+                water.dispersion,
+                water.edges,
+                i32::from(water.map) as f32,
+                0.0,
+            ],
+            map: self.map_place(water),
         };
         let uniform = self.uniform_buffer("Water parameters", bytemuck::bytes_of(&params));
         let buffer = |label, usage| {
@@ -135,17 +143,18 @@ impl WgpuRunner {
             binding: 3,
             resource: wgpu::BindingResource::Sampler(&sampler),
         };
+        let picture = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        // Without a map the shader reads none, and any texture fills the binding.
+        let map = self.water_map.as_ref().map_or(&picture, |map| &map.view);
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Water refract"),
             layout: &pipelines.refract.get_bind_group_layout(0),
             entries: &[
                 buffer_entry(0, &uniform as &dyn Bindable),
-                view_entry(
-                    2,
-                    &texture.create_view(&wgpu::TextureViewDescriptor::default()),
-                ),
+                view_entry(2, &picture),
                 sampler,
                 buffer_entry(5, &layer),
+                view_entry(6, map),
             ],
         });
         let groups = size.map(|side| side.div_ceil(WORKGROUP_EDGE));
@@ -157,6 +166,18 @@ impl WgpuRunner {
             .read(|bytes| crate::parallel::copied::<f32>(bytemuck::cast_slice(bytes)))
             .await?;
         Array3::from_shape_vec((height, width, 4), values).map_err(|_| Error::InvalidDimensions)
+    }
+
+    /// Returns where the map of `water` lies in the frame, as [`WaterParams`] hold it.
+    fn map_place(&self, water: &WaterDrops) -> [f32; 4] {
+        let region = self.water_map.as_ref().and_then(|map| map.region);
+        region.map_or_else(
+            || [0.0, 0.0, water.frame[0] as f32, water.frame[1] as f32],
+            |region| {
+                [region.x, region.y, region.z - region.x, region.w - region.y]
+                    .map(|value| value as f32)
+            },
+        )
     }
 
     /// Returns the size in bytes of the RGBA of a picture of `size`.

@@ -6,14 +6,14 @@ use core::ffi::CStr;
 use crate::layers::PluginKind;
 
 use super::{
-    CLIP_BOKEH, CLIP_LENS_DIRT, CLIP_OUTPUT, Failure, FilterMode, OFX_IMAGE_CLIP_PROP_ROI_PREFIX,
-    OFX_IMAGE_EFFECT_PROP_REGION_OF_DEFINITION, OFX_IMAGE_EFFECT_PROP_REGION_OF_INTEREST,
-    OFX_PROP_TIME, OFX_STAT_FAILED, OFX_STAT_OK, OFX_STAT_REPLY_DEFAULT, OfxImageEffectHandle,
-    OfxPropertySetHandle, OfxStatus, Outcome, PixelMap, Props, Rect, c_string, clip_handles,
-    clip_pixel_aspect, clip_region_of_definition, connected_pictures, fail, frame_region,
-    instance_mut, intersect, is_connected, lens_frame, read_doubles, read_effect_settings,
-    reads_remote_source, render_scale, report, set_frame, source_padding, source_request,
-    stored_suites,
+    CLIP_BOKEH, CLIP_LENS_DIRT, CLIP_OUTPUT, CLIP_WATER_MAP, Failure, FilterMode,
+    OFX_IMAGE_CLIP_PROP_ROI_PREFIX, OFX_IMAGE_EFFECT_PROP_REGION_OF_DEFINITION,
+    OFX_IMAGE_EFFECT_PROP_REGION_OF_INTEREST, OFX_PROP_TIME, OFX_STAT_FAILED, OFX_STAT_OK,
+    OFX_STAT_REPLY_DEFAULT, OfxImageEffectHandle, OfxPropertySetHandle, OfxStatus, Outcome,
+    PixelMap, Props, Rect, c_string, clip_handles, clip_pixel_aspect, clip_region_of_definition,
+    connected_pictures, fail, frame_region, instance_mut, intersect, is_connected, lens_frame,
+    read_doubles, read_effect_settings, reads_remote_source, render_scale, report, set_frame,
+    source_padding, source_request, stored_suites, uses_water_map,
 };
 
 /// Writes one clip's `RoI` into the `GetRegionsOfInterest` out-args, in canonical coordinates.
@@ -117,6 +117,7 @@ pub(super) fn try_regions_of_interest(
             CLIP_BOKEH,
         ),
         (settings.non_uniform.lens_dirt.enable, CLIP_LENS_DIRT),
+        (uses_water_map(&settings), CLIP_WATER_MAP),
     ];
     for (_, name) in lens_images.into_iter().filter(|(needed, _)| *needed) {
         let (clip, props) = clip_handles(&suites, effect, name)?;

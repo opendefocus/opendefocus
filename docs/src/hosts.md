@@ -136,6 +136,7 @@ Large **Size** values and large frames cost more.
 - **"Bokeh clip is not connected".** Filter Type is set to Image with nothing connected to **Bokeh**. Connect an image, or pick another filter type.
 - **"no layer is connected".** OpenDefocus Layered has no image on any of its **Layer** inputs.
 - **"LensDirt clip is not connected".** Lens Dirt is enabled with nothing connected to **LensDirt**. Connect an image, or turn it off.
+- **"WaterMap clip is not connected".** Water Drops has a **Map** chosen with nothing connected to **WaterMap**. Connect an image, or set Map to None.
 - **Bokeh image looks stretched or small.** The image is used at the size the host delivers. Resolve 21.0.0 delivers it at its own size (checked with a 512×512 image on a 1920×822 Source). If another host scales the image to the Source format, the shape is stretched, and padding it back to the Source format makes it small, because the longer side spans the blur.
 - **Natron layers.** Only RGBA is processed. Layer selectors are ignored.
 - **Camera input.** The optional Camera input only exists in hosts that provide the Nuke camera extension. In Natron and Resolve use the parameters on the **Camera** tab.

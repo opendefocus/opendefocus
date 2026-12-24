@@ -158,7 +158,7 @@ fn describe_declares_eight_optional_layers_and_no_2d_mode() {
     let mut expected: Vec<String> = (1..=8)
         .flat_map(|input| [format!("Layer{input}"), format!("Depth{input}")])
         .collect();
-    expected.extend(["Bokeh", "Output", "LensDirt"].map(str::to_owned));
+    expected.extend(["Bokeh", "Output", "LensDirt", "WaterMap"].map(str::to_owned));
     let names: Vec<String> = with(|s| s.clips.iter().map(|clip| clip.name.clone()).collect());
     assert_eq!(names, expected);
     for name in names.iter().filter(|name| *name != "Output") {

@@ -322,6 +322,7 @@ mod tests {
         "lensDirtAmount",
         "lensDirtSize",
         "lensDirtShift",
+        "waterDropsMap",
     ];
 
     /// Checks that a preset writes every parameter of the Bokeh, Non-Uniform and Post tabs, but for those it leaves

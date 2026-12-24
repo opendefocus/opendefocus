@@ -24,6 +24,8 @@ Inputs support PNG, JPEG, TIFF, EXR and Radiance HDR. Color and custom bokeh are
 loaded as f32 RGBA; depth uses the red channel verbatim and must match the color
 size. `--depth` supplies depth for depth mode; `--bokeh` supplies an image filter.
 `--lens-dirt` supplies the image of the dirt on the lens, of any size, and enables lens dirt.
+`--water-map` supplies an image that decides where the water drops land, or their height with `post.water_drops.map` at 2,
+and enables water drops.
 `--layer` adds a premultiplied RGBA image in front of the input, and `--layer-depth` gives its depth: an image, or one
 number for the whole layer. Repeat the pair for up to seven layers, each in front of those before it. The order decides
 what is in front and the depth only the blur, and a blurred layer cuts its shape into the lights behind it:

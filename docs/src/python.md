@@ -39,6 +39,7 @@ Create the `Renderer` once and reuse it: initializing the GPU takes longer than 
 | `depth` | `(height, width)` | Optional. Selects Depth mode. Read as 1/Z by default, as from Nuke. |
 | `bokeh` | `(height, width, channels)` | Optional. An aperture image; selects it as the bokeh shape. |
 | `lens_dirt` | `(height, width, channels)` | Optional. An image of the dirt on the lens, white where it is clean; enables lens dirt. |
+| `water_map` | `(height, width, channels)` | Optional. Where the water drops land, or their height, over the whole image; enables water drops. See [Map](./detailed/water_drops.md#map). |
 | `settings` | | Optional. An `opendefocus.Settings`, or a dict with the keys to change. |
 
 All arrays are `float32`; another dtype raises `TypeError`. Arrays in any memory order are accepted. Read images with any library that gives NumPy arrays, such as OpenImageIO, and convert them to linear, premultiplied `float32` first.

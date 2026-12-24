@@ -81,6 +81,30 @@ impl OpenDefocusRenderer {
         }
     }
 
+    /// Returns this renderer with `image` as the map of the water drops, for settings whose `post.water_drops.map` uses
+    /// one.
+    ///
+    /// The image is rows by columns by channels, of which the first channel counts. It covers `region` of the frame, in
+    /// the coordinates of [`RenderSpecs`], or the whole frame without one. Around it a height is dry, and a map of places
+    /// goes on as at its edge. The renderer keeps the last image, so passing the same one for every frame costs little.
+    ///
+    /// # Errors
+    /// Returns `InvalidDimensions` for an image or region without pixels. Without the `wgpu` feature, returns
+    /// [`Error::AdaptiveWgpuRequired`].
+    pub fn with_water_map(&self, image: &Array3<f32>, region: Option<IVector4>) -> Result<Self> {
+        #[cfg(feature = "wgpu")]
+        {
+            Ok(Self {
+                runner: self.runner.with_water_map(image, region)?,
+            })
+        }
+        #[cfg(not(feature = "wgpu"))]
+        {
+            let _ = (image, region);
+            Err(Error::AdaptiveWgpuRequired)
+        }
+    }
+
     /// Returns whether the graphics device was lost, for example after a driver reset. Every render then fails, and
     /// so does every renderer that [shares](#method.share) the device; create a new one.
     #[must_use]

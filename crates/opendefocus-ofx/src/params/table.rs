@@ -630,6 +630,7 @@ pub const PARAMS: &[ParamDef] = &[
     water_drops::BLUR,
     water_drops::BRIGHTNESS,
     water_drops::SEED,
+    water_drops::MAP,
     wet_lens::ENABLE,
     wet_lens::THRESHOLD,
     wet_lens::AMOUNT,

@@ -7,6 +7,7 @@ use numpy::{IntoPyArray, PyArray, PyArray2, PyArray3, PyArrayMethods};
 use opendefocus::OpenDefocusRenderer;
 use opendefocus::datamodel::Settings;
 use opendefocus::datamodel::defocus::DefocusMode;
+use opendefocus::datamodel::post::WaterMap;
 use opendefocus::datamodel::render::FilterMode;
 use pyo3::create_exception;
 use pyo3::exceptions::PyException;
@@ -79,6 +80,9 @@ impl PyRenderer {
     ///         layout of `default_settings`.
     ///     lens_dirt: Image of the dirt on the lens, `float32` with shape (height, width,
     ///         channels), white where the glass is clean. Enables lens dirt.
+    ///     water_map: Map of the water drops, `float32` with shape (height, width, channels),
+    ///         over the whole image; the first channel counts. Enables water drops. It decides
+    ///         where they lie, unless `settings.post.water_drops.map` makes it their height.
     ///
     /// Returns:
     ///     The rendered image, `float32` with the shape of `image`.
@@ -87,7 +91,7 @@ impl PyRenderer {
     ///     Error: When a setting is unknown or invalid, an input does not match the image, or
     ///         the render fails.
     ///     TypeError: When an array is not `float32` or has the wrong number of dimensions.
-    #[pyo3(signature = (image, depth=None, bokeh=None, settings=None, lens_dirt=None))]
+    #[pyo3(signature = (image, depth=None, bokeh=None, settings=None, lens_dirt=None, water_map=None))]
     #[expect(
         clippy::doc_markdown,
         reason = "the Python docstring names exception types in a Google-style Raises section"
@@ -100,6 +104,7 @@ impl PyRenderer {
         bokeh: Option<&Bound<'py, PyArray3<f32>>>,
         settings: Option<&Bound<'py, PyAny>>,
         lens_dirt: Option<&Bound<'py, PyArray3<f32>>>,
+        water_map: Option<&Bound<'py, PyArray3<f32>>>,
     ) -> PyResult<Bound<'py, PyArray3<f32>>> {
         let mut settings = match settings {
             Some(overlay) => Settings::from_overlay(to_json(overlay)?).map_err(to_py_err)?,
@@ -115,15 +120,27 @@ impl PyRenderer {
         if lens_dirt.is_some() {
             settings.non_uniform.lens_dirt.enable = true;
         }
+        if water_map.is_some() {
+            let water = &mut settings.post.water_drops;
+            water.enable = true;
+            if water.map() == WaterMap::None {
+                water.set_map(WaterMap::Placement);
+            }
+        }
         let mut output: Array3<f32> = to_owned(image)?;
         let depth: Option<Array2<f32>> = depth.map(to_owned).transpose()?;
         let bokeh: Option<Array3<f32>> = bokeh.map(to_owned).transpose()?;
         let dirt: Option<Array3<f32>> = lens_dirt.map(to_owned).transpose()?;
+        let water_map: Option<Array3<f32>> = water_map.map(to_owned).transpose()?;
         py.detach(|| {
             let dirty = dirt
                 .map(|image| self.renderer.with_lens_dirt(&image))
                 .transpose()?;
-            pollster::block_on(dirty.as_ref().unwrap_or(&self.renderer).render(
+            let renderer = dirty.as_ref().unwrap_or(&self.renderer);
+            let mapped = water_map
+                .map(|image| renderer.with_water_map(&image, None))
+                .transpose()?;
+            pollster::block_on(mapped.as_ref().unwrap_or(renderer).render(
                 settings,
                 output.view_mut(),
                 depth,

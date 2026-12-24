@@ -76,6 +76,23 @@ class WorldUnit(IntEnum):
     FT = 5
 
 
+class WaterMap(IntEnum):
+    """What the `water_map` image of `Renderer.render` does to the water drops.
+
+    See https://opendefocus.github.io/opendefocus/detailed/water_drops.html.
+
+    Attributes:
+        NONE: No map is used.
+        PLACEMENT: Where the drops land: white has as many as set, black has none.
+        HEIGHT: The height of the water, 0 (dry glass) to 1 (as high as `size`). It
+            replaces the random drops.
+    """
+
+    NONE = 0
+    PLACEMENT = 1
+    HEIGHT = 2
+
+
 class AxialAberrationType(IntEnum):
     """Colour pair of the axial aberration fringes.
 
@@ -747,6 +764,7 @@ class WaterDrops:
             in focus.
         brightness: Gain on the light in the drops, 0 or more; 1 is real.
         seed: Selects the random drops.
+        map: What the `water_map` image of `Renderer.render` does.
     """
 
     enable: bool = False
@@ -766,6 +784,7 @@ class WaterDrops:
     blur: float = 0.0
     brightness: float = 1.0
     seed: int = 0
+    map: WaterMap = WaterMap.NONE
 
 
 @dataclass
