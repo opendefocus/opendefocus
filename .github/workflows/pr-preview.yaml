@@ -94,6 +94,7 @@ jobs:
         with:
           tool: wasm-bindgen-cli@0.2.129
       - run: cargo xtask --compile --web
+      - run: cargo xtask --browser-viewer
       - uses: actions/upload-artifact@v7
         with:
           name: web

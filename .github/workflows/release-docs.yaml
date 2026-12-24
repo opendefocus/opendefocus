@@ -40,6 +40,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - run: cargo xtask --compile --web
+      - run: cargo xtask --browser-viewer
       - run: cp -R target/web docs/book/demo
       - uses: actions/upload-artifact@v7
         with:

@@ -92,6 +92,38 @@ pub fn run_native() -> eframe::Result {
     )
 }
 
+/// Root element of the page. `cargo xtask --browser-viewer` picks a scene and waits for its render with attributes on it.
+#[cfg(target_arch = "wasm32")]
+fn page() -> Option<eframe::web_sys::Element> {
+    eframe::web_sys::window()?.document()?.document_element()
+}
+
+/// Returns the scene whose name starts with the `data-sample` of the page, or else the first one.
+#[cfg(target_arch = "wasm32")]
+fn first_sample() -> &'static samples::Sample {
+    page()
+        .and_then(|page| page.get_attribute("data-sample"))
+        .and_then(|name| {
+            let mut samples = samples::SAMPLES.iter();
+            samples.find(|sample| sample.name.starts_with(&name))
+        })
+        .unwrap_or(&samples::SAMPLES[0])
+}
+
+/// Notes a finished or failed render as `data-render` on the page.
+#[cfg(target_arch = "wasm32")]
+fn mark_page(result: &Result<Output, String>) {
+    let state = match result {
+        Ok(Output::Render { complete: true, .. }) => "complete",
+        Err(error) => error,
+        Ok(_) => return,
+    };
+    if let Some(page) = page() {
+        // The mark is for the check only: the viewer works without it.
+        page.set_attribute("data-render", state).ok();
+    }
+}
+
 /// Application state of the viewer: textures, the channel to the worker, UI flags, and the settings being edited.
 #[allow(
     clippy::struct_excessive_bools,
@@ -254,7 +286,7 @@ impl Viewer {
         )]
         let mut viewer = Self::from_channels(jobs, results);
         #[cfg(target_arch = "wasm32")]
-        viewer.send(Job::Sample(&samples::SAMPLES[0]));
+        viewer.send(Job::Sample(first_sample()));
         viewer
     }
 
@@ -391,6 +423,8 @@ impl Viewer {
                         self.rendering = false;
                         self.stripe_boundary = None;
                     }
+                    #[cfg(target_arch = "wasm32")]
+                    mark_page(&result);
                     self.apply_result(ctx, result);
                 }
                 Err(TryRecvError::Disconnected) => {
