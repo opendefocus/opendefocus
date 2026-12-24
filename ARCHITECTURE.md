@@ -166,33 +166,40 @@ The size is a share of `settings.render.resolution.x`, so proxies and ROIs match
   aberration 14%).
 - The far layer is one normalized gather, so far surfaces need their own
   occlusion: otherwise a strongly blurred far background bleeds through a less
-  blurred far surface in front of it, and the hand-over from the sharp source
-  to the far gather draws a line where that surface's `CoC` passes 0.5 to 1 px.
+  blurred far surface in front of it, and the hand-over from the sharp source to
+  the far gather draws a line where that surface's `CoC` passes 0.5 to 1 px.
   Each far destination probes the far layer on a disc of twice its own far
   `CoC`, which tests every behind source's ray at the depth of that radius: the
   farther part of a receding plane or curved rim lies on the open side of the
-  disc and keeps its reach. Pixels block fully up to 0.8 of the probe radius
-  and not at all above it; sources are partly behind above the radius and
-  wholly behind from 1.25 times it. Every weight must stay continuous in space
-  and in `CoC`: a minimum over the probe disc (such as the nearest open `CoC`)
-  jumps when one pixel enters it, and a hard `coc > behind` cut switches along
-  an iso-`CoC` contour; either draws a hard arc inside a blurred far surface.
+  disc and keeps its reach. Pixels block fully up to 0.8 of the probe radius and
+  not at all above it; sources are partly behind above the radius and wholly
+  behind from 1.25 times it. Every weight must stay continuous in space and in
+  `CoC`: a minimum over the probe disc (such as the nearest open `CoC`) jumps
+  when one pixel enters it, and a hard `coc > behind` cut switches along an
+  iso-`CoC` contour; either draws a hard arc inside a blurred far surface.
   Behind sources are hidden by a half-plane fitted to a one-sided open area
   (silhouettes) or, where the open area surrounds the destination, by the
-  blocked fraction. The exact pre-pass leaves the hidden sum (premultiplied
-  RGBA and the alpha validity) in the pixel's five output slots; apertures
-  whose channels weigh differently (custom images, lens effects, axial
-  aberration) get three more floats per pixel after that layout for the red,
-  green and blue validity, so each channel subtracts its own hidden weights.
-  The exact gather subtracts the sum. Fast weights its samples with a sampled
-  probe disc; streaming accumulates the probe cover in result slots 68 to 71
-  and the hidden alpha validity in slot 16. When nearly all of the far gather
-  is hidden, the remainder is cancellation residue: exact and streamed gathers
-  blend to the far surface's own colour by the visible fraction of the alpha
-  totals (`far_visible_color`), never back to the uncorrected gather, which is
-  the leak. Streaming must subtract per chunk without clamping and apply that
-  rule once to the sums. The probe cover and the hidden sum share one
-  stackless far-tree walk (`far_walk`).
+  blocked fraction. A farther part of the same surface beyond the probe radius
+  counts as open there, so at a step in depth the background showed through as a
+  bright crack. Where such pixels fill part of the disc, a second probe, four
+  times deeper, takes over the sources behind it, but only where it is clearly
+  less open than the first: at the outline of the surface it reaches past it.
+  Its hidden sum is a second walk, because one walk that carries both occluders
+  cost up to 27 % of a frame, also without any second surface. The exact
+  pre-pass leaves the hidden sum (premultiplied RGBA and the alpha validity) in
+  the pixel's five output slots; apertures whose channels weigh differently
+  (custom images, lens effects, axial aberration) get three more floats per
+  pixel after that layout for the red, green and blue validity, so each channel
+  subtracts its own hidden weights. The exact gather subtracts the sum. Fast
+  weights its samples with a sampled probe disc; streaming accumulates the probe
+  cover in result slots 68 to 71 (74 to 78 for the second probe) and the hidden
+  alpha validity in slot 16. When nearly all of the far gather is hidden, the
+  remainder is cancellation residue: exact and streamed gathers blend to the far
+  surface's own colour by the visible fraction of the alpha totals
+  (`far_visible_color`), never back to the uncorrected gather, which is the
+  leak. Streaming must subtract per chunk without clamping and apply that rule
+  once to the sums. The probe cover and the hidden sum share one stackless
+  far-tree walk (`far_walk`).
 - Eclipsed bokeh (off by default) hides the far sources whose ray a blurred near
   surface blocks. A source at offset d of `CoC` b reaches pixel p through the
   aperture point -d / b and crosses the depth of `CoC` f at p - d f / b. The near
