@@ -171,6 +171,11 @@ const MAX_STITCH_DIFFERENCE: f32 = 2e-6;
 /// Asserts that every pixel was written, the output is finite with unit alpha, and the stitched tiles
 /// match the full-frame render within [`MAX_STITCH_DIFFERENCE`].
 pub(super) fn assert_stitched_matches_full(full: &[f32], stitched: &[f32]) {
+    assert_stitched_within(full, stitched, MAX_STITCH_DIFFERENCE);
+}
+
+/// Asserts the same as [`assert_stitched_matches_full`] with the largest relative difference `limit`.
+pub(super) fn assert_stitched_within(full: &[f32], stitched: &[f32], limit: f32) {
     assert!(
         stitched.iter().all(|v| v.is_finite()),
         "a pixel was not written by any tile"
@@ -193,10 +198,7 @@ pub(super) fn assert_stitched_matches_full(full: &[f32], stitched: &[f32]) {
         full[worst],
         stitched[worst]
     );
-    assert!(
-        max_diff <= MAX_STITCH_DIFFERENCE,
-        "stitched max relative diff {max_diff}"
-    );
+    assert!(max_diff <= limit, "stitched max relative diff {max_diff}");
 }
 
 /// Splits the frame at the given interior x and y cuts into a grid of windows.

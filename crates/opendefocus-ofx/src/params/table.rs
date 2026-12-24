@@ -261,7 +261,7 @@ pub const PARAMS: &[ParamDef] = &[
     ParamDef {
         name: "inverseForeground",
         label: "Inverse Foreground",
-        hint: "Invert the non-uniform effects in the foreground: catseye and barndoors cut from the other side, astigmatism stretches along the other axis",
+        hint: "Turn the bokeh and invert the non-uniform effects in the foreground: catseye and barndoors cut from the other side, astigmatism stretches along the other axis",
         kind: ParamKind::Bool { default: true },
         group: "nonUniform",
         apply: |s, v| s.non_uniform.inverse_foreground = boolean(v),

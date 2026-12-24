@@ -103,7 +103,7 @@ Its parameters are **Amount** (how much the blur changes, in pixels, default 10)
 ---
 
 ## Inverse non uniform in foreground
-The **Inverse Foreground** parameter is on by default. This is optically accurate. This is a technical story so the explanation can be found on the [<i class="fa-solid fa-circle-half-stroke"></i> Inverse foreground](../detailed/non_uniform/inverse_foreground.md) page. In simple terms it means the light rays inverse in the foreground with respect to the background.
+The **Inverse Foreground** parameter is on by default. This is optically accurate. This is a technical story so the explanation can be found on the [<i class="fa-solid fa-circle-half-stroke"></i> Inverse foreground](../detailed/non_uniform/inverse_foreground.md) page. In simple terms, the light rays cross in the focus, so the foreground gets the bokeh and the effects turned by half a turn.
 
 What happens visually, is the following:
 

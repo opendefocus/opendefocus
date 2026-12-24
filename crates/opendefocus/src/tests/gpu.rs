@@ -72,12 +72,7 @@ fn mirrored(line: i32) -> i32 {
 
 #[cfg(feature = "wgpu")]
 /// Computes the aperture oracle at texel (0, 0) of a frame that continues as its mirror image: per channel, the normalised colour and the weight sum over the filter.
-fn aperture_oracle_weights(
-    prepared_filter: &Array3<f32>,
-    channels: usize,
-    inverse_foreground: bool,
-) -> (Vec<f32>, Vec<f32>) {
-    let inverse_shift = if inverse_foreground { 1.0 } else { 0.0 };
+fn aperture_oracle_weights(prepared_filter: &Array3<f32>, channels: usize) -> (Vec<f32>, Vec<f32>) {
     let mut expected_channels = Vec::with_capacity(channels);
     let mut expected_weight_sums = Vec::with_capacity(channels);
     for channel in 0..channels {
@@ -85,16 +80,11 @@ fn aperture_oracle_weights(
         let mut weight_sum = 0.0;
         for y in -4..4 {
             for x in -4..4 {
-                let shifted_x = x as f32 + inverse_shift;
-                let shifted_y = y as f32 + inverse_shift;
-                if shifted_x * shifted_x + shifted_y * shifted_y >= 16.0 {
+                if x * x + y * y >= 16 {
                     continue;
                 }
-                // The 2D mode has positive CoC. The default
-                // inverse-foreground flag shifts both filter
-                // axes back by one filter texel.
-                let texel_x = 3.5 - inverse_shift - x as f32;
-                let texel_y = 3.5 - inverse_shift - y as f32;
+                let texel_x = 3.5 - x as f32;
+                let texel_y = 3.5 - y as f32;
                 let x0 = texel_x.floor() as i32;
                 let y0 = texel_y.floor() as i32;
                 let frac_x = texel_x - x0 as f32;
@@ -158,7 +148,6 @@ async fn test_gpu_renderings_match_shared_adaptive_kernel() {
             if image_aperture {
                 settings.render.filter.mode = FilterMode::Image as i32;
             }
-            let inverse_foreground = settings.non_uniform.inverse_foreground;
             let gpu = OpenDefocusRenderer::new(&mut settings).await.unwrap();
             let repeated = OpenDefocusRenderer::new(&mut settings).await.unwrap();
             gpu.render(settings.clone(), gpu_image.view_mut(), None, filter.clone())
@@ -169,11 +158,8 @@ async fn test_gpu_renderings_match_shared_adaptive_kernel() {
                 .await
                 .unwrap();
             if image_aperture {
-                let (expected_channels, _) = aperture_oracle_weights(
-                    prepared_filter.as_ref().unwrap(),
-                    channels,
-                    inverse_foreground,
-                );
+                let (expected_channels, _) =
+                    aperture_oracle_weights(prepared_filter.as_ref().unwrap(), channels);
                 for (channel, expected) in expected_channels.into_iter().enumerate() {
                     assert!(
                         (gpu_image[[0, 0, channel]] - expected).abs() < 1e-3,
@@ -291,11 +277,10 @@ async fn test_gpu_custom_aperture_negative_and_fractional_lod_oracle() {
                     source_x as f32 - destination_x as f32,
                     source_y as f32 - destination_y as f32,
                 );
-                let mut coordinates =
-                    -distance * (resolution / diameter) + glam::Vec2::splat(resolution * 0.5);
-                if signed_radius > 0.0 && settings.non_uniform.inverse_foreground {
-                    coordinates -= glam::Vec2::ONE;
-                }
+                let turned = signed_radius > 0.0 && settings.non_uniform.inverse_foreground;
+                let turn = if turned { 1.0 } else { -1.0 };
+                let coordinates =
+                    turn * distance * (resolution / diameter) + glam::Vec2::splat(resolution * 0.5);
                 let uv = coordinates / resolution;
                 if ((uv.x - 0.5) * 2.0).powi(2) + ((uv.y - 0.5) * 2.0).powi(2) >= 1.0 {
                     continue;
