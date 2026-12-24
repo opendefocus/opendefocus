@@ -216,6 +216,40 @@ async fn hardware_uncertain_edge_pixels_are_no_bright_dots() {
     }
 }
 
+/// Largest change along a dark surface from a bump of half a pixel in the `CoC` of one pixel. The pixel beside the bump
+/// took the colour of the bright background.
+const MAX_BUMP_CHANGE: f32 = 0.05;
+
+#[tokio::test]
+#[ignore = "requires an available hardware GPU"]
+/// A small bump in the depth of a dark surface, a few pixels from its silhouette against a bright background, is not
+/// taken for the silhouette itself.
+async fn hardware_bump_beside_a_silhouette_leaves_no_bright_dots() {
+    let (bump, silhouette) = (40, 43);
+    let plate = Array3::from_shape_fn((SIDE, SIDE, 4), |(_, x, channel)| match (x, channel) {
+        (_, 3) => 1.0,
+        (x, _) if x >= silhouette => 2.0,
+        (x, 1..) if x > bump => 0.0,
+        _ => 0.01,
+    });
+    let row = SIDE / 2;
+    let coc = Array2::from_shape_fn((SIDE, SIDE), |(y, x)| match x {
+        x if x >= silhouette => BACKGROUND_COC,
+        x if (y, x) == (row, bump - 1) => -4.0,
+        _ => -4.5,
+    });
+    for quality in [Quality::Accurate, Quality::Unified] {
+        let output = render(plate.clone(), coc.clone(), quality).await;
+        for x in 0..silhouette {
+            let [here, even] = [row, row / 2].map(|y| output[[y, x, 0]]);
+            assert!(
+                (here - even).abs() < MAX_BUMP_CHANGE,
+                "{quality:?} column {x}: {here} against {even}"
+            );
+        }
+    }
+}
+
 /// Largest step between neighbouring pixels where a blurred subject meets a less blurred surface behind it. The blur
 /// itself steps by up to 0.11; the subject's blur ended in a step of 0.22 to 0.44 at the silhouette.
 const MAX_BLURRED_STEP: f32 = 0.12;
