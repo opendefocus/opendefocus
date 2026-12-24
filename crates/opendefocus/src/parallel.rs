@@ -1,5 +1,9 @@
 //! Runs independent host work on several threads, or on the calling thread where the platform has none.
 
+use std::sync::{Mutex, PoisonError};
+
+/// Bands per thread. Cores differ in speed, and one band each made every step wait for the slowest core.
+const BANDS_PER_THREAD: usize = 4;
 /// Smallest number of items worth a thread of its own.
 const MIN_BAND: usize = 4096;
 
@@ -12,27 +16,38 @@ pub(crate) fn thread_count() -> usize {
     }
 }
 
-/// Runs `tasks` at the same time and returns their results in order. The web has no threads and runs them one after
-/// the other. A panic of a task is resumed on the calling thread.
+/// Runs `tasks` on the available threads and returns their results in order. A thread that is done takes the next task,
+/// so a slow core does not hold up the others. The web has no threads and runs them one after the other. A panic of a
+/// task is resumed on the calling thread.
 pub(crate) fn run_all<R: Send, F: FnOnce() -> R + Send>(tasks: Vec<F>) -> Vec<R> {
-    if cfg!(target_arch = "wasm32") || tasks.len() < 2 {
+    let threads = thread_count().min(tasks.len());
+    if threads < 2 {
         return tasks.into_iter().map(|task| task()).collect();
     }
-    std::thread::scope(|scope| {
-        let handles: Vec<_> = tasks.into_iter().map(|task| scope.spawn(task)).collect();
+    let left = Mutex::new(tasks.into_iter().enumerate());
+    let next = || left.lock().unwrap_or_else(PoisonError::into_inner).next();
+    let work = || {
+        std::iter::from_fn(next)
+            .map(|(index, task)| (index, task()))
+            .collect::<Vec<_>>()
+    };
+    let mut results: Vec<(usize, R)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
         handles
             .into_iter()
-            .map(|handle| {
+            .flat_map(|handle| {
                 handle
                     .join()
                     .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
             })
             .collect()
-    })
+    });
+    results.sort_unstable_by_key(|(index, _)| *index);
+    results.into_iter().map(|(_, result)| result).collect()
 }
 
 #[cfg(feature = "wgpu")]
-/// Splits `0..count` into one range per thread, each a multiple of `unit` items long except the last, runs `work` on
+/// Splits `0..count` into [`BANDS_PER_THREAD`] ranges per thread, each a multiple of `unit` items long except the last, runs `work` on
 /// them at the same time and returns the results in order.
 pub(crate) fn map_bands<R: Send>(
     count: usize,
@@ -83,12 +98,14 @@ pub(crate) fn band_rows((rows, columns, channels): (usize, usize, usize)) -> usi
     (band_length(rows * row, row) / row).max(1)
 }
 
+/// Rows per band of a step over `rows` rows that is worth several threads, at least one.
+pub(crate) fn share_of(rows: usize) -> usize {
+    rows.div_ceil(thread_count() * BANDS_PER_THREAD).max(1)
+}
+
 /// Length of a band of `count` items: whole `unit`s, at least [`MIN_BAND`] items.
 fn band_length(count: usize, unit: usize) -> usize {
-    count
-        .div_ceil(thread_count())
-        .max(MIN_BAND)
-        .next_multiple_of(unit.max(1))
+    share_of(count).max(MIN_BAND).next_multiple_of(unit.max(1))
 }
 
 #[cfg(test)]

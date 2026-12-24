@@ -15,7 +15,7 @@ impl Coverage {
     /// columns.
     pub(super) fn new(size: (usize, usize), share: impl Fn(usize, usize) -> f32 + Sync) -> Self {
         let mut sums = Array2::<f64>::zeros((size.0 + 1, size.1 + 1));
-        let rows = sums.nrows().div_ceil(crate::parallel::thread_count());
+        let rows = crate::parallel::share_of(sums.nrows());
         let share = &share;
         crate::parallel::run_all(
             sums.axis_chunks_iter_mut(Axis(0), rows)

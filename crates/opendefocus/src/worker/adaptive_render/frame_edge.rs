@@ -53,7 +53,7 @@ fn largest_per_line(coc: &Array2<f32>) -> [Vec<f32>; 2] {
     };
     let mut rows = Vec::with_capacity(height);
     let mut columns = vec![0.0_f32; width];
-    let band = height.div_ceil(crate::parallel::thread_count()).max(1);
+    let band = crate::parallel::share_of(height);
     let scan = &scan;
     let bands = (0..height)
         .step_by(band)

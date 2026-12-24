@@ -102,7 +102,7 @@ fn downsample(
     let half_width = (half_full.z - half_full.x) as usize;
     let mut rgba = Array3::zeros((half_height, half_width, 4));
     let mut coc = Array2::zeros((half_height, half_width));
-    let rows = half_height.div_ceil(crate::parallel::thread_count()).max(1);
+    let rows = crate::parallel::share_of(half_height);
     let chunks = rgba
         .axis_chunks_iter_mut(Axis(0), rows)
         .zip(coc.axis_chunks_iter_mut(Axis(0), rows));
@@ -370,7 +370,7 @@ fn composite_into(
 ) -> Array2<f32> {
     let (height, width, _) = output.dim();
     let mut transmittance = Array2::zeros((height, width));
-    let rows = height.div_ceil(crate::parallel::thread_count()).max(1);
+    let rows = crate::parallel::share_of(height);
     crate::parallel::run_all(
         output
             .axis_chunks_iter_mut(Axis(0), rows)
