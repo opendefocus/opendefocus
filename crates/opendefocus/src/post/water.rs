@@ -104,6 +104,7 @@ pub(crate) fn blur_settings(settings: &Settings) -> Option<Settings> {
     settings.defocus.circle_of_confusion.max_size = blur;
     settings.defocus.highlight_boost.enable = false;
     settings.non_uniform.field_curvature.enable = false;
+    settings.non_uniform.focus_tilt.enable = false;
     Some(settings)
 }
 

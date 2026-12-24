@@ -29,6 +29,8 @@ pub const DISPLAY_RANGES: &[(&str, f64, f64)] = &[
     ("shimmerScale", 0.1, 2.0),
     ("shimmerAngle", -90.0, 90.0),
     ("fieldCurvatureAmount", -50.0, 50.0),
+    ("focusTiltAmount", -100.0, 100.0),
+    ("focusTiltAngle", -180.0, 180.0),
     ("waterDropsSize", 0.0, 0.05),
     ("waterDropsSpeed", 0.0, 5.0),
     ("waterDropsAngle", -90.0, 90.0),

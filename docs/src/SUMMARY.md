@@ -35,6 +35,7 @@
       - [Coma](./detailed/non_uniform/coma.md)
       - [Shimmer](./detailed/non_uniform/shimmer.md)
       - [Field curvature](./detailed/non_uniform/field_curvature.md)
+      - [Focus tilt](./detailed/non_uniform/focus_tilt.md)
       - [Inverse foreground](./detailed/non_uniform/inverse_foreground.md)
       - [Eclipsed bokeh](./detailed/non_uniform/eclipsed_bokeh.md)
 

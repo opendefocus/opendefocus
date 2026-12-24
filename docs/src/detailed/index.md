@@ -25,5 +25,6 @@ Check the sidebar for the topic you want to know more about.
     - [Coma](./non_uniform/coma.md)
     - [Shimmer](./non_uniform/shimmer.md)
     - [Field curvature](./non_uniform/field_curvature.md)
+    - [Focus tilt](./non_uniform/focus_tilt.md)
     - [Inverse foreground](./non_uniform/inverse_foreground.md)
     - [Eclipsed bokeh](./non_uniform/eclipsed_bokeh.md)

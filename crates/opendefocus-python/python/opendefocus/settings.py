@@ -465,6 +465,25 @@ class FieldCurvature:
 
 
 @dataclass
+class FocusTilt:
+    """Focus tilt: one side of the frame focuses closer than the other.
+
+    See https://opendefocus.github.io/opendefocus/detailed/non_uniform/focus_tilt.html.
+
+    Attributes:
+        enable: Turn the effect on.
+        amount: Change of the blur radius in pixels at the distance of the frame corners
+            from the lens centre. Positive focuses the side that `angle` points at
+            closer to the camera, negative farther away.
+        angle: Direction of the lean in degrees, counterclockwise: 0 is right, 90 is up.
+    """
+
+    enable: bool = False
+    amount: float = 10.0
+    angle: float = -90.0
+
+
+@dataclass
 class Astigmatism:
     """Astigmatism: bokeh stretched towards the image edges.
 
@@ -524,6 +543,7 @@ class NonUniform:
         coma: Coma.
         shimmer: Shimmer.
         field_curvature: Field curvature.
+        focus_tilt: Focus tilt.
         astigmatism: Astigmatism.
         barndoors: Barndoors.
         inverse_foreground: Apply the effects inverted in the foreground.
@@ -539,6 +559,7 @@ class NonUniform:
     coma: Coma = field(default_factory=Coma)
     shimmer: Shimmer = field(default_factory=Shimmer)
     field_curvature: FieldCurvature = field(default_factory=FieldCurvature)
+    focus_tilt: FocusTilt = field(default_factory=FocusTilt)
     astigmatism: Astigmatism = field(default_factory=Astigmatism)
     barndoors: Barndoors = field(default_factory=Barndoors)
     inverse_foreground: bool = True

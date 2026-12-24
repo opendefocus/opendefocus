@@ -45,6 +45,7 @@ pub(super) const GATED_BY_TOGGLE: &[(&str, &[&str])] = &[
         ],
     ),
     ("fieldCurvatureEnable", &["fieldCurvatureAmount"]),
+    ("focusTiltEnable", &["focusTiltAmount", "focusTiltAngle"]),
     (
         "astigmatismEnable",
         &["astigmatismAmount", "astigmatismGamma"],

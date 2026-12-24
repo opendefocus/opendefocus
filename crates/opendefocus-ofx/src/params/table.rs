@@ -10,6 +10,7 @@ use super::{
 mod barndoors;
 mod coma;
 mod field_curvature;
+mod focus_tilt;
 mod highlight_boost;
 mod input_encoding;
 mod onion_rings;
@@ -569,6 +570,9 @@ pub const PARAMS: &[ParamDef] = &[
     shimmer::SEED,
     field_curvature::ENABLE,
     field_curvature::AMOUNT,
+    focus_tilt::ENABLE,
+    focus_tilt::AMOUNT,
+    focus_tilt::ANGLE,
     ParamDef {
         name: "astigmatismEnable",
         label: "Enable",

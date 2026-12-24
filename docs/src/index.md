@@ -59,6 +59,7 @@ Looking for specific features? Look at the [detailed](./detailed.md) section whi
   * [Coma](https://opendefocus.github.io/opendefocus/detailed/non_uniform/coma.html)
   * [Shimmer](https://opendefocus.github.io/opendefocus/detailed/non_uniform/shimmer.html)
   * [Field curvature](https://opendefocus.github.io/opendefocus/detailed/non_uniform/field_curvature.html)
+  * [Focus tilt](https://opendefocus.github.io/opendefocus/detailed/non_uniform/focus_tilt.html)
   * [Inversed bokehs in foreground](https://opendefocus.github.io/opendefocus/detailed/non_uniform/inverse_foreground.html)
   * [Eclipsed bokeh](https://opendefocus.github.io/opendefocus/detailed/non_uniform/eclipsed_bokeh.html)
 * Easy to use bokeh creator or use your own image

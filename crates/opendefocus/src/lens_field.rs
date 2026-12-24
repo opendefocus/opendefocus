@@ -46,4 +46,12 @@ impl LensField {
         };
         far(0).hypot(far(1)) / self.half_diagonal()
     }
+
+    /// Physical distances from the lens centre to the two ends of the frame along x and y, over the half diagonal.
+    pub(crate) fn edges(&self) -> [[f32; 2]; 2] {
+        std::array::from_fn(|axis| {
+            [0.0, self.resolution[axis]]
+                .map(|end| (end - self.centre[axis]) * self.aspect[axis] / self.half_diagonal())
+        })
+    }
 }

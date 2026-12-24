@@ -121,6 +121,12 @@ pub const GROUPS: &[GroupDef] = &[
         parent: Some("nonUniform"),
     },
     GroupDef {
+        name: "focusTilt",
+        label: "Focus Tilt",
+        page: "pageNonUniform",
+        parent: Some("nonUniform"),
+    },
+    GroupDef {
         name: "astigmatism",
         label: "Astigmatism",
         page: "pageNonUniform",
