@@ -314,8 +314,8 @@ fn sample_layer(position: vec2<f32>, sample_radius: f32, sample_count: u32, near
     let valid = clamp(metadata_value.y, 0.0, 1.0);
     if valid <= 0.0 { return LayerSample(vec4<f32>(0.0), 0.0, 0.0); }
     var coc = metadata_value.x / valid;
-    // Between far pixels the brightest one sets the blur (`far_light` in the pyramid shader).
-    if !near && metadata_value.w > 0.0 { coc = metadata_value.z / metadata_value.w; }
+    // Between pixels of a layer the brightest one sets the blur (`layer_light` in the pyramid shader).
+    if metadata_value.w > 0.0 { coc = metadata_value.z / metadata_value.w; }
     return LayerSample(color_value / valid, coc, valid);
 }
 

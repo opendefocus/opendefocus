@@ -21,20 +21,14 @@ struct Tile {
 };
 
 @group(0) @binding(0) var<uniform> params: Params;
-// Every layer record of 12 floats, then the near edge distances.
+// Every layer record of 12 floats.
 @group(0) @binding(1) var<storage, read> layers: array<u32>;
 @group(0) @binding(2) var<storage, read_write> tiles: array<Tile>;
 @group(0) @binding(3) var<storage, read_write> crossings: array<u32>;
-@group(0) @binding(4) var<storage, read_write> edge_distances: array<f32>;
 
 const TILE_SIZE: u32 = 16u;
 const LAYER_FLOATS: u32 = 12u;
 const EXPONENT_BITS: u32 = 0x7f800000u;
-// The constants below repeat those of `clear_flat_edges` in the runner.
-const EDGE_DISTANCE_LIMIT: f32 = 8.0;
-const FLAT_COVERAGE_GRADIENT: f32 = 1e-3;
-const COVERAGE_NEIGHBORHOOD: i32 = 2;
-const NO_EDGE: f32 = -1.0;
 // The constants below repeat those of `focus_crossing_axes` in the runner.
 const PIXELS_PER_WORD: u32 = 8u;
 const BITS_PER_PIXEL: u32 = 4u;
@@ -83,20 +77,6 @@ fn summarize_tiles(@builtin(global_invocation_id) tile: vec3<u32>) {
     tiles[tile.y * params.tiles_x + tile.x] = summary;
 }
 
-// Whether the coverage changes around the pixel at `position`.
-fn has_coverage_edge(position: vec2<i32>) -> bool {
-    let size = vec2<i32>(i32(params.width), i32(params.height));
-    let center = layer(u32(position.y * size.x + position.x), 10u);
-    let start = max(position - vec2<i32>(COVERAGE_NEIGHBORHOOD), vec2<i32>(0));
-    let end = min(position + vec2<i32>(COVERAGE_NEIGHBORHOOD), size - vec2<i32>(1));
-    for (var y = start.y; y <= end.y; y++) {
-        for (var x = start.x; x <= end.x; x++) {
-            if abs(center - layer(u32(y * size.x + x), 10u)) > FLAT_COVERAGE_GRADIENT { return true; }
-        }
-    }
-    return false;
-}
-
 fn coc_at(pixel: u32) -> f32 {
     return select(layer(pixel, 9u), layer(pixel, 8u), layer(pixel, 10u) > 0.0);
 }
@@ -130,15 +110,10 @@ fn focus_crossing_axes(position: vec2<u32>) -> u32 {
 fn summarize_pixels(@builtin(global_invocation_id) gid: vec3<u32>) {
     let words = (params.width + PIXELS_PER_WORD - 1u) / PIXELS_PER_WORD;
     if gid.x >= words || gid.y >= params.height { return; }
-    let first_distance = params.width * params.height * LAYER_FLOATS;
     var word = 0u;
     for (var slot = 0u; slot < PIXELS_PER_WORD; slot++) {
         let position = vec2<u32>(gid.x * PIXELS_PER_WORD + slot, gid.y);
         if position.x >= params.width { break; }
-        let pixel = position.y * params.width + position.x;
-        var distance = bitcast<f32>(layers[first_distance + pixel]);
-        if distance >= 0.0 && distance < EDGE_DISTANCE_LIMIT && !has_coverage_edge(vec2<i32>(position)) { distance = NO_EDGE; }
-        edge_distances[pixel] = distance;
         word |= focus_crossing_axes(position) << (slot * BITS_PER_PIXEL);
     }
     crossings[gid.y * words + gid.x] = word;

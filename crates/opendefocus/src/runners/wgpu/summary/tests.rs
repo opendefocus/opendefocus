@@ -28,27 +28,6 @@ fn scene(width: usize, height: usize) -> (Array3<f32>, Array2<f32>) {
     (color, coc)
 }
 
-/// Returns the floats of `buffer`.
-async fn read_floats(runner: &WgpuRunner, buffer: &WorkingBuffer) -> Vec<f32> {
-    let staging = runner.device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("Summary test readback"),
-        size: buffer.size(),
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut encoder = runner.recorder("Summary test encoder");
-    encoder.copy_buffer_to_buffer(buffer.raw(), 0, &staging, 0, buffer.size());
-    let (sender, receiver) = futures_channel::oneshot::channel();
-    encoder.map_buffer_on_submit(&staging, wgpu::MapMode::Read, .., move |result| {
-        crate::runners::wgpu::complete_readback(sender, result);
-    });
-    encoder.submit();
-    runner.wait_for_gpu().unwrap();
-    receiver.await.unwrap().unwrap();
-    let view = staging.slice(..).get_mapped_range().unwrap();
-    bytemuck::cast_slice(&view).to_vec()
-}
-
 #[tokio::test]
 #[ignore = "requires an available hardware GPU"]
 /// Tiles, focus crossings and silhouette distances equal those of the host, for frames that start inside a tile and
@@ -74,14 +53,5 @@ async fn hardware_the_summary_equals_that_of_the_host() {
         assert_eq!(axes & 3, 3, "the scene has crossings along both axes");
         assert!(expected.tiles.iter().any(|tile| tile.capped > 0));
         assert!(expected.tiles.iter().any(|tile| tile.far_coc < 0.0));
-        assert!(
-            host.near_edge_distance
-                .iter()
-                .any(|distance| *distance > 0.0)
-        );
-        assert_eq!(
-            read_floats(&runner, &layers.edge_distances).await,
-            host.near_edge_distance
-        );
     }
 }

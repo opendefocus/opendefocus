@@ -19,7 +19,7 @@ const PIXEL_WORKGROUP: [u32; 2] = [4, 8];
 pub(super) struct SummaryPipelines {
     /// Reach and counts per tile.
     tiles: wgpu::ComputePipeline,
-    /// Focus crossings and silhouette distances per pixel.
+    /// Focus crossings per pixel.
     pixels: wgpu::ComputePipeline,
 }
 
@@ -45,8 +45,6 @@ pub(crate) struct GatherLayers<'a> {
     pub(super) size: (u32, u32),
     /// The layer pixels, in the layout of [`AdaptiveLayerPixel`](crate::runners::adaptive::AdaptiveLayerPixel).
     pub(super) pixels: WorkingBuffer,
-    /// Distance of every near pixel to its silhouette, negative without one.
-    pub(super) edge_distances: WorkingBuffer,
     /// The source colour of the layers, as RGBA.
     pub(super) color: WorkingBuffer,
     /// What the host needs to know about the layers.
@@ -65,19 +63,15 @@ pub(super) struct PendingSummary {
     size: [usize; 2],
     /// Position of the frame in its first tile.
     tile_origin: glam::UVec2,
-    /// Silhouette distances for the gather.
-    pub(super) edge_distances: WorkingBuffer,
 }
 
 impl PendingSummary {
-    /// Waits for the mapping and returns the summary with the buffer of the silhouette distances. The submission that
-    /// copies it must have been made.
+    /// Waits for the mapping and returns the summary. The submission that copies it must have been made.
     ///
     /// # Errors
     /// Returns an error when the mapping fails.
-    pub(super) async fn read(self) -> Result<(LayerSummary, WorkingBuffer)> {
-        let summary = self
-            .readback
+    pub(super) async fn read(self) -> Result<LayerSummary> {
+        self.readback
             .read(|bytes| {
                 let (tiles, crossings) = bytes.split_at(self.tile_bytes as usize);
                 LayerSummary {
@@ -87,8 +81,7 @@ impl PendingSummary {
                     crossings: bytemuck::cast_slice(crossings).to_vec(),
                 }
             })
-            .await?;
-        Ok((summary, self.edge_distances))
+            .await
     }
 }
 
@@ -148,10 +141,6 @@ impl WgpuRunner {
         let crossing_bytes = u64::from(words) * u64::from(size.1) * size_of::<u32>() as u64;
         let tiles = encoder.working_buffer("Adaptive layer tiles", tile_bytes);
         let crossings = encoder.working_buffer("Adaptive focus crossings", crossing_bytes);
-        let edge_distances = encoder.working_buffer(
-            "Adaptive resident edge distances",
-            u64::from(size.0) * u64::from(size.1) * size_of::<f32>() as u64,
-        );
         let params = self.uniform_buffer(
             "Adaptive layer summary parameters",
             bytemuck::bytes_of(&SummaryParams {
@@ -170,12 +159,7 @@ impl WgpuRunner {
         let pixel_group = self.buffer_bind_group(
             "Adaptive pixel summary bindings",
             &pipelines.pixels,
-            &[
-                (0, &params),
-                (1, layers),
-                (3, &crossings),
-                (4, &edge_distances),
-            ],
+            &[(0, &params), (1, layers), (3, &crossings)],
         );
         encoder.dispatch("Adaptive tile summary", &pipelines.tiles, &tile_group, grid);
         encoder.dispatch(
@@ -200,7 +184,6 @@ impl WgpuRunner {
             tile_bytes,
             size: frame,
             tile_origin,
-            edge_distances,
         })
     }
 
@@ -225,10 +208,6 @@ impl WgpuRunner {
         Ok(GatherLayers {
             size: (prepared.width as u32, prepared.height as u32),
             pixels,
-            edge_distances: self.uploaded_buffer(
-                "Adaptive resident edge distances",
-                bytemuck::cast_slice(&prepared.near_edge_distance),
-            ),
             color: self
                 .uploaded_buffer("Adaptive gather source color", bytemuck::cast_slice(color)),
             summary: LayerSummary::of(prepared, tile_origin, max_radius_px),

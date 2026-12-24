@@ -282,12 +282,7 @@ impl WgpuRunner {
                     far_metadata_texture,
                 ],
             max_mip,
-        } = self.resident_layer_textures(
-            layers.size,
-            &layers.pixels,
-            &layers.edge_distances,
-            use_integrals,
-        )?;
+        } = self.resident_layer_textures(layers.size, &layers.pixels, use_integrals)?;
         let source_texture =
             self.resident_source_texture(&layers.color, &layers.pixels, layers.size)?;
         let aperture_texture = aperture

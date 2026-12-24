@@ -48,12 +48,8 @@ impl WgpuRunner {
         base_only: bool,
     ) -> Result<GatherTextures> {
         let layers = self.upload_prepared_layers(prepared)?;
-        let edge_distances = self.uploaded_buffer(
-            "Adaptive resident edge distances",
-            bytemuck::cast_slice(&prepared.near_edge_distance),
-        );
         let size = (prepared.width as u32, prepared.height as u32);
-        self.resident_layer_textures(size, &layers, &edge_distances, base_only)
+        self.resident_layer_textures(size, &layers, base_only)
     }
 
     /// Uploads the GPU input of the layer textures and the integral trees: the pixels of `prepared`,
@@ -89,8 +85,8 @@ impl WgpuRunner {
         ))
     }
 
-    /// Packs `layers`, the prepared pixels of a `width` by `height` frame, and their silhouette distances
-    /// `edge_distances` into the layer textures and their reduced mips; with `base_only` into the base level only.
+    /// Packs `layers`, the prepared pixels of a `width` by `height` frame, into
+    /// the layer textures and their reduced mips; with `base_only` into the base level only.
     ///
     /// # Errors
     /// Returns `AdaptiveClassifierUnavailable` without the pyramid pipelines, `AdaptiveCancelled` when an abort is
@@ -99,7 +95,6 @@ impl WgpuRunner {
         &self,
         (width, height): (u32, u32),
         layers: &WorkingBuffer,
-        edge_distances: &WorkingBuffer,
         base_only: bool,
     ) -> Result<GatherTextures> {
         let reduce = self
@@ -128,20 +123,10 @@ impl WgpuRunner {
                 source = target;
                 level = reduced;
             }
-            let reduced_distances;
-            let edge_distances: &dyn Bindable = if mip == 0 {
-                edge_distances
-            } else {
-                reduced_distances = self.storage_buffer(
-                    "Adaptive reduced edge distances",
-                    bytemuck::cast_slice(&vec![-1.0_f32; (level.0 * level.1) as usize]),
-                );
-                &reduced_distances
-            };
             self.encode_packing(
                 &mut encoder,
                 pack,
-                &[(1, &source), (6, edge_distances)],
+                &[(1, &source)],
                 &textures.each_ref().map(|texture| mip_view(texture, mip)),
                 level,
             );
@@ -309,7 +294,7 @@ mod tests {
     use super::*;
     use crate::runners::adaptive::AdaptiveLayerPixel;
 
-    /// Asserts that every texel of one mapped readback level matches its packed reference, applying the near edge distance at mip 0.
+    /// Asserts that every texel of one mapped readback level matches its packed reference.
     fn assert_readback_matches(
         values: &[f32],
         row_floats: usize,
@@ -320,16 +305,8 @@ mod tests {
     ) {
         let (width, height) = (prepared.width, prepared.height);
         for (y, x) in (0..level_height).flat_map(|y| (0..level_width).map(move |x| (y, x))) {
-            let edge_distance = if mip == 0 {
-                prepared.near_edge_distance[y * width + x]
-            } else {
-                -1.0
-            };
-            let reference = crate::kernel::adaptive_pack_pixel_with_edge_distance(
-                source,
-                y * level_width + x,
-                edge_distance,
-            )[texture_index];
+            let reference =
+                crate::kernel::adaptive_pack_pixel(source, y * level_width + x)[texture_index];
             for channel in 0..4 {
                 let actual = values[y * row_floats + x * 4 + channel];
                 assert!(
