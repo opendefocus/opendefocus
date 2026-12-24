@@ -203,8 +203,9 @@ fn compare(idiff: &OsStr, image: &Path, cli: &Path) -> Result<()> {
 }
 
 /// Whether `NatronRenderer` crashed only while shutting down: on Windows it exits with an access
-/// violation after the script printed `SCRIPT_DONE_MARKER`. The render is still compared with
-/// the CLI, so a bad image fails the test; the shutdown crash is reported as a warning.
+/// violation after the script printed `SCRIPT_DONE_MARKER`. This is a bug of Natron 2.5.0, which
+/// does so after any render, also without this plugin installed (issue 57). The render is still
+/// compared with the CLI, so a bad image fails the test; the crash is reported as a warning.
 #[cfg(windows)]
 fn crashed_after_render(status: ExitStatus, log: &Path) -> bool {
     let crashed = status.code().map(|code| code as u32) == Some(WINDOWS_ACCESS_VIOLATION);
