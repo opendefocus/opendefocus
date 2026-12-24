@@ -55,6 +55,39 @@ async fn hardware_continuation_blends_both_sides_of_a_thin_foreground() {
     );
 }
 
+#[tokio::test]
+#[ignore = "requires an available hardware GPU"]
+/// Hardware check that a blurred surface does not continue behind itself where a thin strip in focus lies between it and
+/// a far background: the three `CoC` values lie on a line, but in two jumps.
+async fn hardware_thin_strip_beside_a_blurred_foreground_is_no_slope() {
+    let runner = WgpuRunner::new_adaptive()
+        .await
+        .expect("hardware GPU required");
+    let (width, height) = (96usize, 32usize);
+    let foreground = 48usize;
+    for strip in 1..=5 {
+        let surface =
+            |x: usize| usize::from(x >= foreground) + usize::from(x >= foreground + strip);
+        let coc = Array2::from_shape_fn((height, width), |(_, x)| [32.0, 2.0, -28.0][surface(x)]);
+        let source = Array3::from_shape_fn((height, width, 4), |(_, x, channel)| {
+            f32::from(channel == surface(x) || channel == 3)
+        });
+        let prepared = runner
+            .prepare_adaptive_layers(&source, &coc, 32.0, CocPolarity::PositiveForeground)
+            .await
+            .unwrap();
+        for x in foreground - 24..foreground {
+            let pixel = prepared.pixels[height / 2 * width + x];
+            assert!(pixel.far_valid > 0.999, "strip of {strip}, column {x}");
+            assert!(
+                pixel.far_rgba[0] < 1e-3,
+                "strip of {strip}, column {x}: {:?}",
+                pixel.far_rgba
+            );
+        }
+    }
+}
+
 /// Size of the frames with lights beside a blurred foreground, as (width, height).
 const LIGHT_FRAME: (usize, usize) = (128, 64);
 /// Columns of the blurred foreground in those frames.
