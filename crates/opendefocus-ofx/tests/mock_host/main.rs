@@ -97,6 +97,7 @@ mod lens_dirt;
 mod lens_presets;
 mod lifecycle;
 mod memory_thread_message;
+mod parameter_limits;
 mod parameter_pages;
 mod parameter_suite;
 mod partial_source;
