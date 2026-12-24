@@ -232,11 +232,7 @@ impl<'a> Shape<'a> {
         } else {
             1.0
         };
-        if coc > 0.0
-            && self
-                .effects
-                .contains(NonUniformFlags::CATSEYE_INVERSE_FOREGROUND)
-        {
+        if coc > 0.0 && self.effects.contains(NonUniformFlags::CATSEYE_KEEPS_SIDE) {
             inverse = -inverse;
         }
         let strength = (coc.abs() / EFFECT_FULL_COC).clamp(0.0, 1.0);
@@ -313,11 +309,7 @@ impl<'a> Shape<'a> {
         } else {
             -1.0
         };
-        if self.coc > 0.0
-            && self
-                .effects
-                .contains(NonUniformFlags::BARNDOORS_INVERSE_FOREGROUND)
-        {
+        if self.coc > 0.0 && self.effects.contains(NonUniformFlags::BARNDOORS_KEEPS_SIDE) {
             inverse = -inverse;
         }
         barndoors

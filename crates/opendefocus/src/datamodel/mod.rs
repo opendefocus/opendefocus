@@ -253,8 +253,8 @@ fn non_uniform_to_flags(settings: &non_uniform::Settings) -> NonUniformFlags {
         if settings.catseye.inverse {
             non_uniform_flags |= NonUniformFlags::CATSEYE_INVERSE;
         }
-        if settings.catseye.inverse_foreground {
-            non_uniform_flags |= NonUniformFlags::CATSEYE_INVERSE_FOREGROUND;
+        if !(settings.inverse_foreground && settings.catseye.inverse_foreground) {
+            non_uniform_flags |= NonUniformFlags::CATSEYE_KEEPS_SIDE;
         }
         if settings.catseye.relative_to_screen {
             non_uniform_flags |= NonUniformFlags::CATSEYE_SCREEN_RELATIVE;
@@ -282,8 +282,8 @@ fn non_uniform_to_flags(settings: &non_uniform::Settings) -> NonUniformFlags {
         if settings.barndoors.inverse != (settings.barndoors.amount < 0.0) {
             non_uniform_flags |= NonUniformFlags::BARNDOORS_INVERSE;
         }
-        if settings.barndoors.inverse_foreground {
-            non_uniform_flags |= NonUniformFlags::BARNDOORS_INVERSE_FOREGROUND;
+        if !(settings.inverse_foreground && settings.barndoors.inverse_foreground) {
+            non_uniform_flags |= NonUniformFlags::BARNDOORS_KEEPS_SIDE;
         }
     }
     non_uniform_flags
@@ -691,9 +691,8 @@ mod tests {
         settings.non_uniform.astigmatism.enable = false;
         settings.non_uniform.barndoors.enable = true;
         settings.non_uniform.barndoors.inverse = true;
-        settings.non_uniform.barndoors.inverse_foreground = false;
         let convolve = settings_to_convolve_settings(&settings, &specs, UVec2::ONE, 0);
-        assert_eq!(convolve.non_uniform_flags, 0b10_0000 | 0b100_0000);
+        assert_eq!(convolve.non_uniform_flags, 0b1110_0000);
     }
 
     #[test]
@@ -759,12 +758,34 @@ mod tests {
     }
 
     #[test]
+    /// Verifies catseye and barndoors are mirrored in front of focus only while both the switch of the effect and the one
+    /// of all effects ask for it.
+    fn effects_are_mirrored_in_front_of_focus_when_both_switches_are_on() {
+        for (all, own, keeps_side) in [
+            (true, true, 0),
+            (false, true, 0b1000_0100),
+            (true, false, 0b1000_0100),
+        ] {
+            let mut settings = non_uniform::Settings {
+                inverse_foreground: all,
+                ..Default::default()
+            };
+            settings.catseye.enable = true;
+            settings.catseye.relative_to_screen = false;
+            settings.catseye.inverse_foreground = own;
+            settings.barndoors.enable = true;
+            settings.barndoors.inverse_foreground = own;
+            let flags = non_uniform_to_flags(&settings).bits();
+            assert_eq!(flags, 0b10_0001 | keeps_side, "{all} {own}");
+        }
+    }
+
+    #[test]
     /// Verifies the catseye screen-relative option sets its own bit alongside the catseye enable bit.
     fn catseye_screen_relative_sets_its_flag() {
         let mut settings = non_uniform::Settings::default();
         settings.catseye.enable = true;
         settings.catseye.inverse = false;
-        settings.catseye.inverse_foreground = false;
         settings.catseye.relative_to_screen = true;
         assert_eq!(non_uniform_to_flags(&settings).bits(), 0b1001);
     }
