@@ -1,0 +1,59 @@
+/* Before/after slider: two pictures under a range input that sets --split. See the first page for the markup. */
+.compare {
+  position: relative;
+  margin: 1.5em 0;
+  user-select: none;
+  --split: 50%;
+}
+
+.compare img {
+  display: block;
+  width: 100%;
+}
+
+.compare img:last-of-type {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  clip-path: inset(0 0 0 var(--split));
+}
+
+.compare input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: ew-resize;
+  touch-action: pan-y;
+}
+
+.compare .handle {
+  position: absolute;
+  inset-block: 0;
+  left: var(--split);
+  width: 2px;
+  translate: -50%;
+  background: #fff;
+  box-shadow: 0 0 4px #000a;
+  pointer-events: none;
+}
+
+.compare .handle::after {
+  content: "\2194";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 1.8em;
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: #fff;
+  color: #222;
+  line-height: 1.8em;
+  text-align: center;
+}
+
+.compare input:focus-visible + .handle::after {
+  outline: 3px solid #4a90e2;
+}
