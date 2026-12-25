@@ -57,31 +57,38 @@ No real lens is perfect, and these imperfections make a render feel photographed
     <td align="center"><sub>Water drops</sub></td>
   </tr>
   <tr>
-    <td width="50%"><a href="https://opendefocus.github.io/opendefocus/detailed/non_uniform/catseye.html"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/lanterns_catseye.jpg" alt="Lanterns behind a wizard, cut to cat eyes towards the edges"></a></td>
-    <td width="50%"><a href="https://opendefocus.github.io/opendefocus/detailed/non_uniform/astigmatism.html"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/lanterns_astigmatism.jpg" alt="Lanterns stretched around the centre of the picture"></a></td>
+    <td colspan="2"><a href="https://opendefocus.github.io/opendefocus/detailed/layers.html"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/layers_night.jpg" alt="A wizard in focus, lamps far away, and a blurred branch whose leaves show in the lamps behind it" width="100%"></a></td>
   </tr>
   <tr>
-    <td align="center"><sub>Catseye</sub></td>
-    <td align="center"><sub>Astigmatism</sub></td>
+    <td colspan="2" align="center"><sub>Layers: the leaves of a blurred branch show in the lamps behind it</sub></td>
   </tr>
   <tr>
-    <td width="50%"><a href="https://opendefocus.github.io/opendefocus/detailed/non_uniform/axial_aberration.html"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/lanterns_axial_aberration.jpg" alt="A string of lanterns from close to the camera to far away: red rims in front of the focus, blue and green ones behind it"></a></td>
+    <td width="50%"><a href="https://opendefocus.github.io/opendefocus/detailed/lens_presets.html"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/lens_preset_soap_bubble.jpg" alt="Lights with bright rims behind a wizard"></a></td>
+    <td width="50%"><a href="https://opendefocus.github.io/opendefocus/detailed/lens_presets.html"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/lens_preset_swirl.jpg" alt="Lights that swirl around the centre of the picture"></a></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Lens preset: soap bubble</sub></td>
+    <td align="center"><sub>Lens preset: swirl</sub></td>
+  </tr>
+  <tr>
     <td width="50%"><a href="https://opendefocus.github.io/opendefocus/detailed/non_uniform/shimmer.html"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/lanterns_shimmer.jpg" alt="Lanterns with fine, coloured bands inside their discs"></a></td>
+    <td width="50%"><a href="https://opendefocus.github.io/opendefocus/detailed/non_uniform/axial_aberration.html"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/lanterns_axial_aberration.jpg" alt="A string of lanterns from close to the camera to far away: red rims in front of the focus, blue and green ones behind it"></a></td>
   </tr>
   <tr>
-    <td align="center"><sub>Axial aberration: the colours swap in front of the focus</sub></td>
     <td align="center"><sub>Shimmer</sub></td>
+    <td align="center"><sub>Axial aberration: the colours swap in front of the focus</sub></td>
   </tr>
   <tr>
-    <td width="50%"><a href="https://opendefocus.github.io/opendefocus/detailed/bokeh.html"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/onion_rings_on.jpg" alt="Lanterns with fine rings inside their discs"></a></td>
     <td width="50%"><a href="https://opendefocus.github.io/opendefocus/detailed/non_uniform/eclipsed_bokeh.html"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/eclipsed_bokeh_on.jpg" alt="Reeds that show as sharp shapes in the discs of the lights behind them"></a></td>
+    <td width="50%"><a href="https://opendefocus.github.io/opendefocus/detailed/non_uniform/catseye.html"><img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/docs/src/assets/lanterns_catseye.jpg" alt="Lanterns behind a wizard, cut to cat eyes towards the edges"></a></td>
   </tr>
   <tr>
-    <td align="center"><sub>Onion rings</sub></td>
     <td align="center"><sub>Eclipsed bokeh: the reeds cut into the lights</sub></td>
+    <td align="center"><sub>Catseye</sub></td>
   </tr>
 </table>
 
+* **Whole lenses:** [presets](https://opendefocus.github.io/opendefocus/detailed/lens_presets.html) set many effects at once, inspired by lenses used on films.
 * **Shape of the bokeh:** [catseye](https://opendefocus.github.io/opendefocus/detailed/non_uniform/catseye.html), [barndoors](https://opendefocus.github.io/opendefocus/detailed/non_uniform/barndoors.html), [astigmatism](https://opendefocus.github.io/opendefocus/detailed/non_uniform/astigmatism.html), [coma](https://opendefocus.github.io/opendefocus/detailed/non_uniform/coma.html), [eclipsed bokeh](https://opendefocus.github.io/opendefocus/detailed/non_uniform/eclipsed_bokeh.html) behind blurred objects.
 * **Look inside the bokeh:** [spherical aberration](https://opendefocus.github.io/opendefocus/detailed/non_uniform/spherical_aberration.html), [onion rings and noise](https://opendefocus.github.io/opendefocus/detailed/bokeh.html), [shimmer](https://opendefocus.github.io/opendefocus/detailed/non_uniform/shimmer.html), [lens dirt](https://opendefocus.github.io/opendefocus/detailed/non_uniform/lens_dirt.html), [highlight boost](https://opendefocus.github.io/opendefocus/detailed/highlight_boost.html).
 * **Colour:** [axial aberration](https://opendefocus.github.io/opendefocus/detailed/non_uniform/axial_aberration.html) in front of and behind the focus, and [lateral aberration](https://opendefocus.github.io/opendefocus/detailed/post_effects.html) towards the edges of the frame.
