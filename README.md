@@ -33,7 +33,7 @@ OpenDefocus blurs an image the way a camera lens does. Give it an image and, if 
   <img src="https://raw.githubusercontent.com/opendefocus/opendefocus/main/resources/before_after.avif" alt="A line sweeps over a wizard on a pier: on its left the 3D render, sharp everywhere, on its right the same frame with the background out of focus and rain on the lens" width="100%">
 </picture>
 
-A 3D render without and with OpenDefocus. Besides the colour grading and the falling rain, everything here and in the film above is OpenDefocus: the focus, the bokeh, the water on the lens, the colour fringes and the glow. You can [render the film yourself](https://opendefocus.github.io/opendefocus/developer/header_film.html).
+A 3D render without and with OpenDefocus. Besides the colour grading and the falling rain, everything here and in the film above is OpenDefocus: the focus, the bokeh, the water on the lens, the colour fringes and the glow. No layers were used: each frame is one flat image with its depth, and OpenDefocus fills in what the blurred foreground hides. You can [render the film yourself](https://opendefocus.github.io/opendefocus/developer/header_film.html).
 
 ## Features
 
