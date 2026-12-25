@@ -1,5 +1,5 @@
 //! The pictures of a render, from back to front: which inputs are connected, the frame that they cover together, and
-//! their images and depths. OpenDefocus has one picture, OpenDefocus Layered up to eight.
+//! their images and depths. OpenDefocus has one picture, `OpenDefocusLayered` up to eight.
 
 use opendefocus::Layer;
 

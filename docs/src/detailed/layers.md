@@ -1,5 +1,5 @@
 # <i class="fa-solid fa-layer-group"></i> Merging render layers
-Do you have a shot in several render layers, such as a character, the set and a foreground? Use **OpenDefocus Layered** to defocus and merge them in one node. Every layer keeps its own depth, soft edges show what is really behind them, and a blurred foreground cuts its shape into the lights further back.
+Do you have a shot in several render layers, such as a character, the set and a foreground? Use **OpenDefocusLayered** to defocus and merge them in one node. Every layer keeps its own depth, soft edges show what is really behind them, and a blurred foreground cuts its shape into the lights further back.
 
 It is a second plugin in the same install, for up to eight layers. It also works for a subject with a clean plate, or for the slices of a deep image.
 
@@ -24,7 +24,7 @@ A night scene with one branch close to the camera as a second layer. The lamps b
 ---
 
 ## How do you use it?
-1. Add **OpenDefocus Layered** from the **OpenDefocus** group of your host.
+1. Add **OpenDefocusLayered** from the **OpenDefocus** group of your host.
 2. Connect your images to **Layer1**, **Layer2** and so on. **Layer1 lies at the back**, and every next layer lies in front of the ones before it. You may leave inputs open.
 3. Give every layer a depth: connect its depth map to the **Depth** input with the same number, or leave that open and set **Layer 1 Depth**, **Layer 2 Depth** and so on in the **Layers** group. One number is enough for a flat card or a small object.
 4. Set **Math**, **Focal Plane** and **Size** as in [OpenDefocus](../quickstart/options.md). They count for all layers.

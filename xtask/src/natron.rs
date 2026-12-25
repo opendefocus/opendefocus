@@ -164,7 +164,7 @@ pub fn test_natron() -> Result<()> {
 }
 
 /// Renders the scenes of `render_occlusion.py` with the CLI into the folder `out`, and compares them with the renders
-/// in Natron: `single` those of OpenDefocus and `layered` that of OpenDefocus Layered.
+/// in Natron: `single` those of OpenDefocus and `layered` that of `OpenDefocusLayered`.
 ///
 /// # Errors
 /// Returns an error when the CLI does not build or render, or when a pair of images differs.

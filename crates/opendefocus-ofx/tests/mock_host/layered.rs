@@ -1,4 +1,4 @@
-//! OpenDefocus Layered: its description, its inputs and their regions, and renders on the hardware adapter that must
+//! `OpenDefocusLayered`: its description, its inputs and their regions, and renders on the hardware adapter that must
 //! match the library, whatever layers are connected, in tiles and for layers smaller than the frame.
 
 use super::tiles::*;
@@ -21,7 +21,7 @@ enum Depth {
     Value(f64),
 }
 
-/// A session with OpenDefocus Layered, ready to render.
+/// A session with `OpenDefocusLayered`, ready to render.
 fn layered_session() -> Session {
     let session = Session::layered();
     assert_eq!(session.load(), OFX_STAT_OK);
@@ -148,7 +148,7 @@ fn difference(one: &[f32], other: &[f32]) -> f32 {
 fn describe_declares_eight_optional_layers_and_no_2d_mode() {
     let session = layered_session();
     let effect = session.effect_props();
-    assert_eq!(string_at(effect, OFX_PROP_LABEL, 0), "OpenDefocus Layered");
+    assert_eq!(string_at(effect, OFX_PROP_LABEL, 0), "OpenDefocusLayered");
     let contexts = c"OfxImageEffectPropSupportedContexts";
     assert_eq!(prop_count(effect, contexts), 1);
     assert_eq!(

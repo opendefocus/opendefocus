@@ -19,7 +19,7 @@ pub struct Session {
 }
 
 impl Session {
-    /// Starts a session with OpenDefocus Layered.
+    /// Starts a session with `OpenDefocusLayered`.
     #[must_use]
     pub fn layered() -> Self {
         Self::with_plugin(1, &[])

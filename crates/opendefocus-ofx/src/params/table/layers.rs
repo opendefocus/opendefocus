@@ -1,4 +1,4 @@
-//! The rows of OpenDefocus Layered: the depth of every layer without a depth map.
+//! The rows of `OpenDefocusLayered`: the depth of every layer without a depth map.
 use super::{ParamDef, ParamKind};
 
 /// Depth of each layer, from back to front. The render reads them by itself, as a depth belongs to a picture and not to

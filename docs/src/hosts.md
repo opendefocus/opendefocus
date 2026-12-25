@@ -77,7 +77,7 @@ node.connectInput(1, depth)
 node.getParam("defocusMode").setValue(1)   # 1 = Depth
 ```
 
-The second plugin, **OpenDefocus Layered** (`org.opendefocus.OpenDefocusLayered`), takes up to eight images with their depth. Inputs 0 and 1 are the image and depth map of the layer at the back, 2 and 3 those of the next one, and so on. See [Merging render layers](./detailed/layers.md).
+The second plugin, **OpenDefocusLayered** (`org.opendefocus.OpenDefocusLayered`), takes up to eight images with their depth. Inputs 0 and 1 are the image and depth map of the layer at the back, 2 and 3 those of the next one, and so on. See [Merging render layers](./detailed/layers.md).
 
 When you write the result, set the Write node to **32-bit float**. The default is half float.
 
@@ -134,7 +134,7 @@ Large **Size** values and large frames cost more.
 - **The first frame takes longer.** OpenDefocus compiles its shaders for your graphics card on the first render and on the first use of an effect. Hosts that can show a message on the node say so. The driver normally keeps the result, so later sessions start quickly.
 - **"Rendering Failed" (Natron) or a black frame.** The reason is in the host's log. A common one is Depth mode with nothing connected to **Depth**: the log says "Depth clip is not connected".
 - **"Bokeh clip is not connected".** Filter Type is set to Image with nothing connected to **Bokeh**. Connect an image, or pick another filter type.
-- **"no layer is connected".** OpenDefocus Layered has no image on any of its **Layer** inputs.
+- **"no layer is connected".** OpenDefocusLayered has no image on any of its **Layer** inputs.
 - **"LensDirt clip is not connected".** Lens Dirt is enabled with nothing connected to **LensDirt**. Connect an image, or turn it off.
 - **"WaterMap clip is not connected".** Water Drops has a **Map** chosen with nothing connected to **WaterMap**. Connect an image, or set Map to None.
 - **Bokeh image looks stretched or small.** The image is used at the size the host delivers. Resolve 21.0.0 delivers it at its own size (checked with a 512×512 image on a 1920×822 Source). If another host scales the image to the Source format, the shape is stretched, and padding it back to the Source format makes it small, because the longer side spans the blur.
