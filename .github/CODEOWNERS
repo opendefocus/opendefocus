@@ -1,0 +1,3 @@
+# What decides who can publish: changes need a review of the maintainer.
+/.github/ @olivebowl
+/release-plz.toml @olivebowl

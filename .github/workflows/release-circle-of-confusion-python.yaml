@@ -2,12 +2,9 @@ name: Circle of Confusion Python distributions
 
 # Builds the Linux, macOS and Windows wheels and the source distribution and publishes them to
 # PyPI for a circle-of-confusion release tag. The test-circle-of-confusion workflow covers pull
-# requests and main, so this workflow only runs for releases.
+# requests and main, so this workflow only runs for releases: release-plz starts it by dispatch.
 
 on:
-  push:
-    tags:
-      - 'circle-of-confusion-v*'
   workflow_dispatch:
     inputs:
       ref:

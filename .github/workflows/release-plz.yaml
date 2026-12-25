@@ -1,12 +1,15 @@
 name: Crate releases
 
 # Opens the release pull request on every push to main. Publishing the crates is started by
-# hand (Run workflow) after the release pull request is merged, so nothing is published
-# without a decision. Releases created with the default GITHUB_TOKEN do not start other
-# workflows, so the Python wheels and the OFX installers are started here by dispatch. The OFX
-# installer workflow rebuilds the documentation once the installers are attached. Both jobs
-# put the "Release notes" sections of the merged pull requests above the changelog of the
-# release pull request and the opendefocus release.
+# hand (Run workflow) after the release pull request is merged, and waits for the approval of
+# the `release` environment, so nothing is published without a decision. Only administrators
+# may create tags, so the release job uses RELEASE_PLZ_TOKEN for them instead of the default
+# GITHUB_TOKEN. The tokens are secrets of the `release` and `release-pr` environments, which
+# only accept main: a workflow on another branch cannot read them. The Python wheels and the
+# OFX installers are started here by dispatch. The OFX installer workflow rebuilds the
+# documentation once the installers are attached. Both jobs put the "Release notes" sections
+# of the merged pull requests above the changelog of the release pull request and the
+# opendefocus release.
 
 on:
   push:
@@ -29,6 +32,7 @@ jobs:
     needs: [circle-of-confusion-validation, image-ndarray-validation]
     if: github.repository == 'opendefocus/opendefocus' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    environment: release-pr
     permissions:
       contents: write
       pull-requests: write
@@ -65,6 +69,7 @@ jobs:
     needs: [circle-of-confusion-validation, image-ndarray-validation]
     if: github.repository == 'opendefocus/opendefocus' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    environment: release
     permissions:
       contents: write
       pull-requests: read
@@ -87,7 +92,7 @@ jobs:
         with:
           command: release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
       - name: Select circle-of-confusion release tag
         id: circle-of-confusion-ref
@@ -112,7 +117,7 @@ jobs:
       - name: Add the release notes to the opendefocus release
         if: steps.opendefocus-tag.outputs.tag != ''
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
           TAG: ${{ steps.opendefocus-tag.outputs.tag }}
         run: |
           git fetch --quiet --tags origin # release-plz created the tag on GitHub
