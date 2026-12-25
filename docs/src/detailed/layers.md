@@ -1,5 +1,7 @@
-# <i class="fa-solid fa-layer-group"></i> Layers
-**OpenDefocus Layered** is a second plugin in the same install. It defocuses up to eight images together, each with its own depth: the passes of a CG render, a subject and a clean plate, or the slices of a deep image.
+# <i class="fa-solid fa-layer-group"></i> Merging render layers
+Do you have a shot in several render layers, such as a character, the set and a foreground? Use **OpenDefocus Layered** to defocus and merge them in one node. Every layer keeps its own depth, soft edges show what is really behind them, and a blurred foreground cuts its shape into the lights further back.
+
+It is a second plugin in the same install, for up to eight layers. It also works for a subject with a clean plate, or for the slices of a deep image.
 
 ---
 
