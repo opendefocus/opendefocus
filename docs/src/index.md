@@ -39,7 +39,7 @@ Drag the handle to compare a sharp 3D render (left) with the same frame through 
 ## New to OpenDefocus?
 The best way to start is by reading the [<i class="fa-solid fa-rocket"></i> Quickstart](quickstart/index.md). This user targeted guide contains everything you need to know to get the most out of OpenDefocus.
 
-Looking for specific features? Look at the [detailed](./detailed.md) section which describes all the features more thouroughly.
+Looking for specific features? Look at the [detailed](./detailed/index.md) section which describes all the features more thouroughly.
 
 ---
 
@@ -49,7 +49,7 @@ Looking for specific features? Look at the [detailed](./detailed.md) section whi
 * Native integration for camera data to match convolution to real world camera data.
 * GPU accelerated (Vulkan/Metal)
 * Both simple 2D defocus as well as depth based (1/Z, real or direct math based)
-* [Several layers](https://opendefocus.github.io/opendefocus/detailed/layers.html) defocused together, so a blurred foreground cuts its shape into the bokeh behind it
+* [Merges render layers](https://opendefocus.github.io/opendefocus/detailed/layers.html) with the right defocus, so a blurred foreground cuts its shape into the bokeh behind it
 * A unified render that is exact where it is seen and fast elsewhere, with an exact Accurate mode as reference.
 * Lots of non uniform artifacts:
   * [Catseye](https://opendefocus.github.io/opendefocus/detailed/non_uniform/catseye.html)

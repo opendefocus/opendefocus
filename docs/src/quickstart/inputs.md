@@ -11,6 +11,9 @@ The plugin has two inputs, optional **Bokeh**, **LensDirt** and **WaterMap** inp
 
 The output is float RGBA, premultiplied. Errors, such as a missing Depth input in Depth mode or a missing Bokeh input with the Image filter type, are written to the host's log.
 
+> [!TIP]
+> Do you have several images with their own depth, such as the layers of a CG render? Use **OpenDefocus Layered** instead, which has an image and a depth input for each. See [<i class="fa-solid fa-layer-group"></i> Merging render layers](../detailed/layers.md).
+
 ## Input encoding
 
 A lens blurs light, so the blur needs an image whose values are proportional to light. Log and display encodings compress the highlights: blurred as they are, bright lights give dim, muddy bokeh.

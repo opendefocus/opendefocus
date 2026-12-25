@@ -77,7 +77,7 @@ node.connectInput(1, depth)
 node.getParam("defocusMode").setValue(1)   # 1 = Depth
 ```
 
-The second plugin, **OpenDefocus Layered** (`org.opendefocus.OpenDefocusLayered`), takes up to eight images with their depth. Inputs 0 and 1 are the image and depth map of the layer at the back, 2 and 3 those of the next one, and so on. See [Layers](./detailed/layers.md).
+The second plugin, **OpenDefocus Layered** (`org.opendefocus.OpenDefocusLayered`), takes up to eight images with their depth. Inputs 0 and 1 are the image and depth map of the layer at the back, 2 and 3 those of the next one, and so on. See [Merging render layers](./detailed/layers.md).
 
 When you write the result, set the Write node to **32-bit float**. The default is half float.
 
