@@ -35,7 +35,7 @@ mod wet_lens;
 pub use input_encoding::INPUT_ENCODING_PARAM;
 pub use layers::LAYER_PARAMS;
 
-/// Name of the choice between 2D and Depth. OpenDefocus Layered hides it and is always in Depth mode.
+/// Name of the choice between 2D and Depth. `OpenDefocusLayered` hides it and is always in Depth mode.
 pub const DEFOCUS_MODE_PARAM: &str = "defocusMode";
 
 /// Parameters of both plugins, in display order.

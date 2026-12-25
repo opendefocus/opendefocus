@@ -190,7 +190,7 @@ pub const GROUPS: &[GroupDef] = &[
     },
 ];
 
-/// The group with the depths of the layers, which only OpenDefocus Layered has.
+/// The group with the depths of the layers, which only `OpenDefocusLayered` has.
 pub const LAYER_GROUP: GroupDef = GroupDef {
     name: "layers",
     label: "Layers",

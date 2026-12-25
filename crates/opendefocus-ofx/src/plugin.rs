@@ -145,7 +145,7 @@ unsafe extern "C" fn set_host(host: *mut OfxHost) {
     .ok();
 }
 
-/// OFX `mainEntry` of OpenDefocus, or of OpenDefocus Layered: dispatches one action. Never unwinds across the FFI
+/// OFX `mainEntry` of OpenDefocus, or of `OpenDefocusLayered`: dispatches one action. Never unwinds across the FFI
 /// boundary.
 ///
 /// # Safety
@@ -383,7 +383,7 @@ fn describe(effect: OfxImageEffectHandle, kind: PluginKind) -> Result<()> {
     let (label, description) = match kind {
         PluginKind::Single => (c"OpenDefocus", c"Physically based defocus blur (WGPU)."),
         PluginKind::Layered => (
-            c"OpenDefocus Layered",
+            c"OpenDefocusLayered",
             c"Physically based defocus blur (WGPU) of several layers, each with its own depth.",
         ),
     };

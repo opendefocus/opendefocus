@@ -14,7 +14,7 @@ pub(crate) const CLIP_DEPTH: &CStr = c"Depth";
 pub enum PluginKind {
     /// OpenDefocus: one image and its depth map.
     Single,
-    /// OpenDefocus Layered: several images, each with a depth of its own.
+    /// `OpenDefocusLayered`: several images, each with a depth of its own.
     Layered,
 }
 
@@ -36,7 +36,7 @@ const SOURCE: [PictureInput; 1] = [PictureInput {
     depth_param: None,
 }];
 
-/// The layers of OpenDefocus Layered, from back to front. Never rename or reorder them: saved projects use the names,
+/// The layers of `OpenDefocusLayered`, from back to front. Never rename or reorder them: saved projects use the names,
 /// and hosts number the inputs in this order.
 const LAYERS: [PictureInput; LAYER_PARAMS.len()] = [
     layer(c"Layer1", c"Depth1", 0),

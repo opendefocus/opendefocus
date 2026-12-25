@@ -30,7 +30,7 @@ print("BITDEPTH", bd.getOptions() if bd else None)
 w.connectInput(0, node)
 app1.render(w, 1, 1)
 
-# OpenDefocus Layered with the same picture at the back, and one in front with one depth.
+# OpenDefocusLayered with the same picture at the back, and one in front with one depth.
 front = app1.createNode("fr.inria.openfx.ReadOIIO")
 front.getParam("filename").setValue(
     os.path.join(repo, "test", "images", "scenes", "alpha_edges", "color.exr")
