@@ -25,9 +25,14 @@ impl Drop for Ahead {
 }
 
 impl WgpuRunner {
-    /// Starts `compile` on a thread of its own. A render that needs its shader before it is done waits for it.
+    /// Starts `compile` on a thread of its own. A render that needs its shader before it is done waits for it. A
+    /// software adapter leaves `compile` to the render, as its shaders run on the same cores and not every render needs all
+    /// that is compiled ahead: a first frame took up to three times as long.
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn compile_ahead(&self, compile: impl FnOnce(&Self) + Send + 'static) {
+        if self.device.adapter_info().device_type == wgpu::DeviceType::Cpu {
+            return;
+        }
         // A thread that kept its own handle alive would wait for itself.
         let runner = Self {
             ahead: Arc::default(),
