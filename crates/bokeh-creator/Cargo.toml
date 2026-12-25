@@ -1,6 +1,6 @@
 [package]
 name = "bokeh-creator"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 license = "EUPL-1.2"
 readme = "README.md"
