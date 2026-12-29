@@ -7,7 +7,6 @@ Replicating these things as close as possible to the real lenses makes an image 
 ![Samples](../../assets/combined.jpg)
 > Example of image with lens artifacts replicated, especially notice the corners of the image. No single bokeh is the same across the image.
 
-
 Non uniform is a broader term describing defocus artifacts that occur not at an image level, but on a per-bokeh basis. This mostly is dependant on these three factors:
 
 * `xy` position

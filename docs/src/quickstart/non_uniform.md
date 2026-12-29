@@ -29,6 +29,7 @@ Its parameters are **Amount** (-2 to 2, slider -1 to 1, default 0.5), **Gamma**,
 [<i class="fa-solid fa-door-open"></i> Barndoors](../detailed/non_uniform/barndoors.md) is an effect that occurs when light is blocked by a barndoor/flare. This is attached to the lens itself.
 
 With OpenDefocus all sides can be controlled uniquely: **Top**, **Bottom**, **Left** and **Right** each have their own position.
+
 <video src="../assets/barndoors_animated.webm" controls="controls" width="100%" loop></video>
 
 ---
@@ -42,10 +43,13 @@ Bokehs can appear stretched at the corners, this is called [<i class="fa-solid f
 
 ## Axial aberration
 [<i class="fa-solid fa-down-left-and-up-right-to-center"></i> Axial aberration](../detailed/non_uniform/axial_aberration.md) is affected by light rays not entering the lens the same way depending on the focus distance. Instead of regular chromatic aberration that shifts the edges of the image, this is on a bokeh level.
-![Axial foreground](../assets/axial_foreground.jpg)
-![Axial background](../assets/axial_background.jpg)
-> Focus on foreground and background, notice the shift from red on the outside to blue on the outside of the bokeh.
 
+<div class="compare" data-before="Focus in front" data-after="Focus behind">
+  <img src="../assets/axial_foreground.jpg" alt="Focus in front">
+  <img src="../assets/axial_background.jpg" alt="Focus behind">
+</div>
+
+> Focus on foreground and background, notice the shift from red on the outside to blue on the outside of the bokeh.
 
 It is also possible to change the colour combination with the **Colors** parameter. All the options are:
 
@@ -60,7 +64,10 @@ It is also possible to change the colour combination with the **Colors** paramet
 
 Its parameter is **Amount** (-1 to 1, default 0.5). Negative swaps both sides of the focus.
 
-![Spherical aberration](../assets/spherical_aberration_on.jpg)
+<div class="compare" data-before="Off" data-after="On">
+  <img src="../assets/spherical_aberration_off.jpg" alt="Spherical aberration off">
+  <img src="../assets/spherical_aberration_on.jpg" alt="Spherical aberration on">
+</div>
 
 ---
 
@@ -69,7 +76,10 @@ Its parameter is **Amount** (-1 to 1, default 0.5). Negative swaps both sides of
 
 Its parameter is **Amount** (-1 to 1, default 0.5): positive points the tails away from the centre, negative towards it.
 
-![Coma](../assets/coma_on.jpg)
+<div class="compare" data-before="Off" data-after="On">
+  <img src="../assets/coma_off.jpg" alt="Coma off">
+  <img src="../assets/coma_on.jpg" alt="Coma on">
+</div>
 
 ---
 
@@ -78,7 +88,10 @@ Its parameter is **Amount** (-1 to 1, default 0.5): positive points the tails aw
 
 Its parameters are **Amount** (0 to 1, default 0.6), **Color** (tint of the bands, 0 to 1, default 0.6), **Softness** (from thin lines at 0 to broad bands at 1, default 0.9), **Scale** (size of the pattern), **Angle** (direction of the bands) and **Seed**.
 
-![Shimmer](../assets/shimmer_on.jpg)
+<div class="compare" data-before="Off" data-after="On">
+  <img src="../assets/shimmer_off.jpg" alt="Shimmer off">
+  <img src="../assets/shimmer_on.jpg" alt="Shimmer on">
+</div>
 
 ---
 
@@ -87,7 +100,10 @@ Its parameters are **Amount** (0 to 1, default 0.6), **Color** (tint of the band
 
 Its parameters are **Amount** (0 to 1, default 1), **Size** (the part of the image in one bokeh, default 0.5) and **Shift** (how far the marks move from the centre of the frame to a corner, default 0.5).
 
-![Lens dirt](../assets/lens_dirt_on.jpg)
+<div class="compare" data-before="Off" data-after="On">
+  <img src="../assets/lens_dirt_off.jpg" alt="Lens dirt off">
+  <img src="../assets/lens_dirt_on.jpg" alt="Lens dirt on">
+</div>
 
 ---
 
@@ -96,7 +112,11 @@ Its parameters are **Amount** (0 to 1, default 1), **Size** (the part of the ima
 
 Its parameter is **Amount**: how much the blur changes at the corners, in pixels (default 10). Positive focuses the corners closer to the camera, negative farther away.
 
-![Field curvature](../assets/field_curvature_on.jpg)
+<div class="compare" data-before="Off" data-after="On">
+  <img src="../assets/field_curvature_off.jpg" alt="Field curvature off">
+  <img src="../assets/field_curvature_on.jpg" alt="Field curvature on">
+</div>
+
 > A flat wall in focus: the centre stays sharp, the corners do not.
 
 ---
@@ -106,7 +126,11 @@ Its parameter is **Amount**: how much the blur changes at the corners, in pixels
 
 Its parameters are **Amount** (how much the blur changes, in pixels, default 10) and **Angle** (the side that focuses closer, default -90 for the bottom).
 
-![Focus tilt](../assets/focus_tilt_on.jpg)
+<div class="compare" data-before="Off" data-after="On">
+  <img src="../assets/focus_tilt_off.jpg" alt="Focus tilt off">
+  <img src="../assets/focus_tilt_on.jpg" alt="Focus tilt on">
+</div>
+
 > The whole floor is in focus, the posts melt away towards the top.
 
 ---
@@ -116,15 +140,21 @@ The **Inverse Foreground** parameter is on by default. This is optically accurat
 
 What happens visually, is the following:
 
-![Inverse foreground title](../assets/inverse_out_of_focus.jpg)
-![Inverse focus](../assets/inverse_focus.jpg)
->In the first image, everything is out of focus. In the second image the foreground is now in the out of focus, but in the foreground, and the background is in focus. Notice how the non uniform shapes across the edges of the image are inversed.
+<div class="compare" data-before="All out of focus" data-after="Background in focus">
+  <img src="../assets/inverse_out_of_focus.jpg" alt="Everything out of focus">
+  <img src="../assets/inverse_focus.jpg" alt="Focus on the background">
+</div>
+
+> In the left image, everything is out of focus. In the right image the foreground is now in the out of focus, but in the foreground, and the background is in focus. Notice how the non uniform shapes across the edges of the image are inversed.
 
 ---
 
 ## Eclipsed bokeh
 Turn on **Eclipsed Bokeh** to let blurred foreground objects cut into the bokeh of the background, instead of only dimming it. More on the [<i class="fa-solid fa-moon"></i> Eclipsed bokeh](../detailed/non_uniform/eclipsed_bokeh.md) page.
 
-![Eclipsed bokeh off](../assets/eclipsed_bokeh_off.jpg)
-![Eclipsed bokeh on](../assets/eclipsed_bokeh_on.jpg)
+<div class="compare" data-before="Off" data-after="On">
+  <img src="../assets/eclipsed_bokeh_off.jpg" alt="Eclipsed bokeh off">
+  <img src="../assets/eclipsed_bokeh_on.jpg" alt="Eclipsed bokeh on">
+</div>
+
 > Reeds in front of the lights of a village, without and with eclipsed bokeh.

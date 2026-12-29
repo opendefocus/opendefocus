@@ -6,17 +6,17 @@ A string of lanterns hangs from close to the camera, past the wizard, to far beh
 
 ![Lanterns behind and in front of the focus](../../assets/lanterns_axial_aberration.jpg)
 
-On a photo with the three pairs of colours. Notice the aberration that changes depending on the near and far field.
+A photo with each of the three pairs of colours. Notice the aberration that changes depending on the near and far field.
 
 ![Axial aberration green purple](../../assets/axial_aberration_greenpurple.jpg)
 ![Axial aberration blue yellow](../../assets/axial_aberration_blueyellow.jpg)
-![Axial aberration blue yellow](../../assets/axial_aberration_redblue.jpg)
+![Axial aberration red blue](../../assets/axial_aberration_redblue.jpg)
+> Green / Purple, Blue / Yellow and Red / Blue.
 
 ---
 
 ## Why does it occur?
 Below is a video that shows the light ray entering the lens. But each light frequency is hitting the focal point at a different angle. This causes the chromatic aberration to change depending on the focus point. Also notice how the light rays inverse in the near field and the far field.
-
 
 > [!TIP]
 > Near field is after the individual lines have collided (closer to the sensor), far field is before they have collided (closer to the lens).
@@ -27,6 +27,7 @@ Below is a video that shows the light ray entering the lens. But each light freq
 
 ## What does the Amount parameter do?
 It sets the angle light rays enters the lens:
+
 <video src="../../assets/axial_aberration_offset.webm" controls="controls" width="100%" loop></video>
 
 ---

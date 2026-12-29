@@ -6,9 +6,10 @@ The **Eclipsed Bokeh** parameter (Non-Uniform tab) lets blurred foreground objec
 ## Example image of effect
 Reeds close to the camera, in front of the lights of a village. Without eclipsed bokeh the blurred reeds only darken the bokeh behind them. With it, the reeds cut into the bokeh, and you see their shape in the discs.
 
-![Eclipsed bokeh off](../../assets/eclipsed_bokeh_off.jpg)
-![Eclipsed bokeh on](../../assets/eclipsed_bokeh_on.jpg)
-> Eclipsed bokeh off (first image) and on (second image).
+<div class="compare" data-before="Off" data-after="On">
+  <img src="../../assets/eclipsed_bokeh_off.jpg" alt="Eclipsed bokeh off">
+  <img src="../../assets/eclipsed_bokeh_on.jpg" alt="Eclipsed bokeh on">
+</div>
 
 ---
 

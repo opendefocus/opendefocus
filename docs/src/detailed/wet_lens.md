@@ -4,10 +4,12 @@ Wet lens puts water on the front glass of the lens itself, so close that you nev
 ---
 
 ## Example of effect
-The same shot with a dry lens (first image) and a wet one (second image).
+The same shot with a dry lens (left) and a wet one (right).
 
-![Wet lens off](../assets/wet_lens_off.jpg)
-![Wet lens on](../assets/wet_lens_on.jpg)
+<div class="compare" data-before="Off" data-after="On">
+  <img src="../assets/wet_lens_off.jpg" alt="Wet lens off">
+  <img src="../assets/wet_lens_on.jpg" alt="Wet lens on">
+</div>
 
 ---
 

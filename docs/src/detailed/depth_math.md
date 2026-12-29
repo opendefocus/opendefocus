@@ -6,12 +6,14 @@ It defines what kind of depth map is given to the Depth input. There are three o
 ---
 ## 1/Z
 This is a depth map stored as the reciprocal of the distance (1/Z). The brighter the value, the closer it is to the camera. These values are always between 0 and 1. This is the default.
+
 ![1/Z](../assets/1z.jpg)
 
 ---
 
 ## Real
 The value in a specific pixel is the distance in the scene's **World Unit** (set on the Camera tab). This is the most common depth map.
+
 ![Real](../assets/real.jpg)
 
 ---

@@ -6,10 +6,12 @@ The marks come from an image of your own: a photo or a painting of dirty glass. 
 ---
 
 ## Example of effect
-The same shot with clean glass (first image) and with dust and hairs on it (second image).
+The same shot with clean glass (left) and with dust and hairs on it (right).
 
-![Clean glass](../../assets/lens_dirt_off.jpg)
-![Dirt on the glass](../../assets/lens_dirt_on.jpg)
+<div class="compare" data-before="Off" data-after="On">
+  <img src="../../assets/lens_dirt_off.jpg" alt="Clean glass">
+  <img src="../../assets/lens_dirt_on.jpg" alt="Dirt on the glass">
+</div>
 
 As the camera pans, the marks slide through each disc (**Shift** at 1):
 
@@ -47,15 +49,21 @@ The image does not need the size or the shape of your footage. Use its values as
 ## What do the parameters do?
 ### Amount
 How strong the dirt is, from 0 (clean glass) to 1 (as in the image).
+
 ![Amount at 0.3, 0.6 and 1](../../assets/lens_dirt_amount.jpg)
+> Amount at 0.3, 0.6 and 1
 
 ### Size
 The part of the image that one disc shows, as a share of its shorter side. Smaller shows fewer and larger marks.
+
 ![Size at 0.2, 0.5 and 1](../../assets/lens_dirt_size.jpg)
+> Size at 0.2, 0.5 and 1
 
 ### Shift
 How far the marks move from the centre of the image to a corner. At 0 every disc shows the same marks, as with dirt on the aperture deep inside the lens. Higher values fit a lens whose front glass sits far in front, such as a wide or an anamorphic one. Outside its borders the image is mirrored, so it never runs out.
+
 ![Shift at 0, 0.5 and 1.5](../../assets/lens_dirt_shift.jpg)
+> Shift at 0, 0.5 and 1.5
 
 ---
 

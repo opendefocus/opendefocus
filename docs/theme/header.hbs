@@ -1,0 +1,55 @@
+{{!-- mdBook drops markup from sidebar titles, so the icon of each page's heading is put in front of its sidebar link here. --}}
+<template id="sidebar-icons">
+    <span data-page="index.html">{{fa "solid" "house"}}</span>
+    <span data-page="download.html">{{fa "solid" "download"}}</span>
+    <span data-page="installation.html">{{fa "solid" "wrench"}}</span>
+    <span data-page="hosts.html">{{fa "solid" "plug"}}</span>
+    <span data-page="python.html">{{fa "brands" "python"}}</span>
+    <span data-page="user_guide.html">{{fa "solid" "book"}}</span>
+    <span data-page="quickstart/index.html">{{fa "solid" "rocket"}}</span>
+    <span data-page="quickstart/inputs.html">{{fa "solid" "box"}}</span>
+    <span data-page="quickstart/options.html">{{fa "solid" "gears"}}</span>
+    <span data-page="quickstart/quality.html">{{fa "solid" "star"}}</span>
+    <span data-page="quickstart/bokeh.html">{{fa "solid" "circle"}}</span>
+    <span data-page="quickstart/non_uniform.html">{{fa "solid" "shapes"}}</span>
+    <span data-page="detailed/layers.html">{{fa "solid" "layer-group"}}</span>
+    <span data-page="detailed/index.html">{{fa "solid" "magnifying-glass"}}</span>
+    <span data-page="detailed/bokeh.html">{{fa "solid" "circle"}}</span>
+    <span data-page="detailed/camera_input.html">{{fa "solid" "video"}}</span>
+    <span data-page="detailed/depth_math.html">{{fa "solid" "subscript"}}</span>
+    <span data-page="detailed/defocus_size.html">{{fa "solid" "bullseye"}}</span>
+    <span data-page="detailed/focal_plane_setup.html">{{fa "solid" "arrows-to-eye"}}</span>
+    <span data-page="detailed/views.html">{{fa "solid" "eye"}}</span>
+    <span data-page="detailed/lens_presets.html">{{fa "solid" "wand-magic-sparkles"}}</span>
+    <span data-page="detailed/highlight_boost.html">{{fa "solid" "lightbulb"}}</span>
+    <span data-page="detailed/post_effects.html">{{fa "solid" "sun"}}</span>
+    <span data-page="detailed/water_drops.html">{{fa "solid" "droplet"}}</span>
+    <span data-page="detailed/wet_lens.html">{{fa "solid" "cloud-showers-heavy"}}</span>
+    <span data-page="detailed/non_uniform/index.html">{{fa "solid" "shapes"}}</span>
+    <span data-page="detailed/non_uniform/catseye.html">{{fa "solid" "cat"}}</span>
+    <span data-page="detailed/non_uniform/barndoors.html">{{fa "solid" "door-open"}}</span>
+    <span data-page="detailed/non_uniform/astigmatism.html">{{fa "solid" "expand"}}</span>
+    <span data-page="detailed/non_uniform/axial_aberration.html">{{fa "solid" "down-left-and-up-right-to-center"}}</span>
+    <span data-page="detailed/non_uniform/spherical_aberration.html">{{fa "solid" "bullseye"}}</span>
+    <span data-page="detailed/non_uniform/coma.html">{{fa "solid" "meteor"}}</span>
+    <span data-page="detailed/non_uniform/shimmer.html">{{fa "solid" "star"}}</span>
+    <span data-page="detailed/non_uniform/lens_dirt.html">{{fa "solid" "hand-sparkles"}}</span>
+    <span data-page="detailed/non_uniform/field_curvature.html">{{fa "solid" "circle-dot"}}</span>
+    <span data-page="detailed/non_uniform/focus_tilt.html">{{fa "solid" "angles-up"}}</span>
+    <span data-page="detailed/non_uniform/inverse_foreground.html">{{fa "solid" "circle-half-stroke"}}</span>
+    <span data-page="detailed/non_uniform/eclipsed_bokeh.html">{{fa "solid" "moon"}}</span>
+    <span data-page="get_involved.html">{{fa "solid" "heart"}}</span>
+    <span data-page="contributing.html">{{fa "solid" "code-pull-request"}}</span>
+    <span data-page="developer/index.html">{{fa "solid" "code"}}</span>
+    <span data-page="developer/crates.html">{{fa "solid" "cubes"}}</span>
+    <span data-page="developer/opendefocus.html">{{fa "solid" "cube"}}</span>
+    <span data-page="developer/xtask.html">{{fa "solid" "terminal"}}</span>
+    <span data-page="developer/building.html">{{fa "solid" "hammer"}}</span>
+    <span data-page="developer/header_film.html">{{fa "solid" "film"}}</span>
+    <span data-page="license.html">{{fa "solid" "scale-balanced"}}</span>
+</template>
+<script>
+    for (const icon of document.getElementById('sidebar-icons').content.children) {
+        document.querySelector(`#mdbook-sidebar .chapter a[href="{{ path_to_root }}${icon.dataset.page}"]`)?.prepend(icon.cloneNode(true));
+    }
+</script>

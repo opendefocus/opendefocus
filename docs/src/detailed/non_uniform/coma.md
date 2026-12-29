@@ -4,10 +4,12 @@ Coma makes the bokeh lopsided towards the corners of the image: one side of a di
 ---
 
 ## Example of effect
-Small lights without coma (first image) and with it (second image).
+Small lights without coma (left) and with it (right).
 
-![Coma off](../../assets/coma_off.jpg)
-![Coma on](../../assets/coma_on.jpg)
+<div class="compare" data-before="Off" data-after="On">
+  <img src="../../assets/coma_off.jpg" alt="Coma off">
+  <img src="../../assets/coma_on.jpg" alt="Coma on">
+</div>
 
 ---
 

@@ -80,7 +80,8 @@ Enforced by `cargo xtask --precommit` and clippy; CI denies warnings.
 4. **Everything is Rust, every task is `cargo xtask`.** No Python, shell or other
    scripts, except code that must run in another runtime: the
    `circle-of-confusion` and `opendefocus-python` Python packages and tests,
-   `test/natron/`, and `packaging/`. New exceptions need maintainer approval.
+   `test/natron/`, `packaging/`, and the browser code of the docs theme
+   (`docs/theme/`, `docs/theme-extra/`). New exceptions need maintainer approval.
 5. **Every item has a doc comment**, private ones included: what it does, the
    meaning of non-obvious arguments, the return value, and `# Errors` /
    `# Panics` where they apply.

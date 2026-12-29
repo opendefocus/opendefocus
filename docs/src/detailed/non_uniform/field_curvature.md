@@ -4,10 +4,12 @@ Field curvature makes the corners of the image focus at another distance than th
 ---
 
 ## Example of effect
-A flat brick wall in focus, without field curvature (first image) and with it (second image).
+A flat brick wall in focus, without field curvature (left) and with it (right).
 
-![Field curvature off](../../assets/field_curvature_off.jpg)
-![Field curvature on](../../assets/field_curvature_on.jpg)
+<div class="compare" data-before="Off" data-after="On">
+  <img src="../../assets/field_curvature_off.jpg" alt="Field curvature off">
+  <img src="../../assets/field_curvature_on.jpg" alt="Field curvature on">
+</div>
 
 ---
 
