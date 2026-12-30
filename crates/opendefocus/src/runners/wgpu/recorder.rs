@@ -1,12 +1,16 @@
 //! Records compute passes that each count themselves when they reach their end, so that GPU work the system aborted is
 //! reported as an error instead of being used as finished work.
 use super::{Result, WgpuRunner, working::WorkingBuffer};
+use crate::abort::stop_if_aborted;
 use crate::compiling::Compilation;
 use crate::error::Error;
 use std::sync::{Mutex, PoisonError};
 
 /// Bytes of the count of finished passes: one `u32`.
 const COUNT_BYTES: u64 = std::mem::size_of::<u32>() as u64;
+
+/// Time between two looks at the abort flag while a render with short stops waits.
+const STOP_INTERVAL: std::time::Duration = std::time::Duration::from_millis(1);
 
 /// Result of mapping a buffer for reading.
 type Mapped = std::result::Result<(), wgpu::BufferAsyncError>;
@@ -67,18 +71,24 @@ impl UncheckedPasses {
     /// readback is awaited instead, and a later call checks the passes.
     ///
     /// # Errors
-    /// Returns an error when the device cannot be polled.
-    pub(super) fn wait(&self, device: &wgpu::Device) -> Result<Vec<SubmittedPasses>> {
+    /// Returns an error when the device cannot be polled, or with `stops` `AdaptiveCancelled` once the caller asks to
+    /// stop. The GPU still finishes the submissions then, before those that follow.
+    pub(super) fn wait(&self, device: &wgpu::Device, stops: bool) -> Result<Vec<SubmittedPasses>> {
         let submissions = std::mem::take(&mut *self.lock());
         // The browser moves GPU work on by itself, and refuses to block for it.
         if cfg!(target_arch = "wasm32") {
             return Ok(submissions);
         }
         for submission in &submissions {
-            device.poll(wgpu::PollType::Wait {
+            while let Err(error) = device.poll(wgpu::PollType::Wait {
                 submission_index: submission.index.clone(),
-                timeout: None,
-            })?;
+                timeout: stops.then_some(STOP_INTERVAL),
+            }) {
+                if !matches!(error, wgpu::PollError::Timeout) {
+                    return Err(error.into());
+                }
+                stop_if_aborted()?;
+            }
         }
         Ok(submissions)
     }

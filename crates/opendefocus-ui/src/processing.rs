@@ -1,6 +1,15 @@
 //! Background image processing for the UI: loads inputs, samples the depth for
 //! focus picking, and runs renders against a cached `OpenDefocusRenderer`.
 
+/// Smaller copies of the inputs for drafts.
+mod drafts;
+/// The renders of one image.
+mod shot;
+/// Work on several threads.
+mod threads;
+/// Tiles of a render at full size.
+mod tiles;
+
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 use std::time::Duration;
@@ -15,14 +24,16 @@ pub type InputFile = ();
 
 use crate::samples::Sample;
 use anyhow::{Context, Result, ensure};
-use eframe::egui::ColorImage;
-use image::{ColorType, DynamicImage, Rgba32FImage};
+use drafts::Drafts;
+use eframe::egui::{Color32, ColorImage};
+use image::{ColorType, DynamicImage};
 use image_ndarray::prelude::ImageArray;
-use ndarray::{Array2, Array3, s};
+use ndarray::{Array2, Array3, Axis, s};
 use opendefocus::{
     OpenDefocusRenderer,
-    datamodel::{IVector4, Settings, UVector2, defocus::DefocusMode, render::RenderSpecs},
+    datamodel::{IVector4, Settings, UVector2, defocus::DefocusMode},
 };
+use shot::Shot;
 
 /// Identifies the renderer configuration cached by the [`Processor`].
 ///
@@ -61,7 +72,46 @@ pub enum Job {
         settings: Settings,
         /// Pixel rectangle to render, or the whole image when `None`.
         region: Option<IVector4>,
+        /// How the region is rendered.
+        pass: Pass,
     },
+}
+
+/// How a region is rendered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pass {
+    /// From a smaller copy of the inputs.
+    Draft {
+        /// How many times smaller each side is, a power of two of at least 2.
+        factor: usize,
+    },
+    /// At full size in tiles, each of which is sent when it is ready.
+    Tiles {
+        /// Pixel around which to start.
+        from: [i32; 2],
+    },
+    /// At full size in one go.
+    Whole,
+    /// The same, but ready to stop soon, which takes a little longer.
+    Interruptible,
+}
+
+/// A rendered part of the image.
+pub struct Rendered {
+    /// Preview of the rendered region. That of a draft is smaller than the region.
+    pub preview: ColorImage,
+    /// Region of the image covered by `preview`. That of a draft can end a few pixels outside the image.
+    pub region: IVector4,
+    /// Region the user asked for.
+    pub requested: IVector4,
+    /// Share of the requested region that is rendered, 1 for the last part.
+    pub progress: f32,
+    /// Time spent rendering so far. That of a draft includes its preview, as it has to keep up with the pointer.
+    pub elapsed: Duration,
+    /// Time spent creating the renderer; zero when a cached renderer was reused.
+    pub initialization: Duration,
+    /// Name of the device that rendered it.
+    pub device: String,
 }
 
 /// Result of a [`Job`], ready for the UI to display.
@@ -115,22 +165,7 @@ pub enum Output {
         device: String,
     },
     /// A render result, which may cover only part of the image.
-    Render {
-        /// Preview of the rendered region.
-        preview: ColorImage,
-        /// Region of the image covered by `preview`.
-        region: IVector4,
-        /// Region the user asked for.
-        requested: IVector4,
-        /// Whether the full requested region was rendered.
-        complete: bool,
-        /// Time spent in the render call.
-        elapsed: Duration,
-        /// Time spent creating the renderer; zero when a cached renderer was reused.
-        initialization: Duration,
-        /// Name of the device that rendered it.
-        device: String,
-    },
+    Render(Rendered),
 }
 
 /// Holds the loaded image, depth map, filter and cached renderer, and runs [`Job`]s against them.
@@ -146,6 +181,8 @@ pub struct Processor {
     filter: Option<Array3<f32>>,
     /// Image of the dirt on the lens, used when lens dirt is on.
     lens_dirt: Option<Array3<f32>>,
+    /// Smaller copies of `image` and `depth`.
+    drafts: Drafts,
     /// Cached renderer, the key it was created for, and its device name.
     renderer: Option<(RendererKey, OpenDefocusRenderer, String)>,
 }
@@ -169,17 +206,24 @@ fn display_value(linear: f32) -> f32 {
 
 /// Converts a float RGBA image into an 8-bit egui image for display, with the curve of the display for `linear` light.
 fn preview(image: &Array3<f32>, linear: bool) -> Result<ColorImage> {
-    let mut shown = image.clone();
-    if linear {
-        shown
-            .slice_mut(s![.., .., ..3])
-            .mapv_inplace(|value| display_value(value.clamp(0.0, 1.0)));
-    }
-    let pixels = DynamicImage::from(Rgba32FImage::from_ndarray(shown)?).to_rgba8();
-    Ok(ColorImage::from_rgba_unmultiplied(
-        [pixels.width() as usize, pixels.height() as usize],
-        pixels.as_raw(),
-    ))
+    let (height, width, channels) = image.dim();
+    ensure!(channels == 4, "A picture has four channels");
+    let mut pixels = vec![Color32::TRANSPARENT; width * height];
+    threads::fill_rows(&mut pixels, width, |y, row| {
+        for (shown, pixel) in row.iter_mut().zip(image.index_axis(Axis(0), y).rows()) {
+            let [red, green, blue, alpha] = std::array::from_fn(|channel| {
+                let value = pixel[channel].clamp(0.0, 1.0);
+                let value = if linear && channel < 3 {
+                    display_value(value)
+                } else {
+                    value
+                };
+                (value * 255.0).round() as u8
+            });
+            *shown = Color32::from_rgba_unmultiplied(red, green, blue, alpha);
+        }
+    });
+    Ok(ColorImage::new([width, height], pixels))
 }
 
 /// Reads an image file from disk and decodes it, returning its pixels and display name.
@@ -269,8 +313,7 @@ impl Processor {
 
     /// Runs `job` to completion and returns its output.
     ///
-    /// The `_update` callback is accepted for progress reporting, but no intermediate outputs
-    /// are sent to it yet.
+    /// `update` gets every tile of a render in tiles but the last.
     ///
     /// # Errors
     ///
@@ -279,7 +322,7 @@ impl Processor {
     pub async fn process_with_updates(
         &mut self,
         job: Job,
-        _update: impl FnMut(Output) -> Result<()>,
+        update: impl FnMut(Output) -> Result<()>,
     ) -> Result<Output> {
         match job {
             Job::PickFocus { x, y } => {
@@ -306,6 +349,7 @@ impl Processor {
                 self.image = Some(image.pixels);
                 self.linear = image.linear;
                 self.depth = None;
+                self.drafts.clear();
                 Ok(Output::Image { name, preview })
             }
             Job::Depth(path) => {
@@ -320,10 +364,12 @@ impl Processor {
                 let depth = depth.pixels.slice(s![.., .., 0]).to_owned();
                 validate_depth(image, &depth)?;
                 self.depth = Some(depth);
+                self.drafts.clear();
                 Ok(Output::Depth(name))
             }
             Job::ClearDepth => {
                 self.depth = None;
+                self.drafts.clear();
                 Ok(Output::DepthCleared)
             }
             Job::Filter(path) => {
@@ -355,7 +401,11 @@ impl Processor {
                 Ok(Output::LensDirtCleared)
             }
             // Boxed, as every other job would carry the size of the settings along.
-            Job::Render { settings, region } => Box::pin(self.render_job(settings, region)).await,
+            Job::Render {
+                settings,
+                region,
+                pass,
+            } => Box::pin(self.render_job(settings, region, pass, update)).await,
         }
     }
 
@@ -387,6 +437,7 @@ impl Processor {
         self.image = Some(image.pixels);
         self.linear = image.linear;
         self.depth = depth;
+        self.drafts.clear();
         self.filter = None;
         self.lens_dirt = None;
         Ok(Output::Sample {
@@ -405,6 +456,8 @@ impl Processor {
         &mut self,
         mut settings: Settings,
         region: Option<IVector4>,
+        pass: Pass,
+        update: impl FnMut(Output) -> Result<()>,
     ) -> Result<Output> {
         let initialization = self.ensure_renderer(&mut settings).await?;
         if settings.render.filter.preview
@@ -413,7 +466,8 @@ impl Processor {
         {
             return self.render_filter_preview(settings).await;
         }
-        self.render_image(settings, region, initialization).await
+        self.render_image(settings, region, pass, initialization, update)
+            .await
     }
 
     /// Creates the renderer when none is cached and returns the time that took.
@@ -482,17 +536,20 @@ impl Processor {
         })
     }
 
-    /// Renders `region` of the loaded image with the cached renderer and returns its preview, or
-    /// [`Output::Cancelled`] when the render stopped because the abort flag was raised.
+    /// Renders `region` of the loaded image with the cached renderer and returns its last part, or
+    /// [`Output::Cancelled`] when the render stopped because the abort flag was raised. The parts before it go to
+    /// `update`.
     ///
     /// # Errors
     ///
     /// Returns an error if the image, depth or filter is missing, the region is outside the image or rendering fails.
     async fn render_image(
-        &self,
+        &mut self,
         mut settings: Settings,
         region: Option<IVector4>,
+        pass: Pass,
         initialization: Duration,
+        update: impl FnMut(Output) -> Result<()>,
     ) -> Result<Output> {
         let Some((_, renderer, device)) = self.renderer.as_ref() else {
             anyhow::bail!("Renderer is not initialized");
@@ -505,32 +562,12 @@ impl Processor {
         } else {
             None
         };
-        let width = source.dim().1 as i32;
-        let height = source.dim().0 as i32;
-        let entire_image = IVector4 {
-            x: 0,
-            y: 0,
-            z: width,
-            w: height,
-        };
         // Filter preview paints the entire image, independently of scene coordinates.
-        let region = if settings.render.filter.preview {
-            entire_image
-        } else {
-            region.unwrap_or(entire_image)
-        };
-        ensure!(
-            region.x >= 0
-                && region.y >= 0
-                && region.z <= width
-                && region.w <= height
-                && region.x < region.z
-                && region.y < region.w,
-            "Render region is outside the image"
-        );
+        let region = region.filter(|_| !settings.render.filter.preview);
+        let region = checked_region(source, region)?;
         settings.render.resolution = UVector2 {
-            x: width as u32,
-            y: height as u32,
+            x: source.dim().1 as u32,
+            y: source.dim().0 as u32,
         };
         let filter =
             if settings.render.filter.mode() == opendefocus::datamodel::render::FilterMode::Image {
@@ -546,70 +583,53 @@ impl Processor {
             None
         };
         let renderer = dirty.as_ref().unwrap_or(renderer);
-        let padding = renderer.padding(&settings).min(width.max(height) as u32) as i32;
-        let full_region = IVector4 {
-            x: region.x.saturating_sub(padding).max(0),
-            y: region.y.saturating_sub(padding).max(0),
-            z: region.z.saturating_add(padding).min(width),
-            w: region.w.saturating_add(padding).min(height),
-        };
-        // The renderer blocks oversized frames internally. Keep one request per UI
-        // render so preparation and its integral hierarchies are built only once.
-        let mut image = source
-            .slice(s![
-                full_region.y..full_region.w,
-                full_region.x..full_region.z,
-                ..
-            ])
-            .to_owned();
-        let depth = depth.map(|depth| {
-            depth
-                .slice(s![
-                    full_region.y..full_region.w,
-                    full_region.x..full_region.z
-                ])
-                .to_owned()
-        });
-        let start = Instant::now();
-        let rendered = renderer
-            .render_stripe(
-                RenderSpecs {
-                    full_region,
-                    render_region: region,
-                },
-                settings,
-                image.view_mut(),
-                depth,
-                filter.cloned(),
-            )
-            .await;
-        if let Err(error) = rendered {
-            // The viewer raises the abort flag only to drop a stale render, so the failure is not an error.
-            if opendefocus::abort::get_aborted() {
-                return Ok(Output::Cancelled);
-            }
-            anyhow::bail!("{error}");
-        }
-        let elapsed = start.elapsed();
-        Ok(Output::Render {
-            preview: preview(
-                &image
-                    .slice(s![
-                        region.y - full_region.y..region.w - full_region.y,
-                        region.x - full_region.x..region.z - full_region.x,
-                        ..
-                    ])
-                    .to_owned(),
-                self.linear,
-            )?,
-            region,
-            requested: region,
-            complete: true,
-            elapsed,
+        let stopping = matches!(pass, Pass::Tiles { .. } | Pass::Interruptible)
+            .then(|| renderer.with_short_stops());
+        let shot = Shot {
+            renderer: stopping.as_ref().unwrap_or(renderer),
+            image: source,
+            depth,
+            filter,
+            settings,
+            linear: self.linear,
             initialization,
-            device: device.clone(),
-        })
+            device,
+        };
+        let tiles = match pass {
+            Pass::Draft { factor } => {
+                let level = self.drafts.level(source, self.depth.as_ref(), factor);
+                return shot.render_draft(level, factor, region).await;
+            }
+            Pass::Tiles { from } => shot.tiles(&region, from),
+            Pass::Whole | Pass::Interruptible => vec![region],
+        };
+        shot.render_tiles(&tiles, region, update).await
     }
+}
+
+/// Returns `region`, or all of `image` when it is `None`.
+///
+/// # Errors
+///
+/// Returns an error if the region is empty or not inside the image.
+fn checked_region(image: &Array3<f32>, region: Option<IVector4>) -> Result<IVector4> {
+    let (width, height) = (image.dim().1 as i32, image.dim().0 as i32);
+    let region = region.unwrap_or(IVector4 {
+        x: 0,
+        y: 0,
+        z: width,
+        w: height,
+    });
+    ensure!(
+        region.x >= 0
+            && region.y >= 0
+            && region.z <= width
+            && region.w <= height
+            && region.x < region.z
+            && region.y < region.w,
+        "Render region is outside the image"
+    );
+    Ok(region)
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

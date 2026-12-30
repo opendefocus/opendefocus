@@ -7,6 +7,7 @@ use super::{
     region::{origin, window},
     render_planned, scatter,
 };
+use crate::abort::stop_if_aborted;
 use crate::datamodel::{
     IVector4, Settings, UVector2, Vector2,
     render::{FilterMode, Quality, RenderSpecs},
@@ -407,6 +408,7 @@ pub(super) async fn render_half(
     let half_full = specs.full_region;
     let half_requested = grow_by_one(&specs.render_region, &half_full);
     let (half_rgba, half_coc) = downsample(source, &frame.full, &half_full);
+    stop_if_aborted()?;
     let half_dim = half_rgba.dim();
     let mut half_frame = FrameGeometry::new(
         &RenderSpecs {
@@ -442,6 +444,7 @@ pub(super) async fn render_half(
         &half_coc,
         validated_max_radius(&half_settings)?,
     );
+    stop_if_aborted()?;
     render_planned(
         &runner.at_half_size(),
         &half_settings,
@@ -456,6 +459,7 @@ pub(super) async fn render_half(
         turn,
     )
     .await?;
+    stop_if_aborted()?;
     let (rows, columns) = window(&frame.requested, origin(&frame.full));
     let (image_rows, image_columns) = window(&frame.requested, origin(&frame.image));
     let mut target = image.slice_mut(s![image_rows, image_columns, ..frame.channels]);
@@ -471,6 +475,7 @@ pub(super) async fn render_half(
         &frame.requested,
         target.view_mut(),
     );
+    stop_if_aborted()?;
     // Highlights are found at half size but drawn at full size, so their discs keep sharp edges.
     let offset = [
         i64::from(2 * half_full.y - frame.full.y),

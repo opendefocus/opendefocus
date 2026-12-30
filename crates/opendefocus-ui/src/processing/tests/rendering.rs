@@ -1,6 +1,7 @@
 //! Hardware-backed rendering tests for the UI processor: full-frame, stripes, previews and samples.
 
 use super::super::*;
+use opendefocus::datamodel::render::RenderSpecs;
 
 /// Checks that a full-frame GPU render through the processor matches a render by the library.
 #[test]
@@ -23,18 +24,19 @@ fn adaptive_processor_renders_the_full_frame_on_gpu() -> Result<()> {
         settings
             .render
             .set_quality(opendefocus::datamodel::render::Quality::Accurate);
-        let Output::Render {
+        let Output::Render(Rendered {
             preview: actual,
             region,
             requested,
-            complete,
+            progress,
             elapsed,
             initialization,
             ..
-        } = processor
+        }) = processor
             .process(Job::Render {
                 settings: settings.clone(),
                 region: None,
+                pass: Pass::Whole,
             })
             .await?
         else {
@@ -48,7 +50,7 @@ fn adaptive_processor_renders_the_full_frame_on_gpu() -> Result<()> {
             z: image.dim().1 as i32,
             w: image.dim().0 as i32,
         };
-        assert!(complete);
+        assert_eq!(progress, 1.0);
         assert_eq!(region, full);
         assert_eq!(requested, full);
         eprintln!(
@@ -101,6 +103,7 @@ fn zero_focus_and_filter_preview_are_supported() -> Result<()> {
                     Job::Render {
                         settings: settings.clone(),
                         region: None,
+                        pass: Pass::Whole,
                     },
                     |band| {
                         bands.push(band);
@@ -110,7 +113,7 @@ fn zero_focus_and_filter_preview_are_supported() -> Result<()> {
                 .await?;
             bands.push(last);
             for band in bands {
-                let Output::Render { preview, .. } = band else {
+                let Output::Render(Rendered { preview, .. }) = band else {
                     unreachable!()
                 };
                 assert!(
@@ -133,15 +136,16 @@ fn zero_focus_and_filter_preview_are_supported() -> Result<()> {
                     Job::Render {
                         settings: settings.clone(),
                         region: None,
+                        pass: Pass::Whole,
                     },
                     |_| panic!("Filter preview must render in a single pass"),
                 )
                 .await?;
             let preview = match output {
-                Output::Render {
-                    preview, complete, ..
-                } => {
-                    assert!(complete);
+                Output::Render(Rendered {
+                    preview, progress, ..
+                }) => {
+                    assert_eq!(progress, 1.0);
                     assert_eq!(preview.resolution(), [32, 40]);
                     preview
                 }
@@ -218,6 +222,7 @@ fn generated_preview_uses_host_format_without_source_or_depth() -> Result<()> {
                 .process(Job::Render {
                     settings: settings.clone(),
                     region: None,
+                    pass: Pass::Whole,
                 })
                 .await?
             else {
@@ -277,6 +282,7 @@ fn ui_render_uses_one_adaptive_request_and_matches_full_frame() -> Result<()> {
                 Job::Render {
                     settings: settings.clone(),
                     region: None,
+                    pass: Pass::Whole,
                 },
                 |_| {
                     updates += 1;
@@ -285,12 +291,12 @@ fn ui_render_uses_one_adaptive_request_and_matches_full_frame() -> Result<()> {
             )
             .await?;
         assert_eq!(updates, 0, "A single adaptive request has no partial bands");
-        let Output::Render {
+        let Output::Render(Rendered {
             preview: actual,
             region,
-            complete,
+            progress,
             ..
-        } = output
+        }) = output
         else {
             unreachable!()
         };
@@ -303,7 +309,7 @@ fn ui_render_uses_one_adaptive_request_and_matches_full_frame() -> Result<()> {
                 w: 140
             }
         );
-        assert!(complete);
+        assert_eq!(progress, 1.0);
         assert_eq!(actual.pixels().len(), expected.pixels().len());
         for (pixel, expected) in actual.pixels().iter().zip(expected.pixels()) {
             assert!(
@@ -480,23 +486,25 @@ fn viewport_stripe_matches_full_frame() -> Result<()> {
             for mode in [DefocusMode::Twod, DefocusMode::Depth] {
                 settings.defocus.set_defocus_mode(mode);
                 settings.defocus.use_direct_math = true;
-                let Output::Render { preview: full, .. } = processor
+                let Output::Render(Rendered { preview: full, .. }) = processor
                     .process(Job::Render {
                         settings: settings.clone(),
                         region: None,
+                        pass: Pass::Whole,
                     })
                     .await?
                 else {
                     unreachable!()
                 };
-                let Output::Render {
+                let Output::Render(Rendered {
                     preview: part,
                     region: actual,
                     ..
-                } = processor
+                }) = processor
                     .process(Job::Render {
                         settings: settings.clone(),
                         region: Some(region),
+                        pass: Pass::Whole,
                     })
                     .await?
                 else {
@@ -522,6 +530,7 @@ fn viewport_stripe_matches_full_frame() -> Result<()> {
                 .process(Job::Render {
                     settings,
                     region: Some(IVector4 { x: -1, ..region }),
+                    pass: Pass::Whole,
                 })
                 .await
                 .is_err()
@@ -577,9 +586,10 @@ fn bundled_samples_load_with_matching_depth() -> Result<()> {
                         .process(Job::Render {
                             region: None,
                             settings,
+                            pass: Pass::Whole,
                         })
                         .await?,
-                    Output::Render { .. }
+                    Output::Render(_)
                 ));
             }
         }
@@ -609,16 +619,21 @@ fn evaluates_original_image_and_validates_depth() -> Result<()> {
             .process(Job::Render {
                 region: None,
                 settings: settings.clone(),
+                pass: Pass::Whole,
             })
             .await?;
         let second = processor
             .process(Job::Render {
                 region: None,
                 settings: settings.clone(),
+                pass: Pass::Whole,
             })
             .await?;
         match (first, second) {
-            (Output::Render { preview: a, .. }, Output::Render { preview: b, .. }) => {
+            (
+                Output::Render(Rendered { preview: a, .. }),
+                Output::Render(Rendered { preview: b, .. }),
+            ) => {
                 assert_eq!(a.resolution(), [8, 8]);
                 assert_eq!(a.pixels(), b.pixels());
             }
@@ -627,7 +642,8 @@ fn evaluates_original_image_and_validates_depth() -> Result<()> {
         assert_eq!(processor.image.as_ref().unwrap(), &source);
         let depth_path =
             std::env::temp_dir().join(format!("opendefocus-ui-depth-{}.exr", std::process::id()));
-        Rgba32FImage::from_fn(8, 8, |_, _| image::Rgba([2.0, 5.0, 9.0, 1.0])).save(&depth_path)?;
+        image::Rgba32FImage::from_fn(8, 8, |_, _| image::Rgba([2.0, 5.0, 9.0, 1.0]))
+            .save(&depth_path)?;
         let loaded = processor.process(Job::Depth(depth_path.clone())).await;
         std::fs::remove_file(depth_path)?;
         assert!(matches!(loaded?, Output::Depth(_)));
@@ -675,6 +691,7 @@ fn evaluates_original_image_and_validates_depth() -> Result<()> {
                 .process(Job::Render {
                     region: None,
                     settings: settings.clone(),
+                    pass: Pass::Whole,
                 })
                 .await
                 .is_err()
@@ -686,20 +703,22 @@ fn evaluates_original_image_and_validates_depth() -> Result<()> {
                 .process(Job::Render {
                     region: None,
                     settings: settings.clone(),
+                    pass: Pass::Whole,
                 })
                 .await?,
-            Output::Render { .. }
+            Output::Render(_)
         ));
         settings.defocus.set_defocus_mode(DefocusMode::Twod);
         let gpu_result = processor
             .process(Job::Render {
                 region: None,
                 settings,
+                pass: Pass::Whole,
             })
             .await?;
-        if let Output::Render {
+        if let Output::Render(Rendered {
             preview, device, ..
-        } = gpu_result
+        }) = gpu_result
         {
             assert_eq!(preview.resolution(), [8, 8]);
             println!("WGPU device: {device}");

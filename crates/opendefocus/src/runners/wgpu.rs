@@ -37,6 +37,8 @@ mod recorder;
 mod share;
 /// The shimmer pattern as a texture.
 mod shimmer;
+/// Work in small parts, for renders that have to stop soon.
+mod short_stops;
 /// Prepared layers on the GPU and their summary.
 mod summary;
 /// Large copies between the host and the GPU.
@@ -266,6 +268,10 @@ pub struct WgpuRunner {
     fronts: Option<std::sync::Arc<crate::runners::adaptive::Fronts>>,
     /// Pixels of the layers in front per pixel of the gather along one axis: two while a frame renders at half size.
     front_scale: i32,
+    /// Whether the GPU work is submitted in small parts, so that a render stops soon.
+    short_stops: bool,
+    /// Held while a band of a gather with short stops runs. Clones of the runner share it.
+    band_turn: std::sync::Arc<std::sync::Mutex<()>>,
     /// Last dirt image uploaded, reused while it is unchanged. Clones of the runner share it.
     kept_dirt:
         std::sync::Arc<std::sync::Mutex<Option<(ndarray::Array3<f32>, lens_dirt::DirtTexture)>>>,
@@ -468,13 +474,14 @@ impl WgpuRunner {
         })
     }
 
-    /// Blocks until the GPU work of this runner has finished, and checks that every pass ran to its end.
+    /// Blocks until the GPU work of this runner has finished, and checks that every pass ran to its end. With short
+    /// stops it returns as soon as the caller asks to stop, so that the next render can prepare meanwhile.
     ///
     /// # Errors
     /// Returns `GpuWorkIncomplete` when the system aborted a pass, `AdaptiveCancelled` when the caller asked to stop, or
     /// an error when the device cannot be polled.
     pub(crate) fn wait_for_gpu(&self) -> Result<()> {
-        let completed = self.unchecked_passes.wait(&self.device)?;
+        let completed = self.unchecked_passes.wait(&self.device, self.short_stops)?;
         self.unchecked_passes.check(completed)?;
         if get_aborted() {
             return Err(Error::AdaptiveCancelled);
@@ -574,6 +581,8 @@ impl WgpuRunner {
             kept_water_map: std::sync::Arc::default(),
             fronts: None,
             front_scale: 1,
+            short_stops: false,
+            band_turn: std::sync::Arc::default(),
             kept_dirt: std::sync::Arc::default(),
             adaptive_convolution_stream_high: std::sync::Arc::default(),
             adaptive_stream_compact: std::sync::Arc::default(),

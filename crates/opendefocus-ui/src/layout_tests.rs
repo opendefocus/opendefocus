@@ -1,5 +1,5 @@
 //! Layout and interaction tests for the viewer: depth-load state, zoom and pan, focus
-//! picking, the stripe marker and the status bar.
+//! picking, the draft over the result and the status bar.
 
 use super::*;
 
@@ -169,61 +169,66 @@ fn focus_dot_can_be_dragged_and_disabled() {
     }
 }
 
-/// Checks that the stripe marker follows the image scale and disappears when no partial render is pending.
+/// Checks that a draft is stretched over its region, and that finished tiles of the result cover it.
 #[test]
-fn stripe_marker_tracks_image_scale_and_disappears_without_progress() {
+fn draft_covers_its_region_until_tiles_replace_it() {
     let ctx = egui::Context::default();
     let texture = ctx.load_texture(
-        "stripe-test",
+        "result-test",
         egui::ColorImage::new([512, 256], vec![egui::Color32::BLACK; 512 * 256]),
         egui::TextureOptions::default(),
     );
-    for stripe in [
-        Some(IVector4 {
-            x: 100,
-            y: 0,
-            z: 400,
-            w: 64,
-        }),
-        None,
-    ] {
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(256.0, 128.0),
-                )),
-                ..Default::default()
-            },
-            |ui| {
-                egui::CentralPanel::default()
-                    .frame(egui::Frame::NONE)
-                    .show(ui, |ui| {
-                        viewer_image(ui, &texture, egui::vec2(256.0, 128.0), false, stripe, None);
-                    });
-            },
-        );
-        let lines: Vec<_> = output
-            .shapes
-            .iter()
-            .filter_map(|shape| {
-                if let egui::Shape::LineSegment { points, stroke } = &shape.shape {
-                    (stroke.color == egui::Color32::WHITE).then_some((*points, stroke.width))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        if stripe.is_some() {
-            assert_eq!(
-                lines,
-                vec![([egui::pos2(50.0, 32.0), egui::pos2(200.0, 32.0)], 1.0)]
-            );
-        } else {
-            assert_eq!(lines, Vec::new());
-        }
-        output.textures_delta.clear();
-    }
+    let small = egui::ColorImage::filled([64, 64], egui::Color32::WHITE);
+    let region = IVector4 {
+        x: 256,
+        y: 0,
+        z: 512,
+        w: 256,
+    };
+    let mut draft = refine::DraftPicture::new(&ctx, None, small, region);
+    draft.replace(IVector4 { w: 128, ..region });
+    let mut output = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(256.0, 128.0),
+            )),
+            ..Default::default()
+        },
+        |ui| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    let size = egui::vec2(256.0, 128.0);
+                    viewer_image(ui, &texture, size, false, Some(&draft), None);
+                });
+        },
+    );
+    let pictures: Vec<_> = output
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect) => rect.brush.as_ref().map(|brush| (rect.rect, brush.uv)),
+            egui::Shape::Mesh(mesh) => {
+                let (first, last) = (mesh.vertices.first()?, mesh.vertices.last()?);
+                Some((
+                    egui::Rect::from_two_pos(first.pos, last.pos),
+                    egui::Rect::from_two_pos(first.uv, last.uv),
+                ))
+            }
+            _ => None,
+        })
+        .collect();
+    let rect = |x0, y0, x1, y1| egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1));
+    assert_eq!(
+        pictures,
+        vec![
+            (rect(0.0, 0.0, 256.0, 128.0), rect(0.0, 0.0, 1.0, 1.0)),
+            (rect(128.0, 0.0, 256.0, 128.0), rect(0.0, 0.0, 1.0, 1.0)),
+            (rect(128.0, 0.0, 256.0, 64.0), rect(0.5, 0.0, 1.0, 0.5)),
+        ]
+    );
+    output.textures_delta.clear();
 }
 
 /// Checks that a click on the displayed image maps to the image pixel shown at that position.

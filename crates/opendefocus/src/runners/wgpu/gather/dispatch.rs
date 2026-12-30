@@ -4,7 +4,7 @@ use super::super::{
     SHIMMER_BINDING, SHIMMER_SAMPLER_BINDING, Turn, WgpuRunner, WorkingBuffer, buffer_entry,
     view_entry,
 };
-use super::completion;
+use super::{completion, short_bands::ShortBands};
 use crate::compiling::Compilation;
 use crate::error::Result;
 use ndarray::Array3;
@@ -267,8 +267,8 @@ impl WgpuRunner {
     }
 
     /// Dispatches the gather over a `width` by `height` frame and reads the five-channel result of `output_size` bytes
-    /// back. The more `work` the gather is (see [`exact_gather_work`]), the smaller the band of rows it starts with. The first band
-    /// is submitted on `turn`.
+    /// back. The more `work` the gather is (see [`exact_gather_work`]), the smaller the band of rows it starts with. With
+    /// `short` bands their sizes come from there. The first band is submitted on `turn`.
     ///
     /// # Errors
     /// Returns an error when the GPU work fails, did not complete or the readback cannot be mapped.
@@ -278,24 +278,39 @@ impl WgpuRunner {
         bindings: &GatherBindings<'_>,
         (width, height, output_size): (u32, u32, u64),
         work: f32,
+        mut short: Option<ShortBands>,
         turn: &Turn,
     ) -> Result<Array3<f32>> {
         let marks_size = completion::marks_size(width, height);
         let marks_offset = bindings.output.size() - marks_size;
         let mut rows = first_band_rows(height, work);
         let mut first_row = 0;
+        let mut band_turn = None;
         while first_row < height {
+            if let Some(short) = &short {
+                rows = short.rows(first_row);
+            }
             rows = rows.min(height - first_row);
-            let started = cfg!(not(target_arch = "wasm32")).then(Instant::now);
-            let submit = || self.submit_band(pipelines, bindings, width, (first_row, rows));
+            let mut started = None;
+            // The turn of this render comes first: the one it waits for would otherwise wait for the turn of its band.
+            let mut submit = || {
+                drop(band_turn.take());
+                band_turn = self.take_band_turn();
+                started = cfg!(not(target_arch = "wasm32")).then(Instant::now);
+                self.submit_band(pipelines, bindings, width, (first_row, rows));
+            };
             if first_row == 0 {
-                turn.take(submit);
+                turn.take(submit)?;
             } else {
                 submit();
             }
+            let band = first_row;
             first_row += rows;
             if first_row < height {
                 self.wait_for_gpu()?;
+                if let (Some(short), Some(started)) = (&mut short, started) {
+                    short.note(band, rows, started.elapsed());
+                }
                 // The web has no clock here and does not wait for the band, so its bands keep the size of the first.
                 rows = started.map_or(rows, |started| {
                     next_band_rows(rows, width, started.elapsed())
@@ -310,6 +325,7 @@ impl WgpuRunner {
         let pending = self.encode_readback(&mut encoder, "Adaptive gather readback", &parts);
         encoder.submit();
         self.wait_for_gpu()?;
+        drop(band_turn);
         let pixels = pending
             .read(|bytes| {
                 let (pixels, marks) = bytes.split_at(output_size as usize);

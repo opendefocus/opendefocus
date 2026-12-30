@@ -1,5 +1,6 @@
 //! Zoom, pan and pixel mapping for the image shown in the central panel.
 
+use crate::refine::DraftPicture;
 use eframe::egui::{self, TextureHandle};
 use opendefocus::datamodel::IVector4;
 
@@ -124,28 +125,30 @@ pub(crate) fn viewer_image(
     texture: &TextureHandle,
     size: egui::Vec2,
     picking: bool,
-    stripe: Option<IVector4>,
+    draft: Option<&DraftPicture>,
     focus_position: Option<[usize; 2]>,
 ) -> (Option<[usize; 2]>, Option<IVector4>) {
     let response = ui.allocate_response(size, egui::Sense::hover());
     let rect = ui.layout().align_size_within_rect(size, response.rect);
-    viewer_image_at(ui, texture, rect, picking, stripe, focus_position)
+    viewer_image_at(ui, texture, rect, picking, draft, focus_position)
 }
 
 /// Paints `texture` into `rect` and returns the pixel picked this frame and the visible region.
 ///
-/// A stripe boundary is drawn as a white line, and the focus marker is drawn at
-/// `focus_position`. The pixel is only returned when `picking` is set and the user clicks or
+/// `draft` is painted over the texture, and the focus marker is drawn at `focus_position`. The pixel is only returned when `picking` is set and the user clicks or
 /// drags the marker.
 pub(crate) fn viewer_image_at(
     ui: &egui::Ui,
     texture: &TextureHandle,
     rect: egui::Rect,
     picking: bool,
-    stripe: Option<IVector4>,
+    draft: Option<&DraftPicture>,
     focus_position: Option<[usize; 2]>,
 ) -> (Option<[usize; 2]>, Option<IVector4>) {
     egui::Image::new(texture).paint_at(ui, rect);
+    if let Some(draft) = draft {
+        draft.paint(ui, texture, rect);
+    }
     let response = ui.interact(
         rect,
         ui.scope_id().with("viewer-image"),
@@ -155,17 +158,6 @@ pub(crate) fn viewer_image_at(
             egui::Sense::hover()
         },
     );
-    if let Some(stripe) = stripe {
-        let scale = rect.size() / texture.resolution_vec2();
-        let y = rect.top() + stripe.w as f32 * scale.y;
-        ui.painter().line_segment(
-            [
-                egui::pos2(rect.left() + stripe.x as f32 * scale.x, y),
-                egui::pos2(rect.left() + stripe.z as f32 * scale.x, y),
-            ],
-            egui::Stroke::new(1.0_f32, egui::Color32::WHITE),
-        );
-    }
     let visible = image_region(rect, ui.clip_rect(), texture.resolution());
     if let Some([x, y]) = focus_position {
         let scale = rect.size() / texture.resolution_vec2();

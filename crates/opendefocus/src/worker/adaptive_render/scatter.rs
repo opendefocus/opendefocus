@@ -5,6 +5,7 @@ mod crowd;
 mod eclipse;
 
 use super::SourceFrame;
+use crate::abort::stop_if_aborted;
 use crate::coma;
 use crate::convolve_settings::{ASTIGMATIC_WARP, ConvolveSettings, GlobalFlags, NonUniformFlags};
 use crate::error::Result;
@@ -303,6 +304,7 @@ pub(super) async fn splat(
         .iter()
         .map(|highlight| disc(highlight, canvas, front.as_ref()))
         .collect();
+    stop_if_aborted()?;
     let scene = DiscScene {
         coc: canvas.coc,
         origin: canvas.origin,

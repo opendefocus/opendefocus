@@ -3,3 +3,5 @@
 
 mod inputs;
 mod rendering;
+/// Hardware tests and times of the steps from a draft to the final picture.
+mod steps;
