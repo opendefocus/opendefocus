@@ -4,9 +4,9 @@
 use opendefocus::Layer;
 
 use super::{
-    Array2, COMPONENTS_ALPHA, COMPONENTS_RGBA, HostSuites, Image, InputEncoding,
+    Array2, COMPONENTS_ALPHA, COMPONENTS_RGBA, DefocusMode, HostSuites, Image, InputEncoding,
     OFX_IMAGE_CLIP_PROP_CONNECTED, OfxImageClipHandle, OfxImageEffectHandle, OfxPropertySetHandle,
-    OfxTime, Outcome, PixelMap, Props, Rect, check_format, check_image, clip_handles,
+    OfxTime, Outcome, PixelMap, Props, Rect, Settings, check_format, check_image, clip_handles,
     clip_region_of_definition, fail, fetch_image, intersect, is_unpremultiplied,
     read_window_padded, rect_text, s,
 };
@@ -133,12 +133,22 @@ pub(super) fn frame_region(
     frame.map_or_else(|| fail("there is no picture"), Ok)
 }
 
+/// Makes `settings` a 2D defocus when no picture can have a depth: nothing is connected to the Depth input of
+/// OpenDefocus. The layers of `OpenDefocusLayered` always have a depth of their own.
+pub(super) fn defocus_without_depth(settings: &mut Settings, pictures: &[PictureClips]) {
+    let has_depth =
+        |picture: &PictureClips| picture.depth.is_some() || picture.input.depth_param.is_some();
+    if !pictures.iter().any(has_depth) {
+        settings.defocus.defocus_mode = DefocusMode::Twod as i32;
+    }
+}
+
 impl PictureClips {
     /// Returns where the depth comes from. `needed` tells whether the render reads any.
     ///
     /// # Errors
     ///
-    /// Fails when the picture needs a depth map and none is connected, or the host rejects the parameter.
+    /// Fails when the host rejects the parameter with the depth of the picture.
     pub(super) fn depth_input(
         &self,
         suites: &HostSuites,
@@ -147,9 +157,8 @@ impl PictureClips {
         time: OfxTime,
     ) -> Outcome<DepthInput> {
         match (needed, self.depth, self.input.depth_param) {
-            (false, _, _) => Ok(DepthInput::Unused),
+            (false, _, _) | (true, None, None) => Ok(DepthInput::Unused),
             (true, Some(map), _) => Ok(DepthInput::Map(map)),
-            (true, None, None) => fail(format!("{} clip is not connected", name(self.input.depth))),
             (true, None, Some(param)) => {
                 let mut param_set = core::ptr::null_mut();
                 // SAFETY: `effect` is the handle of this action; `param_set` is an out pointer.

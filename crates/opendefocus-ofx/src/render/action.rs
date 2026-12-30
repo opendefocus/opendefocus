@@ -11,11 +11,11 @@ use super::{
     InputEncoding, Instance, OFX_PROP_TIME, OFX_STAT_FAILED, OFX_STAT_OK, OfxImageClipHandle,
     OfxImageEffectHandle, OfxPropertySetHandle, OfxStatus, OfxTime, OpenDefocusRenderer, Outcome,
     Picture, PixelMap, Props, Rect, RenderSpecs, ResultMode, Settings, check_abort, check_image,
-    clear_window, clip_handles, clip_pixel_aspect, connected_pictures, cover, fail, fetch_image,
-    instance_mut, is_connected, lens_frame, overlaps, read_effect_settings, read_input_encoding,
-    read_window, reads_remote_source, rect_text, render_scale, render_window, report,
-    run_until_aborted, s, set_frame, source_padding, source_request, stored_suites, take_turn,
-    top_down, with_context, write_window,
+    clear_window, clip_handles, clip_pixel_aspect, connected_pictures, cover,
+    defocus_without_depth, fail, fetch_image, instance_mut, is_connected, lens_frame, overlaps,
+    read_effect_settings, read_input_encoding, read_window, reads_remote_source, rect_text,
+    render_scale, render_window, report, run_until_aborted, s, set_frame, source_padding,
+    source_request, stored_suites, take_turn, top_down, with_context, write_window,
 };
 use crate::layers::PluginKind;
 
@@ -72,9 +72,9 @@ pub(super) fn try_render(
     let mut settings = unsafe { read_effect_settings(&suites, effect, &in_props, time) }?;
     // SAFETY: as above.
     let encoding = unsafe { read_input_encoding(&suites, effect, time) }?;
-    let needs_depth = reads_depth(&settings);
-
     let clips = connected_pictures(&suites, effect, kind)?;
+    defocus_without_depth(&mut settings, &clips);
+    let needs_depth = reads_depth(&settings);
     let depths = clips
         .iter()
         .map(|clips| clips.depth_input(&suites, effect, needs_depth, time))

@@ -25,7 +25,7 @@ Every light is drawn as the bokeh that it would become at that place in your sho
 
 ![The bokeh grid](../assets/view_bokeh_grid.jpg)
 
-* The discs have the blur size of your shot: **Size** in 2D mode and **Max Size** (or **Camera Max Size**) in Depth mode. They stay smaller where they would touch.
+* The discs have the blur size of your shot: **Size** in 2D mode and **Max Size** (or **Camera Max Size**) in Depth mode with a depth map. They stay smaller where they would touch.
 * **Grid Side** shows the discs behind the focus or in front of it. Many effects turn around there.
 * The size changes across the grid with [Field curvature](./non_uniform/field_curvature.md) and [Focus tilt](./non_uniform/focus_tilt.md), and the shape follows the f-stop with [Iris](./camera_input.md#iris).
 * Highlight Boost, the effects on the Post tab and [Eclipsed bokeh](./non_uniform/eclipsed_bokeh.md) are not part of the grid.
