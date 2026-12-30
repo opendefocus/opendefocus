@@ -49,8 +49,10 @@ Bloom scatters only the light above a threshold: `out = image - amount * H + amo
 ## Vignetting
 A lens lets less light through to the corners of the frame than to the middle. Part of it is lost inside the barrel, whose rims cover the edge of the lens at an angle, and part because light that hits the sensor at an angle spreads out. Photographs therefore darken towards the corners, most of all wide open. CG renders usually do not, and look flat next to them.
 
-![Vignetting off](../assets/vignetting_off.jpg)
-![Vignetting on, amount 0.6](../assets/vignetting_on.jpg)
+<div class="compare" data-before="Off" data-after="On">
+  <img src="../assets/vignetting_off.jpg" alt="Vignetting off">
+  <img src="../assets/vignetting_on.jpg" alt="Vignetting on, amount 0.6">
+</div>
 
 With `h` the distance from the lens centre over half the frame diagonal, a pixel keeps `1 - amount * clamp((h - start) / (1 - start), 0, 1) ^ falloff` of its light.
 

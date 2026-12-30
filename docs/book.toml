@@ -5,11 +5,16 @@ language = "en"
 
 [output.html]
 preferred-dark-theme = "navy"
-no-section-label = false
+no-section-label = true
 git-repository-url = "https://github.com/opendefocus/opendefocus"
 git-repository-icon = "fab-github"
-edit-url-template = "https://github.com/opendefocus/opendefocus/edit/main/docs/src/{path}"
-additional-css = ["theme-extra/compare.css"]
+edit-url-template = "https://github.com/opendefocus/opendefocus/edit/main/docs/{path}"
+additional-css = ["theme-extra/opendefocus.css", "theme-extra/compare.css"]
+additional-js = ["theme-extra/compare.js"]
 
 [output.html.redirect]
 "/donate.html" = "get_involved.html"
+
+[output.html.fold]
+enable = true
+level = 0

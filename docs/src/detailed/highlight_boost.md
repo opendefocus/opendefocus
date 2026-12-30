@@ -4,10 +4,12 @@ Highlight boost makes bright and clipped lights brighter before the blur, so tha
 ---
 
 ## Example of effect
-The same frame blurred without the boost (first image) and with it (second image).
+The same frame blurred without the boost (left) and with it (right).
 
-![Highlight boost off](../assets/highlight_boost_off.jpg)
-![Highlight boost on](../assets/highlight_boost_on.jpg)
+<div class="compare" data-before="Off" data-after="On">
+  <img src="../assets/highlight_boost_off.jpg" alt="Highlight boost off">
+  <img src="../assets/highlight_boost_on.jpg" alt="Highlight boost on">
+</div>
 
 ---
 
@@ -23,10 +25,12 @@ Highlight boost guesses the lost light: it lifts what is close to the clipping p
 ## What do the parameters do?
 ### Amount
 How much brighter small lights get. 1 doubles them, the default of 10 makes them eleven times as bright. The bigger the blur and the smaller the lights, the more you need.
+
 ![Amount at 5, 15 and 40](../assets/highlight_boost_amount.jpg)
 
 ### Threshold
 The brightness above which the boost starts. The default of 0.8 only takes lights that are close to clipping at 1. Pixels up to the threshold do not change, and the full boost is reached at 1.25 times the threshold, so there is no hard edge. A low threshold also lifts dimmer things, like the lit windows here.
+
 ![Threshold at 0.1, 0.3 and 0.8](../assets/highlight_boost_threshold.jpg)
 
 ### Maximum
@@ -34,6 +38,7 @@ The boost never makes a pixel brighter than this (default 20), and it leaves pix
 
 ### Adapt
 How far the boost gives way on large bright areas. A small light loses nearly all its brightness when it is spread over the bokeh, so it needs the full boost. A lit window, the glow around a lamp or a bright sky fills the blur and loses almost nothing; boosted as much, it turns solid white. At the default of 1 such an area gets less than twice as bright. At 0 every highlight gets the full boost.
+
 ![Adapt at 0, 0.3 and 1](../assets/highlight_boost_adapt.jpg)
 
 ---

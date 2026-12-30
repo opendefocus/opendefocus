@@ -4,10 +4,12 @@ Water drops puts rain on the glass in front of the lens. Each drop shows its own
 ---
 
 ## Example of effect
-A village on a rainy night, with the focus on the glass: without water drops (first image) and with them (second image).
+A village on a rainy night, with the focus on the glass: without water drops (left) and with them (right).
 
-![Water drops off](../assets/water_drops_off.jpg)
-![Water drops on](../assets/water_drops_on.jpg)
+<div class="compare" data-before="Off" data-after="On">
+  <img src="../assets/water_drops_off.jpg" alt="Water drops off">
+  <img src="../assets/water_drops_on.jpg" alt="Water drops on">
+</div>
 
 Drops that run down the glass, land and dry up:
 

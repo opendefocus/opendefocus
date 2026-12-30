@@ -214,13 +214,14 @@ const BANNER_CHARS: [char; 6] = ['-', '=', '#', '*', '~', '_'];
 /// Extensions of script files that are only allowed under `NON_RUST_CODE_HOMES`.
 const NON_RUST_CODE_EXTENSIONS: [&str; 6] = ["py", "sh", "ps1", "bat", "js", "ts"];
 /// Directories where non-Rust code is allowed, as described in AGENTS.md.
-const NON_RUST_CODE_HOMES: [&str; 6] = [
+const NON_RUST_CODE_HOMES: [&str; 7] = [
     "crates/circle-of-confusion/python/",
     "crates/circle-of-confusion/test/python/",
     "crates/opendefocus-python/python/",
     "crates/opendefocus-python/test/python/",
     "test/natron/",
     "packaging/",
+    "docs/theme-extra/",
 ];
 
 /// Whether a line is a `//` banner such as `// ----` or `// === Section ===`. Doc comments

@@ -1,0 +1,616 @@
+/* OpenDefocus look for the mdBook theme: a light and a dark palette with the blue of the logo, type, chrome, and the components of the welcome page. */
+
+:root {
+  --content-max-width: 860px;
+  --menu-bar-height: 56px;
+  --ui-font: "Inter", "InterVariable", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --mono-font: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  --radius: 8px;
+  --image-height: 36rem;
+}
+
+.light,
+.rust,
+html:not(.js) {
+  --bg: #fbfbfd;
+  --fg: #1d2333;
+  --muted: #5d6577;
+  --accent: #2f5be0;
+  --accent-soft: rgba(47, 91, 224, 0.09);
+  --surface: #ffffff;
+  --border: #e3e6ee;
+
+  --sidebar-bg: #f3f4f8;
+  --sidebar-fg: #3a4256;
+  --sidebar-non-existant: #a0a7b8;
+  --sidebar-active: var(--accent);
+  --sidebar-spacer: var(--border);
+  --sidebar-header-border-color: var(--accent);
+  --links: var(--accent);
+  --icons: #6b7385;
+  --icons-hover: var(--accent);
+  --inline-code-color: #b4441c;
+  --quote-bg: var(--surface);
+  --quote-border: var(--border);
+  --table-border-color: var(--border);
+  --table-header-bg: #f0f2f7;
+  --table-alternate-bg: #f8f9fc;
+  --theme-popup-bg: var(--surface);
+  --theme-popup-border: var(--border);
+  --theme-hover: var(--accent-soft);
+  --searchbar-bg: var(--surface);
+  --searchbar-border-color: var(--border);
+  --searchbar-fg: var(--fg);
+  --searchresults-li-bg: var(--accent-soft);
+  --search-mark-bg: #ffe08a;
+}
+
+.navy,
+.coal,
+.ayu {
+  --bg: #0b0d14;
+  --fg: #d5d8e3;
+  --muted: #8d93a6;
+  --accent: #7c9dff;
+  --accent-soft: rgba(124, 157, 255, 0.12);
+  --surface: #131622;
+  --border: #232838;
+
+  --sidebar-bg: #0e1019;
+  --sidebar-fg: #b4b9c9;
+  --sidebar-non-existant: #4d5366;
+  --sidebar-active: #fff;
+  --sidebar-spacer: var(--border);
+  --sidebar-header-border-color: var(--accent);
+  --links: var(--accent);
+  --icons: #7d8397;
+  --icons-hover: #fff;
+  --inline-code-color: #ffc978;
+  --quote-bg: var(--surface);
+  --quote-border: var(--border);
+  --table-border-color: var(--border);
+  --table-header-bg: #171b29;
+  --table-alternate-bg: #10131d;
+  --theme-popup-bg: var(--surface);
+  --theme-popup-border: var(--border);
+  --theme-hover: var(--accent-soft);
+  --searchbar-bg: var(--surface);
+  --searchbar-border-color: var(--border);
+  --searchbar-fg: var(--fg);
+  --searchbar-shadow-color: transparent;
+  --searchresults-li-bg: var(--accent-soft);
+  --search-mark-bg: #8a6a1f;
+}
+
+html {
+  font-family: var(--ui-font);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  font-size: 1.65rem;
+  line-height: 1.7;
+}
+
+#mdbook-menu-bar.bordered {
+  border-block-end-color: var(--border);
+}
+
+.menu-title {
+  font-size: 1.8rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--fg);
+}
+
+/* Only the two palettes above exist: Light, and Navy under the name Dark. */
+#mdbook-theme-rust,
+#mdbook-theme-coal,
+#mdbook-theme-ayu {
+  display: none;
+}
+
+#mdbook-theme-navy {
+  font-size: 0;
+}
+
+#mdbook-theme-navy::before {
+  font-size: 1.4rem;
+}
+
+#mdbook-theme-navy::after {
+  content: "Dark";
+  font-size: 1.4rem;
+}
+
+.theme-popup {
+  padding: 0.4rem;
+  border-radius: var(--radius);
+  font-size: 1.4rem;
+}
+
+.theme-popup .theme {
+  padding: 0.3rem 2.4rem;
+  border-radius: var(--radius);
+}
+
+.sidebar {
+  border-inline-end: 1px solid var(--border);
+  font-size: 0.9em;
+}
+
+.chapter-link-wrapper {
+  border-radius: var(--radius);
+}
+
+.chapter-link-wrapper:hover,
+.chapter-link-wrapper:has(> a.active) {
+  background: var(--accent-soft);
+}
+
+.chapter li a {
+  flex: 1;
+  padding: 0.3em 0.7em;
+}
+
+.chapter li a.chapter-fold-toggle {
+  flex: none;
+  padding-inline: 0.9em;
+  opacity: 0.6;
+}
+
+.chapter-fold-toggle div {
+  font-size: 0;
+  line-height: 0;
+}
+
+.chapter-fold-toggle div::before {
+  display: block;
+  line-height: 1.4;
+  content: "\203A";
+  font-size: 1.6rem;
+}
+
+.chapter li a:hover {
+  color: var(--sidebar-active);
+}
+
+.chapter li a.active {
+  color: var(--sidebar-active);
+  font-weight: 600;
+}
+
+.chapter li.chapter-item {
+  margin-block-start: 0.15em;
+}
+
+.chapter [data-page] .fa-svg {
+  /* mdBook keeps the scroll position of the sidebar only when the link itself is clicked. */
+  pointer-events: none;
+  display: inline-block;
+  width: 1.3em;
+  margin-inline-end: 0.6em;
+  color: var(--muted);
+  text-align: center;
+}
+
+.chapter a.active [data-page] .fa-svg {
+  color: var(--accent);
+}
+
+.chapter .spacer {
+  height: 1px;
+  margin: 0.9em 0.7em;
+}
+
+.chapter li.part-title {
+  margin-block: 1.6em 0.4em;
+  padding-inline: 0.75em;
+  color: var(--muted);
+  font-size: 0.78em;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.chapter .section {
+  margin-inline-start: 1.4em;
+  padding-inline-start: 0.5em;
+  border-inline-start: 1px solid var(--border);
+}
+
+/* mdBook lists the headings of the open page inside the sidebar. They go to the right margin when it is wide enough. */
+.on-this-page {
+  display: none;
+}
+
+@media (min-width: 1400px) {
+  .on-this-page {
+    display: block;
+    position: fixed;
+    inset-block-start: calc(var(--menu-bar-height) + 2em);
+    inset-inline-end: 1.5em;
+    width: 200px;
+    max-height: calc(100vh - var(--menu-bar-height) - 4em);
+    overflow-y: auto;
+    margin: 0;
+    border-inline-start: 1px solid var(--border);
+    font-size: 0.95em;
+  }
+
+  .on-this-page .section {
+    margin: 0;
+    padding-inline-start: 1.2em;
+    border: none;
+  }
+
+  .on-this-page > .section {
+    padding: 0;
+  }
+
+  .on-this-page .fa-svg {
+    display: none;
+  }
+
+  #mdbook-sidebar-toggle-anchor:checked ~ .page-wrapper .content {
+    padding-inline-end: 220px;
+  }
+}
+
+.content main {
+  padding-block-end: 4rem;
+}
+
+.content h1,
+.content h2,
+.content h3,
+.content h4 {
+  color: var(--fg);
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+
+.content h1 {
+  font-size: 2.6em;
+  font-weight: 800;
+  margin-block: 0.6em 0.5em;
+}
+
+.content h2 {
+  font-size: 1.65em;
+  font-weight: 700;
+  margin-block-start: 2.2em;
+}
+
+.content h3 {
+  font-size: 1.25em;
+  font-weight: 650;
+}
+
+.content h1 .fa-svg,
+.content h2 .fa-svg,
+.content h3 .fa-svg {
+  color: var(--muted);
+  font-size: 0.8em;
+  margin-inline-end: 0.15em;
+}
+
+.content a:link {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--links) 35%, transparent);
+  text-underline-offset: 0.2em;
+  transition: text-decoration-color 0.15s;
+}
+
+.content a:hover {
+  text-decoration-color: var(--links);
+}
+
+.content .header:link,
+.content .header:visited {
+  text-decoration: none;
+}
+
+.content hr {
+  border: none;
+  height: 1px;
+  margin: 2.5em 0;
+  background: var(--border);
+}
+
+/* The space above a heading separates enough; a rule on top of it is one line too many. */
+.content hr:has(+ h2),
+.content hr:last-child {
+  display: none;
+}
+
+.content main img,
+.content main video {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius);
+}
+
+/* A picture shares the screen with its text. A click shows it in full. */
+.content .checkbox-label {
+  width: fit-content;
+}
+
+.content .checkbox-label:has(> img[src$=".svg"]) {
+  width: min(100%, 72rem);
+}
+
+.content .checkbox-label > img {
+  display: block;
+  max-height: var(--image-height);
+}
+
+.content .checkbox-label > img[src$=".svg"] {
+  width: 100%;
+  max-height: none;
+}
+
+.content main video {
+  display: block;
+  width: 64rem;
+  margin-block: 1.5rem;
+}
+
+.content p:has(> .checkbox-label + .checkbox-label) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 1rem;
+}
+
+.content .checkbox-img:checked ~ .img-wrapper {
+  background: rgba(0, 0, 0, 0.85);
+}
+
+.content .checkbox-img:checked ~ .img-wrapper > img {
+  background: none;
+}
+
+.content main .compare img {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.content main .compare {
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+:not(pre) > code {
+  padding: 0.15em 0.4em;
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  font-size: 0.86em;
+}
+
+pre {
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+}
+
+pre > code.hljs {
+  padding: 1.1em 1.2em;
+}
+
+table {
+  display: block;
+  margin: 1.5em 0;
+  overflow-x: auto;
+  width: fit-content;
+  max-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 0.93em;
+}
+
+table td,
+table th {
+  padding: 0.6em 1em;
+  border: none;
+  border-block-end: 1px solid var(--border);
+  text-align: start;
+}
+
+table thead th {
+  font-weight: 650;
+}
+
+table tbody tr:last-child td {
+  border-block-end: none;
+}
+
+blockquote {
+  margin: 1.5em 0;
+  padding: 0.8em 1.2em;
+  border: 1px solid var(--border);
+  border-inline-start: 3px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+/* A quote right under a picture is its caption. */
+.content p:has(> .checkbox-label) + blockquote:not(.blockquote-tag),
+.content video + blockquote:not(.blockquote-tag),
+.content .compare + blockquote:not(.blockquote-tag) {
+  margin-block: -0.6em 1.5em;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-size: 0.9em;
+}
+
+.blockquote-tag {
+  padding: 0.9em 1.2em;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  border-inline-start-width: 3px;
+  background: var(--surface);
+}
+
+/* Previous and next sit under the text on every screen, not as tall arrows beside it. */
+.nav-wide-wrapper {
+  display: none;
+}
+
+.nav-wrapper {
+  display: flow-root;
+  max-width: var(--content-max-width);
+  margin-inline: auto;
+}
+
+.content a.mobile-nav-chapters {
+  text-decoration: none;
+}
+
+.mobile-nav-chapters {
+  width: auto;
+  padding: 0.5em 1em;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-size: 1em;
+}
+
+.mobile-nav-chapters:hover {
+  border-color: var(--accent);
+}
+
+.mobile-nav-chapters.previous::after {
+  content: " Previous";
+}
+
+.mobile-nav-chapters.next::before {
+  content: "Next ";
+}
+
+/* Welcome page */
+
+.hero {
+  position: relative;
+  margin: 1.5em 0 2.5em;
+  text-align: center;
+}
+
+.hero picture img {
+  width: 100%;
+  border-radius: var(--radius);
+}
+
+.hero h1 {
+  margin: 1.1em 0 0.3em;
+  font-size: clamp(2.2em, 5vw, 3.4em);
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  line-height: 1.08;
+}
+
+.hero .lead {
+  text-wrap: balance;
+  max-width: 40em;
+  margin: 0 auto;
+  font-size: 1.12em;
+  color: var(--muted);
+}
+
+.credit {
+  margin: 3em 0 0;
+  font-size: 0.8em;
+  color: var(--muted);
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.75em;
+  margin: 1.8em 0 0;
+}
+
+.content a.button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  padding: 0.7em 1.3em;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--fg);
+  font-weight: 600;
+  text-decoration: none;
+  transition: border-color 0.15s;
+}
+
+.content a.button:hover {
+  border-color: var(--accent);
+}
+
+.content a.button.primary {
+  border-color: transparent;
+  background: #2f5be0;
+  color: #fff;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 1.1em;
+  margin: 1.5em 0;
+}
+
+.cards.wide {
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+}
+
+.content a.card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--fg);
+  text-decoration: none;
+  transition: border-color 0.15s;
+}
+
+.content a.card:hover {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+}
+
+.content main a.card img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.card strong {
+  display: block;
+  padding: 1.4rem 1.8rem 0.2rem;
+  font-size: 1.02em;
+}
+
+.card span {
+  display: block;
+  padding: 0 1.8rem 1.6rem;
+  color: var(--muted);
+  font-size: 0.9em;
+  line-height: 1.5;
+}
+
+.card .fa-svg {
+  padding: 0;
+  margin: 1.8rem 1.8rem 0;
+  font-size: 1.2em;
+  color: var(--accent);
+}

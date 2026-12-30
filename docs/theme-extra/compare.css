@@ -1,6 +1,8 @@
-/* Before/after slider: two pictures under a range input that sets --split. See the first page for the markup. */
+/* Before and after slider: two pictures under a range input that sets --split. The page has a div with data-before and data-after labels and two images; compare.js adds the rest. */
 .compare {
   position: relative;
+  width: fit-content;
+  max-width: 100%;
   margin: 1.5em 0;
   user-select: none;
   --split: 50%;
@@ -8,12 +10,14 @@
 
 .compare img {
   display: block;
-  width: 100%;
+  max-width: 100%;
+  max-height: var(--image-height);
 }
 
 .compare img:last-of-type {
   position: absolute;
   inset: 0;
+  width: 100%;
   height: 100%;
   clip-path: inset(0 0 0 var(--split));
 }
@@ -56,4 +60,27 @@
 
 .compare input:focus-visible + .handle::after {
   outline: 3px solid #4a90e2;
+}
+
+.compare::before,
+.compare::after {
+  position: absolute;
+  z-index: 1;
+  inset-block-end: 1rem;
+  padding: 0.1em 0.6em;
+  border-radius: 3px;
+  background: #000a;
+  color: #fff;
+  font-size: 1.3rem;
+  pointer-events: none;
+}
+
+.compare::before {
+  content: attr(data-before);
+  left: 1rem;
+}
+
+.compare::after {
+  content: attr(data-after);
+  right: 1rem;
 }

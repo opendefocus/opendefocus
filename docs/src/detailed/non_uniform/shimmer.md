@@ -6,10 +6,12 @@ What sets it apart from a texture on the bokeh shape is that every disc looks di
 ---
 
 ## Example of effect
-The same lights without shimmer (first image) and with it (second image).
+The same lights without shimmer (left) and with it (right).
 
-![Shimmer off](../../assets/shimmer_off.jpg)
-![Shimmer on](../../assets/shimmer_on.jpg)
+<div class="compare" data-before="Off" data-after="On">
+  <img src="../../assets/shimmer_off.jpg" alt="Shimmer off">
+  <img src="../../assets/shimmer_on.jpg" alt="Shimmer on">
+</div>
 
 In motion the bands move slower than the lights, so each disc keeps changing:
 
@@ -35,31 +37,39 @@ No piece of glass is perfectly even. Polishing and moulding leave tiny bumps on 
 ## What do the parameters do?
 ### Amount
 How strong the pattern is, from 0 (none) to 1.
+
 ![Amount at 0.3, 0.6 and 1](../../assets/shimmer_amount.jpg)
 
 ### Color
 How strongly the bands are coloured, from 0 (none) to 1. The brightness of the bands stays the same.
+
 ![Color at 0, 0.6 and 1](../../assets/shimmer_color.jpg)
 
 ### Rainbow
 How far the glass parts the colours. At 0 they are close together, and a band has an orange and a blue side. At 1 it is a full rainbow, from red over yellow and green to violet. The default of 0.5 is in between.
+
 ![Rainbow at 0, 0.5 and 1](../../assets/shimmer_rainbow.jpg)
+
 > With Color at 1. The light of a lamp has to hold a colour to show it: a white light shows the whole rainbow, and an orange lamp hardly any blue.
 
 ### Softness
 The look of the glass, from thin, sharp lines as of worn or scratched glass (0) to broad, soft bands (1). The default of 0.9 shows bands with a hint of the lines.
+
 ![Softness at 0, 0.5 and 1](../../assets/shimmer_softness.jpg)
 
 ### Scale
 The size of the pattern as a share of the frame width. Smaller values give finer and more bands, larger values broader ones. A proxy shows the same pattern as the full-size render.
+
 ![Scale at 0.15, 0.35 and 0.7](../../assets/shimmer_scale.jpg)
 
 ### Angle
 The direction of the bands in degrees.
+
 ![Angle at 0, 25 and 90](../../assets/shimmer_angle.jpg)
 
 ### Seed
 Picks another part of the pattern. The same seed always gives the same image, so a frame looks the same every time it renders.
+
 ![Seeds 0, 1 and 2](../../assets/shimmer_seed.jpg)
 
 ---

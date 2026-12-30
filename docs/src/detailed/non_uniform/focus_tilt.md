@@ -4,10 +4,12 @@ Focus tilt lets the plane of focus lean. One side of the frame then focuses clos
 ---
 
 ## Example of effect
-A tiled square, focused halfway. Without focus tilt (first image) the blur grows to both sides of the focus. With it (second image) the plane of focus lies on the floor: every tile is sharp, and the posts melt away towards the top.
+A tiled square, focused halfway. Without focus tilt (left) the blur grows to both sides of the focus. With it (right) the plane of focus lies on the floor: every tile is sharp, and the posts melt away towards the top.
 
-![Focus tilt off](../../assets/focus_tilt_off.jpg)
-![Focus tilt on](../../assets/focus_tilt_on.jpg)
+<div class="compare" data-before="Off" data-after="On">
+  <img src="../../assets/focus_tilt_off.jpg" alt="Focus tilt off">
+  <img src="../../assets/focus_tilt_on.jpg" alt="Focus tilt on">
+</div>
 
 ---
 

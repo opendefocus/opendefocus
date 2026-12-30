@@ -19,6 +19,7 @@ The **Filter Type** parameter defines the shape creation. The plugin offers four
 
 #### Blade
 When Blade is selected, the number of blades is set by the **Blades** parameter (3 to 16 on the slider, default 5). Blades is greyed out for Disc, Simple and Image. The sharpness is defined by the **Curvature** parameter (default 0.5). Setting a value to 1 will make it entirely circular. Setting the value to 0 will make the corners sharp.
+
 ![Sharp](../assets/sharp.jpg)
 ![Circular](../assets/circular.jpg)
 > Curvature comparison, curvature 0 and curvature 1

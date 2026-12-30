@@ -10,10 +10,12 @@ Spherical aberration is an artifact of lenses whose edge focuses light at a diff
 ---
 
 ## Example of effect
-The same lights behind the focus without spherical aberration (first image) and with an **Amount** of 0.7 (second image).
+The same lights behind the focus without spherical aberration (left) and with an **Amount** of 0.7 (right).
 
-![Spherical aberration off](../../assets/spherical_aberration_off.jpg)
-![Spherical aberration on](../../assets/spherical_aberration_on.jpg)
+<div class="compare" data-before="Off" data-after="On">
+  <img src="../../assets/spherical_aberration_off.jpg" alt="Spherical aberration off">
+  <img src="../../assets/spherical_aberration_on.jpg" alt="Spherical aberration on">
+</div>
 
 ---
 
