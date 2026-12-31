@@ -1,9 +1,14 @@
 //! Background image processing for the UI: loads inputs, samples the depth for
 //! focus picking, and runs renders against a cached `OpenDefocusRenderer`.
 
-#[cfg(not(target_arch = "wasm32"))]
-use std::path::PathBuf;
+/// Depth from the file of the image.
+mod exr_depth;
+
+#[cfg(target_arch = "wasm32")]
+use std::io::Cursor;
 use std::time::Duration;
+#[cfg(not(target_arch = "wasm32"))]
+use std::{fs::File, io::BufReader, path::PathBuf};
 use web_time::Instant;
 
 /// Path of an input file on native targets.
@@ -16,7 +21,8 @@ pub type InputFile = ();
 use crate::samples::Sample;
 use anyhow::{Context, Result, ensure};
 use eframe::egui::ColorImage;
-use image::{ColorType, DynamicImage, Rgba32FImage};
+use exr_depth::ExrDepth;
+use image::{ColorType, DynamicImage, ImageFormat, Rgba32FImage};
 use image_ndarray::prelude::ImageArray;
 use ndarray::{Array2, Array3, s};
 use opendefocus::{
@@ -41,7 +47,7 @@ pub enum Job {
         /// Row of the picked pixel.
         y: usize,
     },
-    /// Load an image file as the new source, clearing any depth map.
+    /// Load an image file as the new source, with the depth in that file instead of any earlier depth map.
     Image(InputFile),
     /// Load a depth map for the current image; only its red channel is used.
     Depth(InputFile),
@@ -62,6 +68,17 @@ pub enum Job {
         /// Pixel rectangle to render, or the whole image when `None`.
         region: Option<IVector4>,
     },
+}
+
+/// The depth in the file of an image.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ImageDepth {
+    /// The file has no depth.
+    Absent,
+    /// The depth was loaded; carries the name of its channel.
+    Loaded(String),
+    /// The file has depth that cannot be used; carries the reason.
+    Unusable(String),
 }
 
 /// Result of a [`Job`], ready for the UI to display.
@@ -92,6 +109,8 @@ pub enum Output {
         name: String,
         /// Preview of the loaded image.
         preview: ColorImage,
+        /// Whether the file came with depth.
+        depth: ImageDepth,
     },
     /// A depth map was loaded; carries its display name.
     Depth(String),
@@ -150,12 +169,23 @@ pub struct Processor {
     renderer: Option<(RendererKey, OpenDefocusRenderer, String)>,
 }
 
+/// What to read from a file.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Contents {
+    /// Only the picture.
+    Picture,
+    /// The picture, and the depth when the file has it.
+    PictureAndDepth,
+}
+
 /// An image file as pixels.
 struct Decoded {
     /// Pixels as height x width x 4 RGBA.
     pixels: Array3<f32>,
     /// Whether the file holds linear light, as float files do, and not values made for a display.
     linear: bool,
+    /// Depth from the same file, if it has any and it was asked for, or why it could not be read.
+    depth: Result<Option<ExrDepth>>,
 }
 
 /// Returns linear light as the value that shows it on an sRGB display.
@@ -182,7 +212,7 @@ fn preview(image: &Array3<f32>, linear: bool) -> Result<ColorImage> {
     ))
 }
 
-/// Reads an image file from disk and decodes it, returning its pixels and display name.
+/// Reads the `contents` of an image file from disk and decodes them, returning them with the display name.
 ///
 /// # Errors
 ///
@@ -192,12 +222,19 @@ fn preview(image: &Array3<f32>, linear: bool) -> Result<ColorImage> {
     clippy::unused_async,
     reason = "same signature as the wasm loader, which awaits the file dialog"
 )]
-async fn load(path: &InputFile) -> Result<Option<(Decoded, String)>> {
+async fn load(path: &InputFile, contents: Contents) -> Result<Option<(Decoded, String)>> {
     let image = image::open(path).with_context(|| format!("Could not load {}", path.display()))?;
-    Ok(Some((decode(&image)?, path.display().to_string())))
+    let mut decoded = decode(&image)?;
+    let is_exr = ImageFormat::from_path(path).is_ok_and(|format| format == ImageFormat::OpenExr);
+    if contents == Contents::PictureAndDepth && is_exr {
+        decoded.depth = File::open(path)
+            .map_err(Into::into)
+            .and_then(|file| exr_depth::read(BufReader::new(file)));
+    }
+    Ok(Some((decoded, path.display().to_string())))
 }
 
-/// Opens the browser file picker and decodes the chosen file.
+/// Opens the browser file picker and decodes the `contents` of the chosen file.
 ///
 /// Returns `None` when the picker is dismissed.
 ///
@@ -205,7 +242,7 @@ async fn load(path: &InputFile) -> Result<Option<(Decoded, String)>> {
 ///
 /// Returns an error if the chosen file cannot be decoded.
 #[cfg(target_arch = "wasm32")]
-async fn load(_: &InputFile) -> Result<Option<(Decoded, String)>> {
+async fn load(_: &InputFile, contents: Contents) -> Result<Option<(Decoded, String)>> {
     let Some(file) = rfd::AsyncFileDialog::new()
         .add_filter(
             "Images",
@@ -220,7 +257,12 @@ async fn load(_: &InputFile) -> Result<Option<(Decoded, String)>> {
     let bytes = file.read().await;
     let image =
         image::load_from_memory(&bytes).with_context(|| format!("Could not load {name}"))?;
-    Ok(Some((decode(&image)?, name)))
+    let mut decoded = decode(&image)?;
+    let is_exr = image::guess_format(&bytes).is_ok_and(|format| format == ImageFormat::OpenExr);
+    if contents == Contents::PictureAndDepth && is_exr {
+        decoded.depth = exr_depth::read(Cursor::new(&bytes));
+    }
+    Ok(Some((decoded, name)))
 }
 
 /// Converts a decoded image into height x width x 4 float RGBA values.
@@ -236,7 +278,11 @@ fn decode(image: &DynamicImage) -> Result<Decoded> {
         pixels.iter().all(|v| v.is_finite()),
         "Image contains NaN or infinity"
     );
-    Ok(Decoded { pixels, linear })
+    Ok(Decoded {
+        pixels,
+        linear,
+        depth: Ok(None),
+    })
 }
 
 /// Checks that `depth` matches the height and width of `image` and holds only finite values.
@@ -254,6 +300,24 @@ fn validate_depth(image: &Array3<f32>, depth: &Array2<f32>) -> Result<()> {
         "Depth contains NaN or infinity"
     );
     Ok(())
+}
+
+/// Returns the `depth` that was read with `image` when it can be used, and what to tell about it. The image opens
+/// without it otherwise, as the colour is fine.
+fn usable_depth(
+    image: &Array3<f32>,
+    depth: Result<Option<ExrDepth>>,
+) -> (Option<Array2<f32>>, ImageDepth) {
+    let checked = depth.and_then(|depth| {
+        depth
+            .map(|depth| validate_depth(image, &depth.values).map(|()| depth))
+            .transpose()
+    });
+    match checked {
+        Ok(None) => (None, ImageDepth::Absent),
+        Ok(Some(depth)) => (Some(depth.values), ImageDepth::Loaded(depth.channel)),
+        Err(error) => (None, ImageDepth::Unusable(format!("{error:#}"))),
+    }
 }
 
 impl Processor {
@@ -296,22 +360,27 @@ impl Processor {
             }
             Job::Sample(sample) => self.load_sample(sample),
             Job::Image(path) => {
-                let loaded = load(&path).await?;
+                let loaded = load(&path, Contents::PictureAndDepth).await?;
                 #[cfg(target_arch = "wasm32")]
                 if loaded.is_none() {
                     return Ok(Output::Cancelled);
                 }
                 let (image, name) = loaded.context("File selection cancelled")?;
                 let preview = preview(&image.pixels, image.linear)?;
+                let (values, depth) = usable_depth(&image.pixels, image.depth);
                 self.image = Some(image.pixels);
                 self.linear = image.linear;
-                self.depth = None;
-                Ok(Output::Image { name, preview })
+                self.depth = values;
+                Ok(Output::Image {
+                    name,
+                    preview,
+                    depth,
+                })
             }
             Job::Depth(path) => {
                 let image = self.image.as_ref().context("Load an image first")?;
                 // Use the red channel verbatim; luminance conversion changes depth values.
-                let loaded = load(&path).await?;
+                let loaded = load(&path, Contents::Picture).await?;
                 #[cfg(target_arch = "wasm32")]
                 if loaded.is_none() {
                     return Ok(Output::Cancelled);
@@ -327,7 +396,7 @@ impl Processor {
                 Ok(Output::DepthCleared)
             }
             Job::Filter(path) => {
-                let loaded = load(&path).await?;
+                let loaded = load(&path, Contents::Picture).await?;
                 #[cfg(target_arch = "wasm32")]
                 if loaded.is_none() {
                     return Ok(Output::Cancelled);
@@ -341,7 +410,7 @@ impl Processor {
                 Ok(Output::FilterCleared)
             }
             Job::LensDirt(path) => {
-                let loaded = load(&path).await?;
+                let loaded = load(&path, Contents::Picture).await?;
                 #[cfg(target_arch = "wasm32")]
                 if loaded.is_none() {
                     return Ok(Output::Cancelled);

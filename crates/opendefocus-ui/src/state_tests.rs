@@ -2,6 +2,7 @@
 //! worker send failures, and which focus or filter actions are available.
 
 use super::*;
+use crate::processing::ImageDepth;
 
 /// Builds a viewer whose worker channels stay open; the job receiver is returned so tests can read sent jobs.
 fn viewer() -> (Viewer, Receiver<Job>) {
@@ -294,4 +295,50 @@ fn the_rainy_night_comes_with_its_lens() {
     let camera = coc.camera_data.expect("a camera");
     assert_eq!(camera.resolution.width, 1280);
     assert!(settings.post.wet_lens.enable);
+}
+
+/// Checks that an image with depth in its file switches to Depth mode, that the reason for unusable depth stays after a
+/// render but gives way to an error, and that the next image or depth map clears it.
+#[test]
+fn an_image_brings_its_own_depth_or_says_why_not() {
+    let ctx = egui::Context::default();
+    let (mut viewer, _input) = viewer();
+    let image = |depth| {
+        Ok(Output::Image {
+            name: "shot.exr".into(),
+            preview: egui::ColorImage::new([2, 2], vec![egui::Color32::BLACK; 4]),
+            depth,
+        })
+    };
+    viewer.apply_result(&ctx, image(ImageDepth::Loaded("Z".into())));
+    assert_eq!(viewer.depth_name.as_deref(), Some("Z in the image"));
+    assert_eq!(viewer.settings.defocus.defocus_mode(), DefocusMode::Depth);
+    assert!(viewer.can_pick_focus());
+
+    for next in [
+        image(ImageDepth::Absent),
+        Ok(Output::Depth("depth.exr".into())),
+    ] {
+        viewer.apply_result(&ctx, image(ImageDepth::Unusable("it is infinite".into())));
+        assert_eq!(viewer.depth_name, None);
+        assert_eq!(viewer.settings.defocus.defocus_mode(), DefocusMode::Twod);
+        viewer.visible_region = Some(IVector4 {
+            x: 0,
+            y: 0,
+            z: 2,
+            w: 2,
+        });
+        viewer.render();
+        assert_eq!(viewer.problem(), None);
+        viewer.busy = false;
+        assert_eq!(
+            viewer.problem(),
+            Some("Opened without its depth: it is infinite")
+        );
+        viewer.error = Some("Rendering failed".into());
+        assert_eq!(viewer.problem(), Some("Rendering failed"));
+        viewer.error = None;
+        viewer.apply_result(&ctx, next);
+        assert_eq!(viewer.problem(), None);
+    }
 }

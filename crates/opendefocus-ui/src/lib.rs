@@ -4,6 +4,8 @@
 
 /// Settings panels for the viewer controls.
 mod controls;
+/// The depth of the image.
+mod depth;
 /// Zoom, pan and pixel mapping for the displayed image.
 mod image_view;
 /// Background job processing: file loading, focus sampling and renders.
@@ -153,6 +155,8 @@ struct Viewer {
     image_name: String,
     /// Display name of the loaded depth map, if any.
     depth_name: Option<String>,
+    /// Why the depth in the file of the image is not used, if so.
+    depth_problem: Option<String>,
     /// Display name of the loaded bokeh filter image, if any.
     filter_name: Option<String>,
     /// Display name of the loaded image of the dirt on the lens, if any.
@@ -320,6 +324,7 @@ impl Viewer {
             filter_preview: None,
             image_name: String::new(),
             depth_name: None,
+            depth_problem: None,
             filter_name: None,
             lens_dirt_name: None,
             status: "Load an image to begin".into(),
@@ -475,18 +480,15 @@ impl Viewer {
             }) => {
                 self.apply_sample(ctx, sample, preview, maximum);
             }
-            Ok(Output::Image { name, preview }) => {
+            Ok(Output::Image {
+                name,
+                preview,
+                depth,
+            }) => {
                 self.set_image(ctx, name, preview);
+                self.set_image_depth(depth);
             }
-            Ok(Output::Depth(name)) => {
-                self.depth_name = Some(name);
-                self.settings.defocus.set_defocus_mode(DefocusMode::Depth);
-                self.settings.defocus.use_direct_math = false;
-                self.settings.defocus.circle_of_confusion.math = 1;
-                self.focus_position = None;
-                self.focus_pending = false;
-                self.mark_dirty();
-            }
+            Ok(Output::Depth(name)) => self.set_depth(name),
             Ok(Output::DepthCleared) => {
                 self.depth_name = None;
                 self.settings.defocus.set_defocus_mode(DefocusMode::Twod);
@@ -658,6 +660,7 @@ impl Viewer {
         self.filter_preview = None;
         self.image_name = name;
         self.depth_name = None;
+        self.depth_problem = None;
         self.settings.defocus.set_defocus_mode(DefocusMode::Twod);
         self.settings.defocus.use_direct_math = false;
         self.settings.defocus.circle_of_confusion.math = 1;
@@ -710,7 +713,7 @@ impl eframe::App for Viewer {
             &self.status,
             self.dirty,
             self.activity(),
-            self.error.as_deref(),
+            self.problem(),
             self.newer.get().map(String::as_str),
         );
         self.controls_panel(ui, compact);
