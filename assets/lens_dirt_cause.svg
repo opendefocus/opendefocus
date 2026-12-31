@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 420" font-family="Helvetica, Arial, sans-serif" font-size="17" role="img" aria-label="Light from two lamps passes different specks of dirt on the glass, so their bokeh discs show different marks">
+<rect width="920" height="420" rx="8" fill="#ffffff"/>
+<path d="M60 110 L560 130 L720 265 L800 332 V243 L720 265 L560 310 Z" fill="#d9822b" fill-opacity=".16"/>
+<path d="M60 330 L560 130 L720 175 L800 197 V107 L720 175 L560 310 Z" fill="#2f7fc1" fill-opacity=".16"/>
+<path d="M60 110 L560 130 L800 332 M60 110 L560 310 L800 243" fill="none" stroke="#d9822b" stroke-width="2"/>
+<path d="M60 330 L560 130 L800 197 M60 330 L560 310 L800 107" fill="none" stroke="#2f7fc1" stroke-width="2"/>
+<rect x="352" y="86" width="20" height="268" rx="4" fill="#9fb8c8" fill-opacity=".55" stroke="#5d7a8c" stroke-width="2"/>
+<path d="M340 122 V230" stroke="#d9822b" stroke-width="7" stroke-linecap="round"/>
+<path d="M384 210 V318" stroke="#2f7fc1" stroke-width="7" stroke-linecap="round"/>
+<circle cx="352" cy="150" r="6" fill="#333333"/><circle cx="352" cy="218" r="5" fill="#333333"/><circle cx="352" cy="290" r="7" fill="#333333"/><ellipse cx="560" cy="220" rx="20" ry="112" fill="#c9dbe6" fill-opacity=".7" stroke="#5d7a8c" stroke-width="2"/>
+<path d="M800 80 V360" stroke="#333333" stroke-width="4"/>
+<circle cx="60" cy="110" r="10" fill="#d9822b"/><circle cx="60" cy="330" r="10" fill="#2f7fc1"/>
+<circle cx="850" cy="287" r="45" fill="#d9822b" fill-opacity=".3"/><circle cx="838" cy="307" r="6" fill="#333333"/><circle cx="858" cy="255" r="5" fill="#333333"/><circle cx="850" cy="287" r="45" fill="none" stroke="#d9822b" stroke-width="2"/>
+<circle cx="850" cy="152" r="45" fill="#2f7fc1" fill-opacity=".3"/><circle cx="858" cy="187" r="5" fill="#333333"/><circle cx="846" cy="132" r="7" fill="#333333"/><circle cx="850" cy="152" r="45" fill="none" stroke="#2f7fc1" stroke-width="2"/>
+<g fill="#333333" text-anchor="middle"><text x="62" y="86">Lamp A</text><text x="62" y="366">Lamp B</text><text x="362" y="392">Dirty glass</text><text x="560" y="392">Lens</text><text x="800" y="392">Sensor</text><text x="850" y="66">Bokeh</text></g>
+</svg>
