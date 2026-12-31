@@ -42,17 +42,23 @@ Float images (EXR, HDR, float TIFF) hold linear light, so the viewer shows them 
 the sRGB curve. Other images are shown as they are.
 
 1. Load an image (PNG, JPEG, TIFF, EXR, or HDR).
-2. Optionally load a depth image of exactly the same dimensions. The red channel
+2. An EXR that also holds depth, in a channel named `Z` or `depth.Z`, opens with it
+   in Depth mode. The depth may be in the part of the picture or in a part of its own. A `Z`
+   next to an `X` and a `Y` is a vector, such as a position, and is not used. Depth with
+   infinite values cannot be used: the image then opens without it and the status bar says why.
+   Deep files are not supported.
+3. Optionally load a depth image of exactly the same dimensions, for example when
+   the image has no depth of its own. The red channel
    is used unchanged, including floating-point and signed EXR values. Select
    Real, 1/Z, or Direct math to match the depth source. Loading a new source
    image clears depth. A failed load preserves the previous inputs.
-   Loading a depth file or bundled sample resets math to 1/Z.
-3. Adjust sliders or type numeric values. Auto render waits until you release
+   Loading depth or a bundled sample resets math to 1/Z.
+4. Adjust sliders or type numeric values. Auto render waits until you release
    the mouse; disable it to make several changes and render manually.
-4. Scroll over the viewer to zoom around the cursor. Drag with the middle mouse
+5. Scroll over the viewer to zoom around the cursor. Drag with the middle mouse
    button to pan. **Fit** centers the whole image; **1:1** resets to pixel size.
    Use Show original to compare the input.
-5. In depth mode, a small focus dot stays visible in the image. For Real or 1/Z
+6. In depth mode, a small focus dot stays visible in the image. For Real or 1/Z
    depth, drag it or click the image to set the focal plane from that pixel's raw
    depth value. This works in fit and scrolled
    zoomed and panned views. Auto render updates the result; with it disabled,
