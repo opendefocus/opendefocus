@@ -295,14 +295,15 @@ impl WgpuRunner {
             // The turn of this render comes first: the one it waits for would otherwise wait for the turn of its band.
             let mut submit = || {
                 drop(band_turn.take());
-                band_turn = self.take_band_turn();
+                band_turn = self.take_band_turn()?;
                 started = cfg!(not(target_arch = "wasm32")).then(Instant::now);
                 self.submit_band(pipelines, bindings, width, (first_row, rows));
+                Ok(())
             };
             if first_row == 0 {
                 turn.take(submit)?;
             } else {
-                submit();
+                submit()?;
             }
             let band = first_row;
             first_row += rows;

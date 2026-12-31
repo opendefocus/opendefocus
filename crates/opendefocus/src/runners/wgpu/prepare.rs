@@ -161,7 +161,10 @@ impl WgpuRunner {
         let mut encoder = self.next_stage(encoder, "Adaptive summary encoder")?;
         let summary = self.encode_summary(&mut encoder, &pixels, size, origin, max_radius_px)?;
         let host = read_layers.then(|| self.encode_layer_readback(&mut encoder, &pixels));
-        turn.take(|| encoder.submit())?;
+        turn.take(|| {
+            encoder.submit();
+            Ok(())
+        })?;
         self.wait_for_gpu()?;
         let features = features.read().await?;
         let summary = summary.read().await?;

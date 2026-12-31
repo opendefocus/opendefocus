@@ -81,8 +81,9 @@ The size is a share of `settings.render.resolution.x`, so proxies and ROIs match
   are sized by the pixels that they gather. The half-size and the exact render of Unified take turns
   per band (`take_band_turn`), as two bands at once took up to ten times as long as
   each alone; a render takes its `Turn` before the turn of its band, or both wait
-  for each other. What is left are single pixels at depth edges that read 80 ms of
-  the trees: no smaller band makes those shorter.
+  for each other. A render that got its turn first looks whether it has to stop: the
+  other one often hands it over because it stops too. What is left are single pixels
+  at depth edges that read 80 ms of the trees: no smaller band makes those shorter.
 - Generated filter preview requires both `filter.preview` and `BokehCreator`
   mode. A stale flag in Image mode still requires the custom aperture. Generated
   bokeh aspect zero is valid; Image mode ignores that aspect setting. Preview

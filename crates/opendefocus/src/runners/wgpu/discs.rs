@@ -302,7 +302,7 @@ impl WgpuRunner {
             depth_step: depths.step,
             padding: [0.0; 3],
         };
-        let turn = self.take_band_turn();
+        let turn = self.take_band_turn()?;
         for first in (0..discs.len()).step_by(MEASURED_DISCS) {
             let count = MEASURED_DISCS.min(discs.len() - first) as u32;
             let first = first as u32;
@@ -335,7 +335,7 @@ impl WgpuRunner {
                 return Err(Error::AdaptiveCancelled);
             }
             let mut layers = Vec::with_capacity(bands.len());
-            let turn = self.take_band_turn();
+            let turn = self.take_band_turn()?;
             for band in bands {
                 let [area_rows, area_columns] = &tiles.area;
                 let first_row = area_rows.start + band.start * TILE;

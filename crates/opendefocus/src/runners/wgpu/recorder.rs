@@ -12,6 +12,11 @@ const COUNT_BYTES: u64 = std::mem::size_of::<u32>() as u64;
 /// Time between two looks at the abort flag while a render with short stops waits.
 const STOP_INTERVAL: std::time::Duration = std::time::Duration::from_millis(1);
 
+/// Number of submissions so far, of all runners, so that a test can tell whether a render still submits work.
+#[cfg(test)]
+pub(super) static SUBMISSIONS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 /// Result of mapping a buffer for reading.
 type Mapped = std::result::Result<(), wgpu::BufferAsyncError>;
 
@@ -224,6 +229,8 @@ impl PassRecorder<'_> {
                 super::complete_readback(sender, result);
             });
         let index = self.runner.queue.submit([self.encoder.finish()]);
+        #[cfg(test)]
+        SUBMISSIONS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.runner.unchecked_passes.lock().push(SubmittedPasses {
             index,
             recorded: self.recorded,

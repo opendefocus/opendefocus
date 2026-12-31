@@ -29,8 +29,9 @@ impl Turn {
     /// Runs `submit`, which submits one stage, when it is this render's turn.
     ///
     /// # Errors
-    /// Returns `AdaptiveCancelled` when the caller asked to stop while this render waited for its turn.
-    pub(super) fn take(&self, submit: impl FnOnce()) -> Result<()> {
+    /// Returns `AdaptiveCancelled` when the caller asked to stop while this render waited for its turn, or the error of
+    /// `submit`.
+    pub(super) fn take(&self, submit: impl FnOnce() -> Result<()>) -> Result<()> {
         if let Self::Second(submitted) = self {
             // An error means that the first render ended, and nobody is left to wait for.
             submitted
@@ -40,7 +41,7 @@ impl Turn {
                 .ok();
             stop_if_aborted()?;
         }
-        submit();
+        submit()?;
         if let Self::First(submitted) = self {
             // An error means that the second render ended, and nobody is left to tell.
             submitted.send(()).ok();
@@ -63,12 +64,22 @@ mod tests {
             scope.spawn(|| {
                 for stage in ["first 1", "first 2"] {
                     std::thread::sleep(std::time::Duration::from_millis(5));
-                    first.take(|| order.lock().unwrap().push(stage)).unwrap();
+                    first
+                        .take(|| {
+                            order.lock().unwrap().push(stage);
+                            Ok(())
+                        })
+                        .unwrap();
                 }
                 drop(first);
             });
             for stage in ["second 1", "second 2", "second 3"] {
-                second.take(|| order.lock().unwrap().push(stage)).unwrap();
+                second
+                    .take(|| {
+                        order.lock().unwrap().push(stage);
+                        Ok(())
+                    })
+                    .unwrap();
             }
         });
         let order = order.into_inner().unwrap();
