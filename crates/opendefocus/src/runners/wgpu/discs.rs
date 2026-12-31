@@ -37,6 +37,8 @@ const BAND_WEIGHTS: usize = 1 << 24;
 const BANDS_AT_ONCE: usize = 4;
 /// Discs that one submission measures at most, for the same reason as [`BAND_WEIGHTS`].
 const MEASURED_DISCS: usize = 256;
+/// Share of [`BAND_WEIGHTS`] in a band when the render has to stop soon.
+const SHORT_BAND_SHARE: usize = 4;
 
 /// One bright disc, as the shader stores it (`Disc`).
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -177,9 +179,8 @@ impl Tiles {
         }
     }
 
-    /// Returns the rows of tiles per band: as many as need at most [`BAND_WEIGHTS`] weights and `most` pixels, at least
-    /// one.
-    fn bands(&self, most: usize) -> Vec<Range<usize>> {
+    /// Returns the rows of tiles per band: as many as need at most `heaviest` weights and `most` pixels, at least one.
+    fn bands(&self, heaviest: usize, most: usize) -> Vec<Range<usize>> {
         let rows = self.area[0].len().div_ceil(TILE);
         let weights = |row: usize| {
             let [start, end] = [row, row + 1].map(|row| self.lists[row * self.columns] as usize);
@@ -191,7 +192,7 @@ impl Tiles {
             work += weights(row);
             match bands.last_mut() {
                 Some(band)
-                    if work <= BAND_WEIGHTS
+                    if work <= heaviest
                         && (row + 1 - band.start) * TILE * self.area[1].len() <= most =>
                 {
                     band.end = row + 1;
@@ -301,6 +302,7 @@ impl WgpuRunner {
             depth_step: depths.step,
             padding: [0.0; 3],
         };
+        let turn = self.take_band_turn()?;
         for first in (0..discs.len()).step_by(MEASURED_DISCS) {
             let count = MEASURED_DISCS.min(discs.len() - first) as u32;
             let first = first as u32;
@@ -321,11 +323,19 @@ impl WgpuRunner {
         let lists = self.storage_buffer("Disc tiles", bytemuck::cast_slice(&tiles.lists));
         let limits = self.device.limits();
         let pixels = limits.max_storage_buffer_binding_size / (COLORS * size_of::<f32>()) as u64;
-        for bands in tiles.bands(pixels as usize).chunks(BANDS_AT_ONCE) {
+        self.end_stage()?;
+        drop(turn);
+        let (heaviest, at_once) = if self.short_stops {
+            (BAND_WEIGHTS / SHORT_BAND_SHARE, 1)
+        } else {
+            (BAND_WEIGHTS, BANDS_AT_ONCE)
+        };
+        for bands in tiles.bands(heaviest, pixels as usize).chunks(at_once) {
             if get_aborted() {
                 return Err(Error::AdaptiveCancelled);
             }
             let mut layers = Vec::with_capacity(bands.len());
+            let turn = self.take_band_turn()?;
             for band in bands {
                 let [area_rows, area_columns] = &tiles.area;
                 let first_row = area_rows.start + band.start * TILE;
@@ -374,6 +384,7 @@ impl WgpuRunner {
                 ));
             }
             self.wait_for_gpu()?;
+            drop(turn);
             for (part, layer) in layers {
                 layer
                     .read(|layer| add_layer(render.slice_mut(part), bytemuck::cast_slice(layer)))
@@ -591,10 +602,13 @@ mod tests {
                 }
             }
         }
-        let whole = tiles.bands(usize::MAX);
+        let whole = tiles.bands(BAND_WEIGHTS, usize::MAX);
         assert_eq!((whole.len(), &whole[0]), (1, &(0..11)));
-        assert_eq!(tiles.bands(480 * TILE * 4), [0..4, 4..8, 8..11]);
-        assert_eq!(tiles.bands(1).len(), 11);
+        assert_eq!(
+            tiles.bands(BAND_WEIGHTS, 480 * TILE * 4),
+            [0..4, 4..8, 8..11]
+        );
+        assert_eq!(tiles.bands(BAND_WEIGHTS, 1).len(), 11);
     }
 
     #[test]

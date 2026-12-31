@@ -110,6 +110,7 @@ mod water_tests;
 /// Hardware tests of the wet lens.
 mod wet_lens_tests;
 
+use crate::abort::stop_if_aborted;
 use crate::datamodel::{
     Settings,
     defocus::DefocusMode,
@@ -428,10 +429,12 @@ async fn render_picture(
     if render_adaptive_preview(runner, settings, image.view_mut(), Some(coc.view())).await? {
         return Ok(());
     }
+    stop_if_aborted()?;
     let mut source = SourceFrame { rgba, coc };
     highlight_boost::apply(settings, &mut source)?;
     let (frame, source) =
         frame_edge::extend(frame, source, settings, validated_max_radius(settings)?);
+    stop_if_aborted()?;
     if half::applies(settings, &frame, &source.coc) {
         return exact_regions::render_fast(
             runner,

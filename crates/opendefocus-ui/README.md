@@ -47,8 +47,8 @@ the sRGB curve. Other images are shown as they are.
    Real, 1/Z, or Direct math to match the depth source. Loading a new source
    image clears depth. A failed load preserves the previous inputs.
    Loading a depth file or bundled sample resets math to 1/Z.
-3. Adjust sliders or type numeric values. Auto render waits until you release
-   the mouse; disable it to make several changes and render manually.
+3. Adjust sliders or type numeric values. Auto render follows every
+   change; disable it to make several changes and render manually.
 4. Scroll over the viewer to zoom around the cursor. Drag with the middle mouse
    button to pan. **Fit** centers the whole image; **1:1** resets to pixel size.
    Use Show original to compare the input.
@@ -74,16 +74,22 @@ Nuke and can be rendered without loading a source or depth image.
 A cropped custom filter image can also be loaded. Non-uniform controls start
 with a list of lens presets, which sets the Bokeh, Non-uniform and Post tabs at once. They expose
 catseye, astigmatism, barndoors, axial aberration, their inversions, and the
-screen-space center. The Post tab exposes water drops, wet lens, lateral chromatic aberration, diffusion, bloom and vignetting. The quality choice is Fast (sampled gather: fastest, approximate) or Accurate (exact source-pixel integration: slowest, highest precision) and applies to all groups; the viewer starts on Accurate. The viewer renders through WGPU.
+screen-space center. The Post tab exposes water drops, wet lens, lateral chromatic aberration, diffusion, bloom and vignetting. The quality choice is Fast (sampled gather: fastest, approximate) or Accurate (exact source-pixel integration: slowest, highest precision) and applies to all groups; the viewer starts on Fast, shown as Unified. The viewer renders through WGPU.
 
-Rendering updates the viewer progressively as each horizontal stripe completes.
-During rendering, a thin white line marks the bottom of the latest completed
-stripe; it disappears when the render completes.
-Stripe height uses the same automatic library policy as Nuke; there is no extra
-control. Each stripe samples the original full-resolution float image with the
-padding required by the renderer. Processing is limited to the visible area;
-zooming and panning automatically refresh newly exposed regions after navigation
-settles, including when Auto render is off. Fit view renders the full image.
+Every change shows at once, and the picture gets better while nothing changes:
+
+1. **Draft**: Unified at 1/2, 1/4 or 1/8 of the size. The size follows the time that the last draft took. A small
+   image that is fast enough at full size has no draft.
+2. **Unified** at full size, 150 ms after the last change.
+3. **Accurate**, when that is the chosen quality, in tiles from the pointer outward, or from the focus point.
+
+The status bar starts with the step on screen. A change stops step 2 or 3 and starts again with a draft. After the last
+step nothing renders. The final picture is that of a normal render in the chosen quality. **Render** skips the steps and
+renders once as a whole, to measure the time. The views of the lens and the focus have a single step.
+
+Each part samples the original full-resolution float image with the padding required by the renderer. Processing is limited to the visible area;
+zooming and panning automatically refresh newly exposed regions, including when
+Auto render is off, and a part that is finished already is not rendered again. Fit view renders the full image.
 An entirely offscreen image does not render. Filter preview uses one full-image
 pass to preserve its shape.
 
@@ -92,8 +98,8 @@ is reused across renders. The fixed-height status bar shows
 progress, the actual GPU device, elapsed milliseconds, and
 megapixels/second. Timing sums the library's `render_stripe` calls, including
 preprocessing and GPU transfers; loading, input copies, device initialization and
-display conversion are excluded. Progressive rendering can take longer overall
-while providing earlier updates. Filter/focal-plane previews measure their preview
+display conversion are excluded. The time of a draft includes its display conversion.
+Tiles take longer overall than a render in one go, but show earlier. Filter/focal-plane previews measure their preview
 path, so switch them off when comparing convolution performance.
 
 The viewer displays values clamped to 8-bit RGBA; it does not provide Nuke's

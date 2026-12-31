@@ -58,6 +58,18 @@ impl OpenDefocusRenderer {
         }
     }
 
+    /// Returns this renderer for renders that have to stop soon after [`crate::abort::set_aborted`], such as the ones
+    /// that an interactive host drops when a setting changes.
+    ///
+    /// The pictures are the same, but take longer: the GPU finishes all work that it was given, so it gets less at a time.
+    #[must_use]
+    pub fn with_short_stops(&self) -> Self {
+        Self {
+            #[cfg(feature = "wgpu")]
+            runner: self.runner.with_short_stops(),
+        }
+    }
+
     /// Returns this renderer with `image` as the dirt on the front of its lens, for settings that enable lens dirt.
     ///
     /// The image is rows by columns by channels and shows what the glass lets through: white is clean, black blocks the

@@ -73,6 +73,17 @@ The size is a share of `settings.render.resolution.x`, so proxies and ROIs match
   one for the process; the plugin can use it because its instances take turns
   (`opendefocus-ofx/src/render/turn.rs`). It asks the host on the thread the host
   called and renders on another.
+- `OpenDefocusRenderer::with_short_stops` is for renders that a host may drop at any
+  moment. The GPU finishes what was submitted, so these submit less at a time and
+  wait for each part; the pictures are the same. The viewer uses it for the steps
+  that a change stops: at 4K the longest parts took 90 to 740 ms, and now most take
+  under 30 ms, while Accurate as a whole takes up to 45% longer. Its gather bands
+  are sized by the pixels that they gather. The half-size and the exact render of Unified take turns
+  per band (`take_band_turn`), as two bands at once took up to ten times as long as
+  each alone; a render takes its `Turn` before the turn of its band, or both wait
+  for each other. A render that got its turn first looks whether it has to stop: the
+  other one often hands it over because it stops too. What is left are single pixels
+  at depth edges that read 80 ms of the trees: no smaller band makes those shorter.
 - Generated filter preview requires both `filter.preview` and `BokehCreator`
   mode. A stale flag in Image mode still requires the custom aperture. Generated
   bokeh aspect zero is valid; Image mode ignores that aspect setting. Preview
@@ -597,6 +608,13 @@ The old RustGPU-to-WGSL path had captured-storage-pointer, nested-`continue`,
 path is historical, not the current architecture. Its lasting lesson is to keep
 storage indexing checked and traversal/results explicit, and verify behavior
 with hardware oracles rather than trusting source equivalence or Naga alone.
+
+Averaging Unified renders whose sample pattern is turned between passes does not
+refine a picture: at 1080p with a radius of 64, eight passes took 630 to 880 ms and
+removed 6% to 11% of the mean difference from Accurate, which itself took 160 to
+540 ms. What is left is the half size, not the samples. The viewer therefore refines
+from a reduced Unified over a full one to Accurate. A second render beside one that
+is being stopped is no way around the wait either: at 4K it took longer than waiting.
 
 Lens diagnostics need physically meaningful off-axis controls: a centered point
 need not deform. Foreground-inverse changes must preserve far-only output; check

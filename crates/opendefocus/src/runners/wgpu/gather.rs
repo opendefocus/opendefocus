@@ -7,6 +7,8 @@ mod completion;
 mod dispatch;
 /// Small shared GPU resources.
 mod resources;
+/// Bands of a gather that has to stop soon.
+mod short_bands;
 /// Input validation and limit checks.
 mod validation;
 
@@ -31,6 +33,7 @@ use dispatch::GatherBindings;
 pub(super) use dispatch::GatherPipelines;
 use ndarray::Array3;
 pub(super) use resources::native_lens;
+use short_bands::{ShortBands, gathered_per_group};
 use validation::{capped_pixels_dominate, needs_node_deviations};
 
 /// Channels of every gathered pixel: premultiplied RGBA, then the front-layer transmittance of the sampled gather (the
@@ -267,6 +270,7 @@ impl WgpuRunner {
             ]
             .map(|label| self.uploaded_buffer(label, bytemuck::cast_slice(&[[0u32; 8]])))
         };
+        self.end_stage()?;
         let plain_circle = is_plain_circle(lens, aperture.is_some());
         let use_fused_capped_circle = use_integrals
             && plain_circle
@@ -285,6 +289,7 @@ impl WgpuRunner {
         } = self.resident_layer_textures(layers.size, &layers.pixels, use_integrals)?;
         let source_texture =
             self.resident_source_texture(&layers.color, &layers.pixels, layers.size)?;
+        self.end_stage()?;
         let aperture_texture = aperture
             .map(|aperture| self.upload_aperture_texture(aperture, lens, groups_aperture))
             .transpose()?;
@@ -368,8 +373,11 @@ impl WgpuRunner {
         );
         let work = gather_work(&classes, max_radius_px, use_integrals, aperture.is_some());
         let size = (width, height, geometry.output_size);
+        let short = self
+            .short_stops
+            .then(|| short_bands(&classes, &geometry, lens, use_integrals));
         let mut gathered = self
-            .run_gather(&pipelines, &bindings, size, work, turn)
+            .run_gather(&pipelines, &bindings, size, work, short, turn)
             .await?;
         layers
             .summary
@@ -545,6 +553,20 @@ fn gather_work(classes: &[u32], max_radius_px: f32, exact: bool, image_aperture:
         return 0.0;
     }
     dispatch::exact_gather_work(gathered_pixels(classes), max_radius_px, image_aperture)
+}
+
+/// Plans the bands of a gather that has to stop soon, `exact` or sampled, over tiles with `classes`.
+fn short_bands(
+    classes: &[u32],
+    geometry: &validation::GatherGeometry,
+    lens: Option<&ConvolveSettings>,
+    exact: bool,
+) -> ShortBands {
+    let process = lens.map(|lens| {
+        let origin = lens.full_region;
+        lens.process_region - glam::IVec4::new(origin.x, origin.y, origin.x, origin.y)
+    });
+    ShortBands::new(gathered_per_group(classes, geometry, process), exact)
 }
 
 /// Returns the pixels in the quadrants that the gather of tiles with `classes` does not skip.

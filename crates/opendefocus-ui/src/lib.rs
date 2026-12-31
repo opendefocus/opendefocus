@@ -8,6 +8,8 @@ mod controls;
 mod image_view;
 /// Background job processing: file loading, focus sampling and renders.
 mod processing;
+/// Shows changes at once and refines the picture while the viewer is at rest.
+mod refine;
 /// Built-in sample scenes.
 mod samples;
 /// Start screen shown before an image is loaded.
@@ -30,9 +32,9 @@ mod layout_tests;
 mod state_tests;
 
 use eframe::egui::{self, TextureHandle};
-use image_view::{ImageView, viewer_image_at};
+use image_view::{ImageView, image_pixel, viewer_image_at};
 #[cfg(test)]
-use image_view::{image_pixel, image_region, viewer_image};
+use image_view::{image_region, viewer_image};
 use opendefocus::datamodel::{
     IVector4, Settings,
     bokeh_creator::FilterType,
@@ -40,6 +42,7 @@ use opendefocus::datamodel::{
     render::{FilterMode, Quality, ResultMode},
 };
 use processing::{InputFile, Job, Output, Processor};
+use refine::Refinement;
 use status_bar::status_bar;
 use std::{
     sync::{
@@ -53,8 +56,6 @@ use web_time::Instant;
 
 /// Time between two looks at what a render does, for the status bar.
 const ACTIVITY_INTERVAL: Duration = Duration::from_millis(100);
-/// Quiet time after a keyboard or typed edit before it renders automatically or cancels a stale render.
-const EDIT_DEBOUNCE: Duration = Duration::from_millis(150);
 
 #[cfg(target_arch = "wasm32")]
 use futures_channel::mpsc::UnboundedSender as Sender;
@@ -115,14 +116,9 @@ fn first_sample() -> &'static samples::Sample {
         .unwrap_or(&samples::SAMPLES[0])
 }
 
-/// Notes a finished or failed render as `data-render` on the page.
+/// Notes how the last render ended as `data-render` on the page.
 #[cfg(target_arch = "wasm32")]
-fn mark_page(result: &Result<Output, String>) {
-    let state = match result {
-        Ok(Output::Render { complete: true, .. }) => "complete",
-        Err(error) => error,
-        Ok(_) => return,
-    };
+fn mark_page(state: &str) {
     if let Some(page) = page() {
         // The mark is for the check only: the viewer works without it.
         page.set_attribute("data-render", state).ok();
@@ -167,7 +163,7 @@ struct Viewer {
     rendering: bool,
     /// True when settings changed and the result needs rendering.
     dirty: bool,
-    /// Time of the last settings change, used to debounce automatic renders.
+    /// Time of the last change, after which the picture is refined once it has been quiet for a while.
     changed_at: Instant,
     /// Whether settings changes render automatically.
     auto_render: bool,
@@ -189,8 +185,10 @@ struct Viewer {
     viewport_dirty: bool,
     /// True when a render was requested while the worker was busy.
     render_requested: bool,
-    /// Row boundary of an in-progress striped render, drawn as a line.
-    stripe_boundary: Option<IVector4>,
+    /// Steps from the first picture of a change to the final one.
+    refinement: Refinement,
+    /// Image pixel under the pointer, if any.
+    pointer_pixel: Option<[usize; 2]>,
     /// Version of a newer release, once the check found one. The web viewer never looks for one.
     newer: Arc<OnceLock<String>>,
 }
@@ -338,7 +336,8 @@ impl Viewer {
             visible_region: None,
             viewport_dirty: false,
             render_requested: false,
-            stripe_boundary: None,
+            refinement: Refinement::default(),
+            pointer_pixel: None,
             newer: Arc::default(),
         }
     }
@@ -354,7 +353,6 @@ impl Viewer {
         match sent {
             Ok(()) => {
                 self.busy = true;
-                self.stripe_boundary = None;
                 self.error = None;
             }
             Err(_) => self.error = Some("Rendering worker stopped; restart the application".into()),
@@ -374,57 +372,11 @@ impl Viewer {
         self.send(job(()));
     }
 
-    /// Marks the settings as changed and records the time, so automatic rendering can wait
-    /// until the user stops editing.
+    /// Marks the settings as changed and records the time, so that the picture is refined only
+    /// after the user stops editing.
     fn mark_dirty(&mut self) {
         self.dirty = true;
         self.changed_at = Instant::now();
-    }
-
-    /// Sends a render of the visible region with the current settings.
-    ///
-    /// Clears the abort flag first, so a cancellation meant for the previous render cannot stop
-    /// this one. Does nothing unless a filter preview is active or a visible region is known.
-    fn render(&mut self) {
-        if !self.filter_preview_only() && self.visible_region.is_none() {
-            return;
-        }
-        self.dirty = false;
-        self.viewport_dirty = false;
-        opendefocus::abort::set_aborted(false);
-        self.send(Job::Render {
-            settings: self.settings.clone(),
-            region: self.visible_region,
-        });
-        self.rendering = self.busy;
-    }
-
-    /// Starts an automatic render of changed settings, or cancels a render they made stale.
-    ///
-    /// While `dragging`, a render starts as soon as the worker is free and running renders finish,
-    /// so the image follows the drag with the latest settings. Other edits wait for
-    /// [`EDIT_DEBOUNCE`]; once it passes, a stale render still running is aborted so the final
-    /// settings render next.
-    ///
-    /// Returns how long to wait before checking again, or `None` when nothing waits on time.
-    fn schedule_auto_render(&mut self, dragging: bool) -> Option<Duration> {
-        if !(self.auto_render || self.viewport_dirty)
-            || !self.dirty
-            || !self.can_render()
-            || (self.visible_region.is_none() && !self.filter_preview_only())
-        {
-            return None;
-        }
-        let quiet = self.changed_at.elapsed();
-        if !dragging && quiet < EDIT_DEBOUNCE {
-            return Some(EDIT_DEBOUNCE.saturating_sub(quiet));
-        }
-        if !self.busy {
-            self.render();
-        } else if self.rendering && !dragging {
-            opendefocus::abort::set_aborted(true);
-        }
-        None
     }
 
     /// Applies all pending worker results to the viewer state without blocking.
@@ -434,23 +386,29 @@ impl Viewer {
                 Ok(result) => {
                     self.busy = matches!(
                         &result,
-                        Ok(Output::Render {
-                            complete: false,
-                            ..
-                        })
+                        Ok(Output::Render(rendered)) if rendered.progress < 1.0
                     );
+                    let completed = matches!(
+                        &result,
+                        Ok(Output::Render(_) | Output::FilterPreview { .. })
+                    );
+                    #[cfg(target_arch = "wasm32")]
+                    if let Err(error) = &result {
+                        mark_page(error);
+                    }
+                    self.apply_result(ctx, result);
                     if !self.busy {
                         self.rendering = false;
-                        self.stripe_boundary = None;
+                        self.end_render(completed);
                     }
                     #[cfg(target_arch = "wasm32")]
-                    mark_page(&result);
-                    self.apply_result(ctx, result);
+                    if completed && !self.busy && self.refinement.is_final() {
+                        mark_page("complete");
+                    }
                 }
                 Err(TryRecvError::Disconnected) => {
                     self.busy = false;
                     self.rendering = false;
-                    self.stripe_boundary = None;
                     self.error = Some("Rendering worker stopped; restart the application".into());
                     break;
                 }
@@ -461,6 +419,13 @@ impl Viewer {
 
     /// Applies one worker result to the viewer state.
     fn apply_result(&mut self, ctx: &egui::Context, result: Result<Output, String>) {
+        // Renders with the same settings look different when an input changed.
+        if !matches!(
+            &result,
+            Ok(Output::Cancelled | Output::Focus { .. } | Output::Render(_)) | Err(_)
+        ) {
+            self.refinement.reset();
+        }
         match result {
             Ok(Output::Cancelled) => {}
             Ok(Output::Focus { x, y, value }) => {
@@ -522,24 +487,7 @@ impl Viewer {
             }) => {
                 self.apply_filter_preview(ctx, preview, elapsed, &device);
             }
-            Ok(Output::Render {
-                preview,
-                region,
-                requested,
-                complete,
-                elapsed,
-                initialization,
-                device,
-            }) => {
-                self.apply_render(
-                    ctx,
-                    preview,
-                    (region, requested),
-                    complete,
-                    (elapsed, initialization),
-                    &device,
-                );
-            }
+            Ok(Output::Render(rendered)) => self.apply_render(ctx, rendered),
             Err(error) => self.error = Some(error),
         }
     }
@@ -603,43 +551,6 @@ impl Viewer {
             Some(ctx.load_texture("filter-preview", preview, egui::TextureOptions::default()));
     }
 
-    /// Merges a rendered region into the result texture and updates the status line.
-    fn apply_render(
-        &mut self,
-        ctx: &egui::Context,
-        preview: egui::ColorImage,
-        (region, requested): (IVector4, IVector4),
-        complete: bool,
-        (elapsed, initialization): (Duration, Duration),
-        device: &str,
-    ) {
-        self.stripe_boundary = (!complete).then_some(region);
-        let megapixels =
-            ((requested.z - requested.x) as f64 * (region.w - requested.y) as f64) / 1e6;
-        let progress = (region.w - requested.y) as f64 / (requested.w - requested.y) as f64 * 100.0;
-        self.status = format!(
-            "Adaptive renderer | {} × {} | {:.0}% | {:.1} ms | {:.2} MP/s | {:.1} ms init | {}: {}",
-            requested.z - requested.x,
-            requested.w - requested.y,
-            progress,
-            elapsed.as_secs_f64() * 1000.0,
-            megapixels / elapsed.as_secs_f64().max(f64::EPSILON),
-            initialization.as_secs_f64() * 1000.0,
-            "WGPU",
-            device
-        );
-        if let Some(original) = &self.original_pixels {
-            let texture = self.rendered.get_or_insert_with(|| {
-                ctx.load_texture("result", original.clone(), egui::TextureOptions::default())
-            });
-            texture.set_partial(
-                [region.x as usize, region.y as usize],
-                preview,
-                egui::TextureOptions::default(),
-            );
-        }
-    }
-
     /// Shows `preview` as the new source image.
     ///
     /// Resets the view, render output, focus and depth link, and sets the evaluation defaults.
@@ -655,6 +566,7 @@ impl Viewer {
             Some(ctx.load_texture("original", preview.clone(), egui::TextureOptions::default()));
         self.original_pixels = Some(preview);
         self.rendered = None;
+        self.refinement.draft = None;
         self.filter_preview = None;
         self.image_name = name;
         self.depth_name = None;
@@ -725,11 +637,7 @@ impl eframe::App for Viewer {
         } else {
             None
         };
-        let stripe = if self.show_original {
-            None
-        } else {
-            self.stripe_boundary
-        };
+        let shows_result = !self.show_original && !self.filter_preview_only();
         let mut picked = None;
         let mut visible = None;
         let canvas = egui::Frame::central_panel(ui.style()).fill(theme::CANVAS);
@@ -744,8 +652,12 @@ impl eframe::App for Viewer {
             if let Some(texture) = texture {
                 let canvas = ui.max_rect();
                 let rect = self.image_view.image_rect(ui, texture.resolution_vec2());
+                let draft = self.refinement.draft.as_ref().filter(|_| shows_result);
                 (picked, visible) =
-                    viewer_image_at(ui, texture, rect, picking, stripe, focus_position);
+                    viewer_image_at(ui, texture, rect, picking, draft, focus_position);
+                let pointer = ui.input(|input| input.pointer.latest_pos());
+                self.pointer_pixel =
+                    pointer.and_then(|pointer| image_pixel(rect, pointer, texture.resolution()));
                 self.view_controls(ui, canvas);
             } else {
                 self.start_screen(ui);
@@ -774,7 +686,7 @@ impl eframe::App for Viewer {
             self.render_requested = false;
             self.render();
         }
-        let dragging = ctx.input(|i| i.pointer.any_down());
+        let dragging = ctx.input(|input| input.pointer.any_down());
         if let Some(wait) = self.schedule_auto_render(dragging) {
             ctx.request_repaint_after(wait);
         }

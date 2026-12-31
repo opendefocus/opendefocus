@@ -9,6 +9,7 @@ use super::{
     region::{grow_clamped, origin, window},
     render_picture, render_region,
 };
+use crate::abort::stop_if_aborted;
 use crate::datamodel::{
     IVector4, Settings,
     render::{Quality, RenderSpecs},
@@ -115,6 +116,7 @@ pub(super) async fn render_post(
             .to_owned();
         (water, sharp, filter.clone())
     });
+    stop_if_aborted()?;
     render_region(
         runner,
         &specs,
@@ -152,6 +154,7 @@ pub(super) async fn render_post(
             )
             .await?;
     }
+    stop_if_aborted()?;
     if let Some(context) = context {
         let (rows, columns) = window(&requested, origin(&widened));
         let scattered = region

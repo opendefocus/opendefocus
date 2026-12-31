@@ -19,3 +19,15 @@ pub fn get_aborted() -> bool {
 pub fn set_aborted(status: bool) {
     ABORTED.store(status, Ordering::SeqCst);
 }
+
+/// Ends a render when the caller asked to stop. Steps on the CPU call it between them; waits for the GPU do so themselves.
+///
+/// # Errors
+/// Returns `AdaptiveCancelled` while the abort flag is raised.
+#[cfg(feature = "wgpu")]
+pub(crate) fn stop_if_aborted() -> crate::error::Result<()> {
+    if get_aborted() {
+        return Err(crate::error::Error::AdaptiveCancelled);
+    }
+    Ok(())
+}

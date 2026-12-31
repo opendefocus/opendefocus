@@ -16,6 +16,7 @@ use super::{
     plan::{DeviceLimits, FrameGeometry, Strategy, plan_render},
     region::{grow_clamped, intersection, origin, window},
 };
+use crate::abort::stop_if_aborted;
 use crate::datamodel::{IVector4, Settings, render::Quality};
 use crate::{
     error::Result,
@@ -378,6 +379,7 @@ async fn render_exact(
         settings.non_uniform.coma.reach(),
         offset,
     );
+    stop_if_aborted()?;
     let weights = feather_weights(&hard, source.coc.dim(), offset);
     let cells = GatherCells {
         written: gathered_cells(&hard, source.coc.dim(), offset),
@@ -749,6 +751,7 @@ pub(super) async fn render_fast(
         )
         .await?
     };
+    stop_if_aborted()?;
     let (rows, columns) = window(&readable, origin(&frame.image));
     let mut target = image.slice_mut(s![rows, columns, ..frame.channels]);
     blend(&mut target, &frame, &readable, &exact);

@@ -1,5 +1,5 @@
 //! Layout and interaction tests for the viewer: depth-load state, zoom and pan, focus
-//! picking, the stripe marker and the status bar.
+//! picking, the draft over the result and the status bar.
 
 use super::*;
 
@@ -169,61 +169,80 @@ fn focus_dot_can_be_dragged_and_disabled() {
     }
 }
 
-/// Checks that the stripe marker follows the image scale and disappears when no partial render is pending.
+/// Checks that every pixel shows either the draft or the result, also at the edges of tiles that lie between pixels of
+/// the screen and beside a draft that ends outside the image. Two pictures over each other would mix where they are
+/// transparent.
 #[test]
-fn stripe_marker_tracks_image_scale_and_disappears_without_progress() {
+fn every_pixel_shows_the_draft_or_the_result() {
     let ctx = egui::Context::default();
-    let texture = ctx.load_texture(
-        "stripe-test",
-        egui::ColorImage::new([512, 256], vec![egui::Color32::BLACK; 512 * 256]),
-        egui::TextureOptions::default(),
-    );
-    for stripe in [
-        Some(IVector4 {
-            x: 100,
-            y: 0,
-            z: 400,
-            w: 64,
-        }),
-        None,
-    ] {
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(256.0, 128.0),
-                )),
-                ..Default::default()
-            },
-            |ui| {
-                egui::CentralPanel::default()
-                    .frame(egui::Frame::NONE)
-                    .show(ui, |ui| {
-                        viewer_image(ui, &texture, egui::vec2(256.0, 128.0), false, stripe, None);
-                    });
-            },
-        );
-        let lines: Vec<_> = output
-            .shapes
-            .iter()
-            .filter_map(|shape| {
-                if let egui::Shape::LineSegment { points, stroke } = &shape.shape {
-                    (stroke.color == egui::Color32::WHITE).then_some((*points, stroke.width))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        if stripe.is_some() {
-            assert_eq!(
-                lines,
-                vec![([egui::pos2(50.0, 32.0), egui::pos2(200.0, 32.0)], 1.0)]
-            );
-        } else {
-            assert_eq!(lines, Vec::new());
-        }
-        output.textures_delta.clear();
+    let image = egui::ColorImage::filled([510, 250], egui::Color32::BLACK);
+    let result = ctx.load_texture("result-test", image, egui::TextureOptions::default());
+    let region = |x, y, z, w| IVector4 { x, y, z, w };
+    let covered = region(256, 0, 512, 256);
+    let small = egui::ColorImage::filled([64, 64], egui::Color32::WHITE);
+    let mut draft = refine::DraftPicture::new(&ctx, None, small, covered);
+    let tiles = [
+        region(300, 0, 401, 77),
+        region(401, 0, 510, 77),
+        // A step that was stopped and started again sends its tiles once more.
+        region(300, 0, 401, 77),
+    ];
+    for tile in tiles {
+        draft.replace(tile);
     }
+    let size = egui::vec2(333.0, 163.0);
+    let mut output = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            ..Default::default()
+        },
+        |ui| {
+            let panel = egui::CentralPanel::default().frame(egui::Frame::NONE);
+            panel.show(ui, |ui| {
+                viewer_image(ui, &result, size, false, Some(&draft), None);
+            });
+        },
+    );
+    let pictures: Vec<_> = output
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Mesh(mesh) => Some((shape.clip_rect, mesh.calc_bounds(), mesh.texture_id)),
+            _ => None,
+        })
+        .collect();
+    let on_screen = |region: IVector4| {
+        let scale = size / egui::vec2(510.0, 250.0);
+        egui::Rect::from_min_max(
+            (egui::vec2(region.x as f32, region.y as f32) * scale).to_pos2(),
+            (egui::vec2(region.z as f32, region.w as f32) * scale).to_pos2(),
+        )
+    };
+    // The renderer rounds clips to whole pixels of the screen.
+    let holds = |rect: egui::Rect, x: f32, y: f32| {
+        (rect.min.x.round()..rect.max.x.round()).contains(&x)
+            && (rect.min.y.round()..rect.max.y.round()).contains(&y)
+    };
+    for (x, y) in (0..163).flat_map(|y| (0..333).map(move |x| (x as f32, y as f32))) {
+        let shown: Vec<_> = pictures
+            .iter()
+            .filter(|(clip, _, _)| holds(*clip, x, y))
+            .collect();
+        let [(_, place, texture)] = shown[..] else {
+            panic!("{} pictures at ({x}, {y})", shown.len());
+        };
+        let finished = tiles.iter().any(|tile| holds(on_screen(*tile), x, y));
+        let is_draft = holds(on_screen(covered), x, y) && !finished;
+        assert_eq!(*texture == result.id(), !is_draft, "at ({x}, {y})");
+        let whole = if is_draft {
+            on_screen(covered)
+        } else {
+            egui::Rect::from_min_size(egui::Pos2::ZERO, size)
+        };
+        assert!((place.min - whole.min).length() < 0.01);
+        assert!((place.max - whole.max).length() < 0.01);
+    }
+    output.textures_delta.clear();
 }
 
 /// Checks that a click on the displayed image maps to the image pixel shown at that position.
