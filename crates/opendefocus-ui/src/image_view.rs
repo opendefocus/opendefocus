@@ -135,8 +135,8 @@ pub(crate) fn viewer_image(
 
 /// Paints `texture` into `rect` and returns the pixel picked this frame and the visible region.
 ///
-/// `draft` is painted over the texture, and the focus marker is drawn at `focus_position`. The pixel is only returned when `picking` is set and the user clicks or
-/// drags the marker.
+/// `draft` is painted in the place of the parts that it covers, and the focus marker is drawn at `focus_position`. The
+/// pixel is only returned when `picking` is set and the user clicks or drags the marker.
 pub(crate) fn viewer_image_at(
     ui: &egui::Ui,
     texture: &TextureHandle,
@@ -145,9 +145,9 @@ pub(crate) fn viewer_image_at(
     draft: Option<&DraftPicture>,
     focus_position: Option<[usize; 2]>,
 ) -> (Option<[usize; 2]>, Option<IVector4>) {
-    egui::Image::new(texture).paint_at(ui, rect);
-    if let Some(draft) = draft {
-        draft.paint(ui, texture, rect);
+    match draft {
+        Some(draft) => draft.paint(ui, texture, rect),
+        None => egui::Image::new(texture).paint_at(ui, rect),
     }
     let response = ui.interact(
         rect,

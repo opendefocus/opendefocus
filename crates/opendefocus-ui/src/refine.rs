@@ -1,7 +1,7 @@
 //! Shows every change at once and refines the picture while the viewer is at rest: a draft at reduced size first, then
 //! Unified at full size, then Accurate when that is the chosen quality.
 
-/// The draft picture over the last full-size render.
+/// The draft picture in the place of the last full-size render.
 mod draft;
 /// Which size a draft gets.
 mod pace;
@@ -67,7 +67,20 @@ impl Step {
     }
 }
 
+/// When a render that a change made stale stops.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stop {
+    /// Never: it is so short that it finishes, so that a drag keeps moving.
+    Never,
+    /// Once the pointer is released and nothing changed for [`SETTLE`]. A drag keeps showing pictures, however long
+    /// each takes, and the final one does not wait for a stale one.
+    AtRest,
+    /// At once, as the picture that shows the change is much faster.
+    AtOnce,
+}
+
 /// The render that the worker is busy with.
+#[derive(Clone)]
 struct Running {
     /// Step that it renders.
     step: Step,
@@ -75,8 +88,10 @@ struct Running {
     settings: Settings,
     /// Part of the image that it renders.
     region: Option<IVector4>,
-    /// Whether it stops when it gets stale. Short renders finish instead, so that a drag keeps moving.
-    stoppable: bool,
+    /// How it is rendered.
+    pass: Pass,
+    /// When it stops once it is stale.
+    stop: Stop,
 }
 
 /// Where the viewer is between the first picture of a change and the final one.
@@ -86,6 +101,8 @@ pub(crate) struct Refinement {
     running: Option<Running>,
     /// Step to render once nothing changed for [`SETTLE`].
     waiting: Option<Step>,
+    /// Render that was stopped. It starts again when no change follows, as after a focus pick that failed.
+    interrupted: Option<Running>,
     /// Settings and region of the final picture that the result texture holds.
     finished: Option<(Settings, IVector4)>,
     /// Speed of the last short render.
@@ -100,13 +117,14 @@ impl Refinement {
     /// Forgets the pictures, after an input changed that the settings do not show.
     pub(crate) fn reset(&mut self) {
         self.waiting = None;
+        self.interrupted = None;
         self.finished = None;
     }
 
     /// Returns whether no better picture follows the last one.
     #[cfg(any(test, target_arch = "wasm32"))]
     pub(crate) fn is_final(&self) -> bool {
-        self.waiting.is_none()
+        self.waiting.is_none() && self.interrupted.is_none()
     }
 
     /// Returns whether the result texture holds the final picture of `region` with `settings`.
@@ -149,15 +167,14 @@ impl Viewer {
     /// Renders the visible region once in the chosen quality, as a whole, so that its time can be compared.
     pub(crate) fn render(&mut self) {
         let step = Step::of(self.settings.render.quality());
-        self.start(step, Pass::Whole, true);
+        self.start(step, Pass::Whole, Stop::AtOnce);
     }
 
-    /// Sends the render of `step` in `pass` with the current settings. A `stoppable` one gives way to the next change;
-    /// others are so short that they finish, so that a drag keeps moving.
+    /// Sends the render of `step` in `pass` with the current settings, which gives way to the next change as `stop` says.
     ///
     /// Clears the abort flag first, so a cancellation meant for the previous render cannot stop
     /// this one. Does nothing unless a filter preview is active or a visible region is known.
-    fn start(&mut self, step: Step, pass: Pass, stoppable: bool) {
+    fn start(&mut self, step: Step, pass: Pass, stop: Stop) {
         if !self.filter_preview_only() && self.visible_region.is_none() {
             return;
         }
@@ -180,27 +197,37 @@ impl Viewer {
         }
         self.refinement.stopped = false;
         self.refinement.waiting = None;
+        self.refinement.interrupted = None;
         self.refinement.running = self.busy.then(|| Running {
             step,
             settings: self.settings.clone(),
             region: self.visible_region,
-            stoppable,
+            pass,
+            stop,
         });
     }
 
     /// Starts the render that is due: the first picture of a change at once, and the next step when the viewer is at
-    /// rest. Stops a refining render that a change made stale.
+    /// rest. Stops a render that a change made stale, unless it is short. `dragging` tells whether a pointer button is
+    /// held.
     ///
     /// Returns how long to wait before checking again, or `None` when nothing waits on time.
-    pub(crate) fn schedule_auto_render(&mut self) -> Option<Duration> {
+    pub(crate) fn schedule_auto_render(&mut self, dragging: bool) -> Option<Duration> {
         let automatic = self.auto_render || self.viewport_dirty;
         if self.busy {
             let stale = self.focus_pending || self.render_requested || (self.dirty && automatic);
-            let running = self.refinement.running.as_ref();
-            if stale && running.is_some_and(|running| running.stoppable) {
-                self.refinement.stopped = true;
-                opendefocus::abort::set_aborted(true);
+            let stop = self.refinement.running.as_ref().map(|running| running.stop);
+            let wait = match stop.filter(|_| stale && !self.refinement.stopped)? {
+                Stop::Never => return None,
+                Stop::AtRest if dragging => return None,
+                Stop::AtRest => SETTLE.saturating_sub(self.changed_at.elapsed()),
+                Stop::AtOnce => Duration::ZERO,
+            };
+            if !wait.is_zero() {
+                return Some(wait);
             }
+            self.refinement.stopped = true;
+            opendefocus::abort::set_aborted(true);
             return None;
         }
         if !self.can_render() || (self.visible_region.is_none() && !self.filter_preview_only()) {
@@ -215,6 +242,7 @@ impl Viewer {
                 self.dirty = false;
                 self.viewport_dirty = false;
                 self.refinement.waiting = None;
+                self.refinement.interrupted = None;
                 self.refinement.draft = None;
                 return None;
             }
@@ -223,7 +251,19 @@ impl Viewer {
                 Step::Draft { factor } => Pass::Draft { factor },
                 Step::Unified | Step::Accurate => Pass::Whole,
             };
-            self.start(step, pass, false);
+            let stop = if self.refines() {
+                Stop::Never
+            } else {
+                Stop::AtRest
+            };
+            self.start(step, pass, stop);
+            return None;
+        }
+        if let Some(Running {
+            step, pass, stop, ..
+        }) = self.refinement.interrupted.take()
+        {
+            self.go_on(step, pass, stop);
             return None;
         }
         let step = self.refinement.waiting?;
@@ -240,8 +280,15 @@ impl Viewer {
                 from: self.refine_from(),
             }
         };
-        self.start(step, pass, true);
+        self.go_on(step, pass, Stop::AtOnce);
         None
+    }
+
+    /// Starts a render that follows from an earlier change, so an error since then stays on screen.
+    fn go_on(&mut self, step: Step, pass: Pass, stop: Stop) {
+        let error = self.error.take();
+        self.start(step, pass, stop);
+        self.error = self.error.take().or(error);
     }
 
     /// Returns the pixel around which the picture is refined first: under the pointer, else the focus point, else the
@@ -264,6 +311,7 @@ impl Viewer {
             return;
         };
         if !completed {
+            self.refinement.interrupted = self.refinement.stopped.then_some(running);
             return;
         }
         let quality = running.settings.render.quality();
@@ -277,15 +325,15 @@ impl Viewer {
         }
     }
 
-    /// Shows a rendered region and updates the status line. A draft lies over the result until the full-size render
-    /// that follows is complete.
+    /// Shows a rendered region and updates the status line. A draft takes the place of the result until the full-size
+    /// render that follows is complete.
     pub(crate) fn apply_render(&mut self, ctx: &egui::Context, rendered: Rendered) {
         let refines = self.refines();
         let running = self.refinement.running.as_ref();
         let step = running.map(|running| running.step);
         self.status = status(step, &rendered);
         // Tiles and Accurate take another time per pixel than a draft.
-        let short = running.is_some_and(|running| !running.stoppable && refines);
+        let short = running.is_some_and(|running| running.stop == Stop::Never && refines);
         if short && step != Some(Step::Accurate) {
             self.refinement
                 .pace

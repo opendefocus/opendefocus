@@ -686,7 +686,8 @@ impl eframe::App for Viewer {
             self.render_requested = false;
             self.render();
         }
-        if let Some(wait) = self.schedule_auto_render() {
+        let dragging = ctx.input(|input| input.pointer.any_down());
+        if let Some(wait) = self.schedule_auto_render(dragging) {
             ctx.request_repaint_after(wait);
         }
         if self.rendering {

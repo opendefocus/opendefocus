@@ -51,11 +51,31 @@ impl Bench {
 
     /// Lets the viewer schedule and returns the pass and quality of the render that it sent, if any.
     fn next(&mut self) -> Option<(Pass, Quality)> {
-        self.viewer.schedule_auto_render();
+        self.viewer.schedule_auto_render(false);
         match self.jobs.try_recv() {
             Ok(Job::Render { settings, pass, .. }) => Some((pass, settings.render.quality())),
             _ => None,
         }
+    }
+
+    /// Lets the viewer schedule while a button is held, or not, and returns whether it stopped the running render.
+    fn stops(&mut self, dragging: bool) -> bool {
+        self.viewer.schedule_auto_render(dragging);
+        self.viewer.refinement.stopped
+    }
+
+    /// Ends a stopped render, and has the focus pick that stopped it answered with `picked`.
+    fn pick(&mut self, picked: Result<Output, String>) {
+        self.viewer.focus_pending = true;
+        assert!(self.stops(false));
+        self.results.send(Ok(Output::Cancelled)).ok();
+        self.viewer.receive(&self.ctx);
+        self.viewer.focus_pending = false;
+        self.viewer.send(Job::PickFocus { x: 0, y: 0 });
+        assert!(matches!(self.jobs.try_recv(), Ok(Job::PickFocus { .. })));
+        assert_eq!(self.next(), None, "the pick is not answered yet");
+        self.results.send(picked).ok();
+        self.viewer.receive(&self.ctx);
     }
 
     /// Lets the time pass after which the viewer is at rest.
@@ -109,7 +129,7 @@ fn accurate_follows_unified_follows_a_draft_and_then_nothing() {
     bench.finish();
     assert!(bench.viewer.refinement.draft.is_some());
     assert_eq!(bench.next(), None, "refining waits until nothing changes");
-    assert!(bench.viewer.schedule_auto_render().is_some());
+    assert!(bench.viewer.schedule_auto_render(false).is_some());
     bench.settle();
     assert!(matches!(
         bench.next(),
@@ -125,7 +145,7 @@ fn accurate_follows_unified_follows_a_draft_and_then_nothing() {
     assert!(bench.viewer.refinement.is_final());
     assert_eq!(bench.next(), None);
     assert_eq!(
-        bench.viewer.schedule_auto_render(),
+        bench.viewer.schedule_auto_render(false),
         None,
         "no more repaints"
     );
@@ -259,6 +279,79 @@ fn views_of_the_lens_have_one_step() {
         .set_result_mode(ResultMode::BokehGrid);
     assert_eq!(bench.next(), Some((Pass::Whole, Quality::Accurate)));
     bench.finish();
+    bench.settle();
+    assert_eq!(bench.next(), None);
+}
+
+/// Checks that a change stops a view of the lens once the button is released and nothing changes any more, as the Bokeh
+/// grid takes seconds at 4K, and that a drag lets it finish.
+#[test]
+fn a_change_stops_a_view_of_the_lens_at_rest() {
+    let mut bench = Bench::new(Quality::Accurate);
+    let render = &mut bench.viewer.settings.render;
+    render.set_result_mode(ResultMode::BokehGrid);
+    assert!(bench.next().is_some());
+    bench.settle();
+    assert!(!bench.stops(false), "nothing changed");
+    bench.viewer.mark_dirty();
+    assert!(!bench.stops(false), "more changes may follow");
+    assert!(
+        bench.viewer.schedule_auto_render(false).is_some(),
+        "it looks again"
+    );
+    bench.settle();
+    assert!(!bench.stops(true), "a drag shows every picture");
+    assert!(bench.stops(false));
+    bench.results.send(Ok(Output::Cancelled)).ok();
+    bench.viewer.receive(&bench.ctx);
+    assert_eq!(bench.next(), Some((Pass::Whole, Quality::Accurate)));
+    assert_eq!(bench.next(), None);
+}
+
+/// Checks that a focus pick on a pixel without a valid depth does not end the refinement, and that its error stays.
+#[test]
+fn a_failed_focus_pick_goes_on_with_the_stopped_step() {
+    let mut bench = Bench::new(Quality::Accurate);
+    bench.next();
+    bench.finish();
+    bench.settle();
+    for quality in [Quality::Unified, Quality::Accurate] {
+        assert!(matches!(bench.next(), Some((Pass::Tiles { .. }, sent)) if sent == quality));
+        bench.pick(Err("no depth here".into()));
+        assert!(!bench.viewer.refinement.is_final());
+        assert!(matches!(bench.next(), Some((Pass::Tiles { .. }, sent)) if sent == quality));
+        assert_eq!(bench.viewer.error.as_deref(), Some("no depth here"));
+        bench.finish();
+    }
+    assert!(bench.viewer.refinement.is_final());
+    assert_eq!(bench.next(), None);
+}
+
+/// Checks that a focus pick that succeeds starts with a draft, and does not go on with the stopped step.
+#[test]
+fn a_focus_pick_starts_with_a_draft() {
+    let mut bench = Bench::new(Quality::Unified);
+    bench.next();
+    bench.finish();
+    bench.settle();
+    assert!(bench.next().is_some());
+    bench.pick(Ok(Output::Focus {
+        x: 0,
+        y: 0,
+        value: 2.0,
+    }));
+    assert!(is_draft(bench.next()));
+    bench.finish();
+    assert_eq!(bench.next(), None, "refining waits until nothing changes");
+}
+
+/// Checks that a render that fails by itself does not start again.
+#[test]
+fn a_failed_render_is_not_repeated() {
+    let mut bench = Bench::new(Quality::Unified);
+    assert!(bench.next().is_some());
+    bench.results.send(Err("out of memory".into())).ok();
+    bench.viewer.receive(&bench.ctx);
     bench.settle();
     assert_eq!(bench.next(), None);
 }
