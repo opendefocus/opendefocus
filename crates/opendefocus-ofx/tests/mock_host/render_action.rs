@@ -117,22 +117,6 @@ fn render_without_source_fails() {
     assert_eq!(session.images_fetched(), 0);
 }
 
-/// Checks that depth mode without a connected depth clip fails and reports a message.
-#[test]
-fn depth_mode_without_connected_depth_fails_with_message() {
-    let session = ready_session();
-    session.set_param_value("defocusMode", Value::Int(1));
-    let zeros = vec![0.0_f32; 8 * 8 * 4];
-    session.set_clip_image("Source", [0, 0, 8, 8], 4, &zeros, false);
-    session.set_clip_image("Output", [0, 0, 8, 8], 4, &zeros, false);
-    assert_eq!(session.render([0, 0, 8, 8], 0.0), OFX_STAT_FAILED);
-    assert_eq!(
-        message_text(&session).as_deref(),
-        Some("Depth clip is not connected")
-    );
-    assert_eq!(session.images_fetched(), 0);
-}
-
 /// Checks that a render fails when the source bounds do not cover the render window.
 #[test]
 fn source_bounds_must_cover_the_render_window() {

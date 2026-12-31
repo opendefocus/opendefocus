@@ -79,7 +79,10 @@ use images::{
     read_window, read_window_padded, write_window,
 };
 pub use instance::*;
-use pictures::{FetchedPicture, Picture, connected_pictures, frame_region, is_connected, overlaps};
+use pictures::{
+    FetchedPicture, Picture, connected_pictures, defocus_without_depth, frame_region, is_connected,
+    overlaps,
+};
 pub use regions::*;
 pub use settings::*;
 use turn::{run_until_aborted, take_turn};

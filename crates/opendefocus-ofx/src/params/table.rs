@@ -47,7 +47,7 @@ pub const PARAMS: &[ParamDef] = &[
     ParamDef {
         name: DEFOCUS_MODE_PARAM,
         label: "Defocus Mode",
-        hint: "2D convolution or convolution by depth",
+        hint: "2D convolution or convolution by depth. With nothing connected to Depth, the whole image gets Size",
         kind: ParamKind::Choice {
             options: &["2D", "Depth"],
             default: 0,

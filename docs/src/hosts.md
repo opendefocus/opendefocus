@@ -132,7 +132,8 @@ Large **Size** values and large frames cost more.
 
 - **The plugin does not show up.** Restart the host after copying the bundle, and check the folder in the table above.
 - **The first frame takes longer.** OpenDefocus compiles its shaders for your graphics card on the first render and on the first use of an effect. Hosts that can show a message on the node say so. The driver normally keeps the result, so later sessions start quickly.
-- **"Rendering Failed" (Natron) or a black frame.** The reason is in the host's log. A common one is Depth mode with nothing connected to **Depth**: the log says "Depth clip is not connected".
+- **"Rendering Failed" (Natron) or a black frame.** The reason is in the host's log.
+- **The whole image is equally blurred in Depth mode.** Nothing is connected to **Depth**, so OpenDefocus uses **Size** for the whole image, as in 2D mode. Connect the depth map.
 - **"Bokeh clip is not connected".** Filter Type is set to Image with nothing connected to **Bokeh**. Connect an image, or pick another filter type.
 - **"no layer is connected".** OpenDefocusLayered has no image on any of its **Layer** inputs.
 - **"LensDirt clip is not connected".** Lens Dirt is enabled with nothing connected to **LensDirt**. Connect an image, or turn it off.

@@ -11,9 +11,9 @@ use super::{
     OFX_IMAGE_EFFECT_PROP_REGION_OF_INTEREST, OFX_PROP_TIME, OFX_STAT_FAILED, OFX_STAT_OK,
     OFX_STAT_REPLY_DEFAULT, OfxImageEffectHandle, OfxPropertySetHandle, OfxStatus, Outcome,
     PixelMap, Props, Rect, c_string, clip_handles, clip_pixel_aspect, clip_region_of_definition,
-    connected_pictures, fail, frame_region, instance_mut, intersect, is_connected, lens_frame,
-    read_doubles, read_effect_settings, reads_remote_source, render_scale, report, set_frame,
-    source_padding, source_request, stored_suites, uses_water_map,
+    connected_pictures, defocus_without_depth, fail, frame_region, instance_mut, intersect,
+    is_connected, lens_frame, read_doubles, read_effect_settings, reads_remote_source,
+    render_scale, report, set_frame, source_padding, source_request, stored_suites, uses_water_map,
 };
 
 /// Writes one clip's `RoI` into the `GetRegionsOfInterest` out-args, in canonical coordinates.
@@ -80,6 +80,7 @@ pub(super) fn try_regions_of_interest(
     let rod = map.to_pixels(frame_region(&suites, &pictures, time)?);
     // SAFETY: `effect` and `in_props` are this action's handles, valid for the call.
     let mut settings = unsafe { read_effect_settings(&suites, effect, &in_props, time) }?;
+    defocus_without_depth(&mut settings, &pictures);
     let (_, output_props) = clip_handles(&suites, effect, CLIP_OUTPUT)?;
     set_frame(
         &mut settings,
